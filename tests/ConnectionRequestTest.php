@@ -650,6 +650,14 @@ class ConnectionRequestTest extends \TestSuite
         $this->assertEquals(2000, ClientConstructorMock::simulate_cluster_phpredis_constructor(timeout: 0.0)->getConnectionTimeout());
     }
 
+    /* The core defaults TCP_NODELAY to on; builds can't leave the field unset, so the extension
+     * sends it */
+    public function testTcpNodelayIsSet()
+    {
+        $this->assertTrue(ClientConstructorMock::simulate_standalone_constructor()->getTcpNodelay());
+        $this->assertTrue(ClientConstructorMock::simulate_cluster_constructor()->getTcpNodelay());
+    }
+
     public function testStandaloneAdvancedConfig()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(advanced_config: ['connection_timeout' => 999]);
