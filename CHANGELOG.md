@@ -22,6 +22,7 @@
 
 ### Features
 
+* Add `DELEX` command for standalone and cluster clients ([#500](https://github.com/valkey-io/valkey-glide-php/issues/500))
 * `hSetEx` accepts the PHPRedis signature `hSetEx(string $key, array $fields, ?array $expiry = null)`, with key `NX`/`XX` conditions (Valkey 9.1+), `EXAT`, `PXAT`, and `KEEPTTL` through the `$expiry` array, e.g. `['XX', 'FNX', 'EX' => 60]` ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
 ### Fixes

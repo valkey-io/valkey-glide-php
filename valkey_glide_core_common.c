@@ -243,6 +243,7 @@ int prepare_core_args(core_command_args_t* args,
         case Copy:
         case Decr:
         case DecrBy:
+        case DelEx:
         case DelIfEq:
         case GetEx:
         case GetSet:
@@ -1520,23 +1521,67 @@ int parse_set_options(zval* options, core_options_t* opts) {
                     return 0;
                 }
             }
-            /* IFEQ / IFNE options - string comparison value. A later one replaces an earlier
-             * one. */
-            else if (strcasecmp(opt, "IFEQ") == 0 || strcasecmp(opt, "IFNE") == 0) {
-                if (Z_TYPE_P(z_option) != IS_STRING) {
-                    return 0;
-                }
-
-                opts->if_value = Z_STRVAL_P(z_option);
-                opts->if_len   = Z_STRLEN_P(z_option);
-                opts->has_ifeq = (strcasecmp(opt, "IFEQ") == 0);
-                opts->has_ifne = !opts->has_ifeq;
+            /* IFEQ / IFNE options */
+            else if (parse_value_condition_option(opt, z_option, opts) == 0) {
+                return 0;
             }
         }
     }
     ZEND_HASH_FOREACH_END();
 
     return 1;
+}
+
+/**
+ * Parse an IFEQ/IFNE value condition. The comparison value must be a string; a later
+ * condition replaces an earlier one.
+ *
+ * Returns 1 if the condition was parsed, 0 if its value is invalid, or -1 if `name` is
+ * not IFEQ or IFNE.
+ */
+int parse_value_condition_option(const char* name, zval* value, core_options_t* opts) {
+    int is_ifeq = (strcasecmp(name, "IFEQ") == 0);
+
+    if (!is_ifeq && strcasecmp(name, "IFNE") != 0) {
+        return -1;
+    }
+
+    ZVAL_DEREF(value);
+    if (Z_TYPE_P(value) != IS_STRING) {
+        return 0;
+    }
+
+    opts->if_value = Z_STRVAL_P(value);
+    opts->if_len   = Z_STRLEN_P(value);
+    opts->has_ifeq = is_ifeq;
+    opts->has_ifne = !is_ifeq;
+    return 1;
+}
+
+/**
+ * Parse DELEX options: ['IFEQ' => 'value'] or ['IFNE' => 'value']. Other keys are ignored.
+ *
+ * Returns 0 if a comparison value is invalid or no condition is given, since DELEX requires
+ * one.
+ */
+int parse_delex_options(zval* options, core_options_t* opts) {
+    zend_string* option_key;
+    zval*        z_option;
+
+    memset(opts, 0, sizeof(core_options_t));
+
+    if (!options || Z_TYPE_P(options) != IS_ARRAY) {
+        return 0;
+    }
+
+    ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(options), option_key, z_option) {
+        if (option_key && parse_value_condition_option(ZSTR_VAL(option_key), z_option, opts) == 0) {
+            return 0;
+        }
+    }
+    ZEND_HASH_FOREACH_END();
+
+    return opts->has_ifeq || opts->has_ifne;
 }
 
 int process_core_int_result(CommandResponse* response, void* output, zval* return_value) {

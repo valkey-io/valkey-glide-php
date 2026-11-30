@@ -742,6 +742,10 @@ APPEND_METHOD_IMPL(ValkeyGlide)
 DELIFEQ_METHOD_IMPL(ValkeyGlide)
 /* }}} */
 
+/* {{{ proto int ValkeyGlide::delex(string key, ?array options = null) */
+DELEX_METHOD_IMPL(ValkeyGlide)
+/* }}} */
+
 /* {{{ proto string ValkeyGlide::getRange(string key, long start, long end) */
 GETRANGE_METHOD_IMPL(ValkeyGlide)
 /* }}} */

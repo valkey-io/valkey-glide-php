@@ -93,8 +93,8 @@ typedef struct {
     int    bybit;         /* BYBIT flag for bit commands */
     int    approximate;   /* ~ flag for approximate operations */
     int    persist;       /* PERSIST flag for GETEX commands */
-    int    has_ifeq;      /* IFEQ flag: SET only if the current value equals if_value */
-    int    has_ifne;      /* IFNE flag: SET only if the current value differs from if_value */
+    int    has_ifeq;      /* IFEQ flag: only if the current value equals if_value */
+    int    has_ifne;      /* IFNE flag: only if the current value differs from if_value */
 } core_options_t;
 
 /* Argument allocation type */
@@ -261,6 +261,12 @@ int parse_core_options(zval* options, core_options_t* opts);
 
 /* Parse SET command specific options */
 int parse_set_options(zval* options, core_options_t* opts);
+
+/* Parse an IFEQ/IFNE value condition (shared by SET and DELEX) */
+int parse_value_condition_option(const char* name, zval* value, core_options_t* opts);
+
+/* Parse DELEX command options */
+int parse_delex_options(zval* options, core_options_t* opts);
 
 
 /* ====================================================================

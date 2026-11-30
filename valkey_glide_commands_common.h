@@ -370,6 +370,7 @@ int execute_msetnx_command(zval* object, int argc, zval* return_value, zend_clas
 int execute_type_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_append_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_delifeq_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
+int execute_delex_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_getrange_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_sort_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_sort_ro_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
@@ -855,6 +856,7 @@ int execute_unlink_command(zval* object, int argc, zval* return_value, zend_clas
 
 #define DELIFEQ_METHOD_IMPL(class_name) \
     STANDARD_METHOD_IMPL(class_name, delIfEq, execute_delifeq_command)
+#define DELEX_METHOD_IMPL(class_name) STANDARD_METHOD_IMPL(class_name, delex, execute_delex_command)
 
 #define GETRANGE_METHOD_IMPL(class_name) \
     STANDARD_METHOD_IMPL(class_name, getRange, execute_getrange_command)

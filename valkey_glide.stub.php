@@ -1107,6 +1107,26 @@ class ValkeyGlide
     public function del(array|string $key, string ...$other_keys): ValkeyGlide|int|false;
 
     /**
+     * Deletes a string key if its value meets the given condition.
+     *
+     * Not supported when compression is enabled.
+     *
+     * @param string     $key     The key to delete.
+     * @param array|null $options The required condition: `['IFEQ' => $value]` deletes the key
+     *                            only if its value equals `$value`, `['IFNE' => $value]` only if
+     *                            it differs. `$value` must be a string.
+     *
+     * @return ValkeyGlide|int|false 1 if the key was deleted, 0 if not, or false on failure.
+     *
+     * @since Valkey 9.2.0
+     *
+     * @see https://valkey.io/commands/delex/
+     *
+     * @example $valkey_glide->delex('foo', ['IFEQ' => 'bar']);
+     */
+    public function delex(string $key, ?array $options = null): ValkeyGlide|int|false;
+
+    /**
      * Deletes a string key if its value equals the given comparison value.
      *
      * Not supported when compression is enabled, because the server would compare against the
