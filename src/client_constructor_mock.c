@@ -104,7 +104,7 @@ PHP_METHOD(ClientConstructorMock, simulate_standalone_constructor) {
     valkey_glide_php_common_constructor_params_t common_params;
     valkey_glide_init_common_constructor_params(&common_params);
 
-    ZEND_PARSE_PARAMETERS_START(0, 19)
+    ZEND_PARSE_PARAMETERS_START(0, 20)
     Z_PARAM_OPTIONAL
     Z_PARAM_ARRAY_OR_NULL(common_params.addresses)
     Z_PARAM_BOOL(common_params.use_tls)
@@ -126,6 +126,7 @@ PHP_METHOD(ClientConstructorMock, simulate_standalone_constructor) {
     Z_PARAM_LONG(common_params.node_discovery_mode)
     Z_PARAM_STRING_OR_NULL(common_params.lib_name, common_params.lib_name_len)
     Z_PARAM_STRING_OR_NULL(common_params.client_info_tag, common_params.client_info_tag_len)
+    Z_PARAM_BOOL_OR_NULL(common_params.search_coordinator, common_params.search_coordinator_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     /* Validate database_id range before setting */
@@ -266,7 +267,7 @@ PHP_METHOD(ClientConstructorMock, simulate_cluster_constructor) {
     valkey_glide_php_common_constructor_params_t common_params;
     valkey_glide_init_common_constructor_params(&common_params);
 
-    ZEND_PARSE_PARAMETERS_START(0, 19)
+    ZEND_PARSE_PARAMETERS_START(0, 20)
     Z_PARAM_OPTIONAL
     Z_PARAM_ARRAY_OR_NULL(common_params.addresses)
     Z_PARAM_BOOL(common_params.use_tls)
@@ -288,6 +289,7 @@ PHP_METHOD(ClientConstructorMock, simulate_cluster_constructor) {
     Z_PARAM_ARRAY_OR_NULL(common_params.circuit_breaker)
     Z_PARAM_STRING_OR_NULL(common_params.lib_name, common_params.lib_name_len)
     Z_PARAM_STRING_OR_NULL(common_params.client_info_tag, common_params.client_info_tag_len)
+    Z_PARAM_BOOL_OR_NULL(common_params.search_coordinator, common_params.search_coordinator_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     /* Validate database_id range before setting */

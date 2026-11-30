@@ -195,7 +195,8 @@ uint8_t* create_connection_request(size_t*                                   len
         conn_req.refresh_topology_from_initial_nodes = false;
     }
 
-    conn_req.lazy_connect = config->lazy_connect;
+    conn_req.lazy_connect       = config->lazy_connect;
+    conn_req.search_coordinator = config->search_coordinator;
     /* Map read_from configuration */
     if (config->read_from == VALKEY_GLIDE_READ_FROM_PRIMARY) {
         conn_req.read_from = CONNECTION_REQUEST__READ_FROM__Primary;

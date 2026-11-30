@@ -587,6 +587,23 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $valkey_glide->close();
     }
 
+    public function testConstructorWithSearchCoordinatorIgnoredOnStandalone()
+    {
+        $valkey_glide = new ValkeyGlide();
+        $this->assertTrue($valkey_glide->connect(
+            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            use_tls: $this->getTLS(),
+            credentials: $this->getAuth(),
+            search_coordinator: true
+        ));
+
+        try {
+            $this->assertTrue($valkey_glide->ping());
+        } finally {
+            $valkey_glide->close();
+        }
+    }
+
     public function testConstructorWithAzAffinityReadStrategy()
     {
         // Test constructor with AZ affinity read strategies

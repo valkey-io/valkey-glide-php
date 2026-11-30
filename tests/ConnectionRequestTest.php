@@ -626,6 +626,36 @@ class ConnectionRequestTest extends \TestSuite
         $this->assertEquals(true, $request->getLazyConnect());
     }
 
+    public function testStandaloneSearchCoordinatorDefaultsToFalse()
+    {
+        $request = ClientConstructorMock::simulate_standalone_constructor();
+        $this->assertEquals(false, $request->getSearchCoordinator());
+    }
+
+    public function testStandaloneSearchCoordinator()
+    {
+        $request = ClientConstructorMock::simulate_standalone_constructor(search_coordinator: true);
+        $this->assertEquals(true, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinatorDefaultsToFalse()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor();
+        $this->assertEquals(false, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinator()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor(search_coordinator: true);
+        $this->assertEquals(true, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinatorExplicitFalse()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor(search_coordinator: false);
+        $this->assertEquals(false, $request->getSearchCoordinator());
+    }
+
     public function testStandaloneDatabaseId()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(database_id: 7);

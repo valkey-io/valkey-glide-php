@@ -432,6 +432,12 @@ class ValkeyGlideCluster
      *                                          is treated as UNSET, so no "(tag)" suffix is added. A non-empty
      *                                          value must contain only printable ASCII, excluding space, '('
      *                                          and ')' (^[\x21-\x27\x2A-\x7E]+$).
+     * @param bool|null $search_coordinator     Spread FT.SEARCH, FT.AGGREGATE and FT.PROFILE across shards
+     *                                          (default: false). When true, those commands (other than with
+     *                                          WITHCURSOR or LOCALONLY) go to a random slot and may be served by
+     *                                          a replica. Requires the valkey-search coordinator to be enabled on
+     *                                          every shard; a shard without it fails the query with an "Index not
+     *                                          found" error.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
@@ -463,6 +469,7 @@ class ValkeyGlideCluster
         ?array $circuit_breaker = null,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ) {
     }
 

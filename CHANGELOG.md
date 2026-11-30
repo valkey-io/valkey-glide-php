@@ -21,6 +21,7 @@
 
 ### Features
 
+* `ValkeyGlide::connect()`, `ValkeyGlide::pconnect()` and `ValkeyGlideCluster::__construct()` accept `search_coordinator` (default `false`). On a cluster client, `true` sends `FT.SEARCH`, `FT.AGGREGATE` and `FT.PROFILE` (without `WITHCURSOR` or `LOCALONLY`) to a random slot, replica-eligible, spreading queries across shards; the valkey-search coordinator must be enabled on every shard. It has no effect on a standalone client
 * `hSetEx` accepts the PHPRedis signature `hSetEx(string $key, array $fields, ?array $expiry = null)`, with key `NX`/`XX` conditions (Valkey 9.1+), `EXAT`, `PXAT`, and `KEEPTTL` through the `$expiry` array, e.g. `['XX', 'FNX', 'EX' => 60]` ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
 ### Fixes

@@ -529,6 +529,11 @@ class ValkeyGlide
      *      for framework attribution (e.g. "GlidePHP(tag)" by default, or "<lib_name>(tag)" when lib_name is set).
      *      An empty string (or null) is treated as UNSET, so no "(tag)" suffix is added. A non-empty value
      *      must contain only printable ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
+     * @param bool|null $search_coordinator Spread FT.SEARCH, FT.AGGREGATE and FT.PROFILE across shards
+     *      (default: false). Applies to cluster connections only and has no effect on a standalone client.
+     *      When true, those commands (other than with WITHCURSOR or LOCALONLY) go to a random slot and may be
+     *      served by a replica. Requires the valkey-search coordinator to be enabled on every shard; a shard
+     *      without it fails the query with an "Index not found" error.
      * @return bool True on successful connection, false on failure
      *
      * @throws ValkeyGlideException If conflicting parameters are specified or connection fails
@@ -567,6 +572,7 @@ class ValkeyGlide
         ?int $node_discovery_mode = null,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ): bool;
 
     /**
@@ -607,6 +613,7 @@ class ValkeyGlide
         ?int $node_discovery_mode = null,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ): bool;
 
     public function __destruct();

@@ -488,6 +488,17 @@ echo "PING result: " . $pingResult . "\n";
 $client->close();
 ```
 
+### Spreading Search Queries Across Shards (Cluster)
+
+By default `FT.SEARCH`, `FT.AGGREGATE` and `FT.PROFILE` go to the slot of the index name. With `search_coordinator: true`, a cluster client sends them (without `WITHCURSOR` or `LOCALONLY`) to a random slot, and a replica can serve them, so queries spread across shards. The valkey-search coordinator must be enabled on every shard; a shard without it fails the query with an `Index not found` error. The option has no effect on a standalone client.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    search_coordinator: true
+);
+```
+
 ### Persistent Clients (PHP-FPM)
 
 By default a client is closed at the end of the request. In PHP-FPM and other long-lived worker processes, a persistent client stays open and later requests in the same process reuse it, instead of connecting (and, for clusters, discovering the topology) on every request.

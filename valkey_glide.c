@@ -196,6 +196,8 @@ void valkey_glide_init_common_constructor_params(
     params->advanced_config            = NULL;
     params->lazy_connect               = 0;
     params->lazy_connect_is_null       = 1;
+    params->search_coordinator         = 0;
+    params->search_coordinator_is_null = 1;
     params->database_id                = 0;
     params->database_id_is_null        = 1;
     params->connection_timeout         = 0;
@@ -277,6 +279,9 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
 
     /* Set lazy connect option */
     config->lazy_connect = params->lazy_connect_is_null ? false : params->lazy_connect;
+
+    config->search_coordinator =
+        params->search_coordinator_is_null ? false : params->search_coordinator;
 
     /* Set database_id */
     config->database_id =
@@ -1274,6 +1279,8 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
                                           zval*                address_resolver,
                                           zval*                circuit_breaker,
                                           zend_long            node_discovery_mode,
+                                          zend_bool            search_coordinator,
+                                          zend_bool            search_coordinator_is_null,
                                           const char*          persistent_id,
                                           size_t               persistent_id_len) {
     valkey_glide_php_common_constructor_params_t common_params;
@@ -1322,6 +1329,9 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         common_params.lazy_connect         = Z_TYPE_P(lazy_connect_zval) == IS_TRUE;
         common_params.lazy_connect_is_null = false;
     }
+
+    common_params.search_coordinator         = search_coordinator;
+    common_params.search_coordinator_is_null = search_coordinator_is_null;
 
     common_params.context           = context;
     common_params.compression       = compression;
@@ -1465,39 +1475,41 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
 /* Shared by connect() and pconnect(); `persistent` makes the client persistent
  * even without a persistent_id. */
 static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) {
-    char*  host                     = NULL;
-    size_t host_len                 = 0;
-    char*  persistent_id            = NULL;
-    size_t persistent_id_len        = 0;
-    zval*  addresses                = NULL;
-    zval*  credentials              = NULL;
-    zval*  port_zval                = NULL;
-    zval*  timeout_zval             = NULL;
-    zval*  retry_interval_zval      = NULL;
-    zval*  read_timeout_zval        = NULL;
-    zval*  use_tls_zval             = NULL;
-    zval*  read_from_zval           = NULL;
-    zval*  request_timeout_zval     = NULL;
-    zval*  reconnect_strategy       = NULL;
-    zval*  database_id_zval         = NULL;
-    char*  client_name              = NULL;
-    size_t client_name_len          = 0;
-    char*  client_az                = NULL;
-    size_t client_az_len            = 0;
-    char*  lib_name                 = NULL;
-    size_t lib_name_len             = 0;
-    char*  client_info_tag          = NULL;
-    size_t client_info_tag_len      = 0;
-    zval*  advanced_config          = NULL;
-    zval*  lazy_connect_zval        = NULL;
-    zval*  context                  = NULL;
-    zval*  compression              = NULL;
-    zval*  client_side_cache        = NULL;
-    zval*  address_resolver         = NULL;
-    zval*  circuit_breaker          = NULL;
-    zval*  node_discovery_mode_zval = NULL;
+    char*     host                       = NULL;
+    size_t    host_len                   = 0;
+    char*     persistent_id              = NULL;
+    size_t    persistent_id_len          = 0;
+    zval*     addresses                  = NULL;
+    zval*     credentials                = NULL;
+    zval*     port_zval                  = NULL;
+    zval*     timeout_zval               = NULL;
+    zval*     retry_interval_zval        = NULL;
+    zval*     read_timeout_zval          = NULL;
+    zval*     use_tls_zval               = NULL;
+    zval*     read_from_zval             = NULL;
+    zval*     request_timeout_zval       = NULL;
+    zval*     reconnect_strategy         = NULL;
+    zval*     database_id_zval           = NULL;
+    char*     client_name                = NULL;
+    size_t    client_name_len            = 0;
+    char*     client_az                  = NULL;
+    size_t    client_az_len              = 0;
+    char*     lib_name                   = NULL;
+    size_t    lib_name_len               = 0;
+    char*     client_info_tag            = NULL;
+    size_t    client_info_tag_len        = 0;
+    zval*     advanced_config            = NULL;
+    zval*     lazy_connect_zval          = NULL;
+    zval*     context                    = NULL;
+    zval*     compression                = NULL;
+    zval*     client_side_cache          = NULL;
+    zval*     address_resolver           = NULL;
+    zval*     circuit_breaker            = NULL;
+    zval*     node_discovery_mode_zval   = NULL;
+    zend_bool search_coordinator         = 0;
+    zend_bool search_coordinator_is_null = 1;
 
-    ZEND_PARSE_PARAMETERS_START(0, 25)
+    ZEND_PARSE_PARAMETERS_START(0, 26)
     Z_PARAM_OPTIONAL
     Z_PARAM_STRING_OR_NULL(host, host_len)
     Z_PARAM_ZVAL_OR_NULL(port_zval)
@@ -1524,6 +1536,7 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
     Z_PARAM_ZVAL_OR_NULL(node_discovery_mode_zval)
     Z_PARAM_STRING_OR_NULL(lib_name, lib_name_len)
     Z_PARAM_STRING_OR_NULL(client_info_tag, client_info_tag_len)
+    Z_PARAM_BOOL_OR_NULL(search_coordinator, search_coordinator_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     if (persistent && persistent_id == NULL) {
@@ -1642,6 +1655,8 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
                                                 address_resolver,
                                                 circuit_breaker,
                                                 node_discovery_mode,
+                                                search_coordinator,
+                                                search_coordinator_is_null,
                                                 persistent_id,
                                                 persistent_id_len);
 

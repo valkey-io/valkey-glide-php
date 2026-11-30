@@ -384,51 +384,53 @@ int valkey_glide_cluster_map_phpredis_params(valkey_glide_php_common_constructor
 }
 
 PHP_METHOD(ValkeyGlideCluster, __construct) {
-    char*     name                    = NULL;
-    size_t    name_len                = 0;
-    zval*     seeds                   = NULL;
-    double    timeout                 = 0.0;
-    zend_bool timeout_is_null         = 1;
-    double    read_timeout            = 0.0;
-    zend_bool read_timeout_is_null    = 1;
-    zend_bool persistent              = 0;
-    zend_bool persistent_is_null      = 1;
-    zval*     auth                    = NULL;
-    zval*     phpredis_context        = NULL;
-    zval*     addresses               = NULL;
-    zend_bool use_tls                 = 0;
-    zend_bool use_tls_is_null         = 1;
-    zval*     credentials             = NULL;
-    zend_long read_from               = 0;
-    zend_bool read_from_is_null       = 1;
-    zend_long request_timeout         = 0;
-    zend_bool request_timeout_is_null = 1;
-    zval*     reconnect_strategy      = NULL;
-    char*     client_name             = NULL;
-    size_t    client_name_len         = 0;
-    zend_long periodic_checks         = 0;
-    zend_bool periodic_checks_is_null = 1;
-    char*     client_az               = NULL;
-    size_t    client_az_len           = 0;
-    char*     lib_name                = NULL;
-    size_t    lib_name_len            = 0;
-    char*     client_info_tag         = NULL;
-    size_t    client_info_tag_len     = 0;
-    zval*     advanced_config         = NULL;
-    zend_bool lazy_connect            = 0;
-    zend_bool lazy_connect_is_null    = 1;
-    zend_long database_id             = 0;
-    zend_bool database_id_is_null     = 1;
-    zval*     compression             = NULL;
-    zval*     client_side_cache       = NULL;
-    zval*     address_resolver        = NULL;
-    zval*     circuit_breaker         = NULL;
+    char*     name                       = NULL;
+    size_t    name_len                   = 0;
+    zval*     seeds                      = NULL;
+    double    timeout                    = 0.0;
+    zend_bool timeout_is_null            = 1;
+    double    read_timeout               = 0.0;
+    zend_bool read_timeout_is_null       = 1;
+    zend_bool persistent                 = 0;
+    zend_bool persistent_is_null         = 1;
+    zval*     auth                       = NULL;
+    zval*     phpredis_context           = NULL;
+    zval*     addresses                  = NULL;
+    zend_bool use_tls                    = 0;
+    zend_bool use_tls_is_null            = 1;
+    zval*     credentials                = NULL;
+    zend_long read_from                  = 0;
+    zend_bool read_from_is_null          = 1;
+    zend_long request_timeout            = 0;
+    zend_bool request_timeout_is_null    = 1;
+    zval*     reconnect_strategy         = NULL;
+    char*     client_name                = NULL;
+    size_t    client_name_len            = 0;
+    zend_long periodic_checks            = 0;
+    zend_bool periodic_checks_is_null    = 1;
+    char*     client_az                  = NULL;
+    size_t    client_az_len              = 0;
+    char*     lib_name                   = NULL;
+    size_t    lib_name_len               = 0;
+    char*     client_info_tag            = NULL;
+    size_t    client_info_tag_len        = 0;
+    zval*     advanced_config            = NULL;
+    zend_bool lazy_connect               = 0;
+    zend_bool lazy_connect_is_null       = 1;
+    zend_bool search_coordinator         = 0;
+    zend_bool search_coordinator_is_null = 1;
+    zend_long database_id                = 0;
+    zend_bool database_id_is_null        = 1;
+    zval*     compression                = NULL;
+    zval*     client_side_cache          = NULL;
+    zval*     address_resolver           = NULL;
+    zval*     circuit_breaker            = NULL;
 
     valkey_glide_php_common_constructor_params_t common_params;
     valkey_glide_init_common_constructor_params(&common_params);
     valkey_glide_object* valkey_glide;
 
-    ZEND_PARSE_PARAMETERS_START(0, 25)
+    ZEND_PARSE_PARAMETERS_START(0, 26)
     Z_PARAM_OPTIONAL
     Z_PARAM_STRING_OR_NULL(name, name_len)
     Z_PARAM_ARRAY_OR_NULL(seeds)
@@ -455,6 +457,7 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
     Z_PARAM_ARRAY_OR_NULL(circuit_breaker)
     Z_PARAM_STRING_OR_NULL(lib_name, lib_name_len)
     Z_PARAM_STRING_OR_NULL(client_info_tag, client_info_tag_len)
+    Z_PARAM_BOOL_OR_NULL(search_coordinator, search_coordinator_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
@@ -479,30 +482,32 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
     }
 
     /* Populate common_params */
-    common_params.addresses               = addresses;
-    common_params.use_tls                 = use_tls;
-    common_params.credentials             = credentials;
-    common_params.read_from               = read_from;
-    common_params.request_timeout         = request_timeout;
-    common_params.request_timeout_is_null = request_timeout_is_null;
-    common_params.reconnect_strategy      = reconnect_strategy;
-    common_params.client_name             = client_name;
-    common_params.client_name_len         = client_name_len;
-    common_params.client_az               = client_az;
-    common_params.client_az_len           = client_az_len;
-    common_params.lib_name                = lib_name;
-    common_params.lib_name_len            = lib_name_len;
-    common_params.client_info_tag         = client_info_tag;
-    common_params.client_info_tag_len     = client_info_tag_len;
-    common_params.advanced_config         = advanced_config;
-    common_params.lazy_connect            = lazy_connect;
-    common_params.lazy_connect_is_null    = lazy_connect_is_null;
-    common_params.database_id             = database_id;
-    common_params.database_id_is_null     = database_id_is_null;
-    common_params.compression             = compression;
-    common_params.client_side_cache       = client_side_cache;
-    common_params.address_resolver        = address_resolver;
-    common_params.circuit_breaker         = circuit_breaker;
+    common_params.addresses                  = addresses;
+    common_params.use_tls                    = use_tls;
+    common_params.credentials                = credentials;
+    common_params.read_from                  = read_from;
+    common_params.request_timeout            = request_timeout;
+    common_params.request_timeout_is_null    = request_timeout_is_null;
+    common_params.reconnect_strategy         = reconnect_strategy;
+    common_params.client_name                = client_name;
+    common_params.client_name_len            = client_name_len;
+    common_params.client_az                  = client_az;
+    common_params.client_az_len              = client_az_len;
+    common_params.lib_name                   = lib_name;
+    common_params.lib_name_len               = lib_name_len;
+    common_params.client_info_tag            = client_info_tag;
+    common_params.client_info_tag_len        = client_info_tag_len;
+    common_params.advanced_config            = advanced_config;
+    common_params.lazy_connect               = lazy_connect;
+    common_params.lazy_connect_is_null       = lazy_connect_is_null;
+    common_params.search_coordinator         = search_coordinator;
+    common_params.search_coordinator_is_null = search_coordinator_is_null;
+    common_params.database_id                = database_id;
+    common_params.database_id_is_null        = database_id_is_null;
+    common_params.compression                = compression;
+    common_params.client_side_cache          = client_side_cache;
+    common_params.address_resolver           = address_resolver;
+    common_params.circuit_breaker            = circuit_breaker;
 
     /* Map PHPRedis parameters to ValkeyGlide parameters */
     zval auth_storage;
