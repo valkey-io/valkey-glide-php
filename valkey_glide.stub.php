@@ -715,7 +715,7 @@ class ValkeyGlide
      * @param string $operation   The operation to perform: AND, OR, XOR or NOT.
      * @param string $deskey      The key in which to store the result.
      * @param string $srckey      The first source key.
-     * @param string ...$other_keys Additional source keys.
+     * @param string $other_keys  Additional source keys passed in a variadic fashion.
      *
      * @return ValkeyGlide|int|false The size of the string stored in the destination key, or false on failure.
      *
