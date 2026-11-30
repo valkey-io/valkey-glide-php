@@ -589,13 +589,27 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
     public function testConstructorWithSearchCoordinatorIgnoredOnStandalone()
     {
+        $connectParams = [
+            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'search_coordinator' => true,
+        ];
+        $auth = $this->getAuth();
+        if ($auth) {
+            if (is_array($auth) && count($auth) > 1) {
+                $connectParams['credentials'] = ['username' => $auth[0], 'password' => $auth[1]];
+            } elseif (is_array($auth)) {
+                $connectParams['credentials'] = ['password' => $auth[0]];
+            } else {
+                $connectParams['credentials'] = ['password' => $auth];
+            }
+        }
+        if ($this->getTLS()) {
+            $connectParams['use_tls'] = true;
+            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+
         $valkey_glide = new ValkeyGlide();
-        $this->assertTrue($valkey_glide->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
-            use_tls: $this->getTLS(),
-            credentials: $this->getAuth(),
-            search_coordinator: true
-        ));
+        $this->assertTrue($valkey_glide->connect(...$connectParams));
 
         try {
             $this->assertTrue($valkey_glide->ping());
