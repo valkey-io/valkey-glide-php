@@ -72,7 +72,7 @@ function createClient(
 ): object {
     if ($clientType === ClientType::GLIDE || $clientType === ClientType::GLIDE_COMPRESSED) {
         $compression = $clientType === ClientType::GLIDE_COMPRESSED
-            ? ['backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD]
+            ? ['enabled' => true, 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD]
             : null;
         $advancedConfig = $useTls ? ['tls_config' => ['use_insecure_tls' => true]] : null;
         if ($isCluster) {
