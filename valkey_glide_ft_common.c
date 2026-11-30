@@ -12,7 +12,6 @@
 #include "config.h"
 #endif
 
-#include <math.h>
 #include <zend.h>
 #include <zend_API.h>
 #include <zend_exceptions.h>

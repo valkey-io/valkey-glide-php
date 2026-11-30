@@ -109,7 +109,7 @@ class FtBuilderValidationTest extends TestSuite
         }
         $this->assertEquals(1, count($deprecations));
         $this->assertTrue(str_contains($deprecations[0], 'withSortKeys() without sortBy() is deprecated'));
-        $this->assertTrue(in_array('WITHSORTKEYS', $options['options'], true) || isset($options['options']['WITHSORTKEYS']));
+        $this->assertTrue($options['options']['WITHSORTKEYS']);
     }
 
     public function testVsimRejectsNonFiniteShardKRatio(): void
