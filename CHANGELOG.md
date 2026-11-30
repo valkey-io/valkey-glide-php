@@ -4,7 +4,6 @@
 
 ### Breaking Changes
 
-* `FtAggregateBuilder::load()` throws for a field that is neither a string nor a `LoadField` ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * `ValkeyGlideCluster` constructed with PHPRedis-style parameters (`$seeds`, `$auth`, ...) now reads from primaries when `read_from` is not given, matching PHPRedis `RedisCluster`. It previously defaulted to `READ_FROM_PREFER_REPLICA`. Pass `read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA` or set `OPT_SLAVE_FAILOVER` to `FAILOVER_DISTRIBUTE_SLAVES` to keep replica reads ([#369](https://github.com/valkey-io/valkey-glide-php/issues/369))
 * An AZ-affinity read strategy (`READ_FROM_AZ_AFFINITY`, `READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY`, or `READ_FROM_AZ_AFFINITY_ALL_NODES`) configured without a valid `client_az` now throws at client creation. Previously the core logged a warning and downgraded the strategy to `PreferReplica`, so reads silently went to arbitrary nodes. A `client_az` that is empty, whitespace-only, contains a NUL byte, or has leading/trailing whitespace is rejected ([#316](https://github.com/valkey-io/valkey-glide-php/issues/316))
 * `zRem()` and `zMscore()` now convert non-string members with PHP's string conversion, as `zAdd()` and PHPRedis do, so a member added as `false` or a float is found with the same value. They sent `false` as `"0"` and floats with six significant digits (`%.6g`), so `zRem($key, false)` now removes the member `""` instead of `"0"`, and `zRem($key, 1.23456789)` removes `"1.23456789"` instead of `"1.23457"`. To keep matching a member stored under the old form, pass that string, for example `zRem($key, '0')` ([#380](https://github.com/valkey-io/valkey-glide-php/issues/380))
@@ -18,6 +17,7 @@
 
 ### Deprecated
 
+* `FtAggregateBuilder::load()` with an entry that is neither a string nor a `LoadField` is deprecated and emits `E_USER_DEPRECATED`; the entry is still sent as given ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * The `hSetEx($key, $seconds, $mode, $field, $value, ...$fields_and_vals)` form and `hPSetEx()` are deprecated and emit `E_DEPRECATED` on every call. They keep their behavior and gain no new options. Use the PHPRedis form `hSetEx($key, [$field => $value, ...], ['EX' => $seconds])`, or `['PX' => $ms]` instead of `hPSetEx`. A `$mode` of `'NX'`/`'XX'` (a field condition) becomes `'FNX'`/`'FXX'` in the new `$expiry` array; plain `'NX'`/`'XX'` there is the key condition ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
 ### Features

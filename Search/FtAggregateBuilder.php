@@ -132,8 +132,8 @@ class FtAggregateBuilder
      *
      * @param array<string|LoadField> $fields
      *
-     * @throws \ValkeyGlideException if an entry is neither a string nor a
-     *         LoadField.
+     * An entry that is neither a string nor a LoadField is deprecated: it
+     * raises E_USER_DEPRECATED and is sent as given.
      */
     public function load(array $fields): self
     {
@@ -151,7 +151,11 @@ class FtAggregateBuilder
             } elseif (is_string($field)) {
                 $entryTokens[] = $field;
             } else {
-                throw new \ValkeyGlideException('FtAggregateBuilder::load: each field must be a string or a LoadField');
+                trigger_error(
+                    'FtAggregateBuilder::load(): passing an entry that is neither a string nor a LoadField is deprecated',
+                    E_USER_DEPRECATED
+                );
+                $entryTokens[] = $field;
             }
         }
         $this->tokens[] = 'LOAD';

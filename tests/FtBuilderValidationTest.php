@@ -71,28 +71,34 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertEquals(['q' => 'abc', 'n' => 10], $options['params']);
     }
 
-    public function testLoadAcceptsOnlyStringsAndLoadFields(): void
+    public function testHybridLoadAcceptsOnlyStringsAndLoadFields(): void
     {
         $this->assertThrowsMatch(
             null,
             fn() => $this->hybrid()->load(['a', new LoadField('b', 'bb'), ['as' => 'orphan']]),
             '/must be a string or a LoadField/'
         );
-        $this->assertThrowsMatch(
-            null,
-            fn() => (new FtAggregateBuilder())->index('idx')->query('*')->load(['a', ['as' => 'orphan']]),
-            '/must be a string or a LoadField/'
-        );
+    }
+
+    public function testAggregateLoadDeprecatesOtherEntryTypes(): void
+    {
         $aggregate = (new FtAggregateBuilder())->index('idx')->query('*')
             ->load(['a', new LoadField('b', 'bb')])->toArray();
         $this->assertEquals(['LOAD', '4', 'a', 'b', 'AS', 'bb'], array_slice($aggregate['options'], 0, 6));
 
-        $retried = (new FtAggregateBuilder())->index('idx')->query('*');
+        $deprecations = [];
+        set_error_handler(function (int $errno, string $msg) use (&$deprecations) {
+            $deprecations[] = $msg;
+            return true;
+        }, E_USER_DEPRECATED);
         try {
-            $retried->load([['as' => 'orphan']]);
-        } catch (\ValkeyGlideException $e) {
+            $options = (new FtAggregateBuilder())->index('idx')->query('*')->load(['a', 7])->toArray();
+        } finally {
+            restore_error_handler();
         }
-        $this->assertEquals(['LOAD', '1', 'title'], array_slice($retried->load(['title'])->toArray()['options'], 0, 3));
+        $this->assertEquals(1, count($deprecations));
+        $this->assertTrue(str_contains($deprecations[0], 'FtAggregateBuilder::load()'));
+        $this->assertEquals(['LOAD', '2', 'a', 7], array_slice($options['options'], 0, 4));
     }
 
     public function testWithSortKeysWithoutSortByIsDeprecated(): void
