@@ -981,6 +981,10 @@ APPEND_METHOD_IMPL(ValkeyGlideCluster)
 DELIFEQ_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
+/* {{{ proto int ValkeyGlideCluster::delex(string key, ?array options = null) */
+DELEX_METHOD_IMPL(ValkeyGlideCluster)
+/* }}} */
+
 /* {{{ proto long ValkeyGlideCluster::getbit(string key, long val) */
 GETBIT_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */

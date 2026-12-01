@@ -250,6 +250,28 @@ class ValkeyGlideBatchTest extends ValkeyGlideBaseTest
         $this->assertEquals(0, $this->valkey_glide->exists($key));
     }
 
+    public function testDelExBatch()
+    {
+        if (!$this->minVersionCheck('9.2.0')) {
+            $this->markTestSkipped('DELEX requires Valkey 9.2.0+ (current: ' . $this->version . ')');
+        }
+
+        $key = '{xyz}batch_delex_' . uniqid();
+
+        $this->valkey_glide->set($key, 'value');
+
+        // Condition not met, then met
+        $results = $this->valkey_glide->multi()
+            ->delex($key, ['IFNE' => 'value'])
+            ->delex($key, ['IFEQ' => 'value'])
+            ->exec();
+
+        $this->assertEquals([0, 1], $results);
+
+        // Verify server-side effects
+        $this->assertEquals(0, $this->valkey_glide->exists($key));
+    }
+
     public function testSetIfNeBatch()
     {
         if (!$this->minVersionCheck('9.2.0')) {

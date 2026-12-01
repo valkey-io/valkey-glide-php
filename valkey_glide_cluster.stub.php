@@ -762,6 +762,11 @@ class ValkeyGlideCluster
     public function del(array|string $key, string ...$other_keys): ValkeyGlideCluster|int|false;
 
     /**
+     * @see ValkeyGlide::delex()
+     */
+    public function delex(string $key, ?array $options = null): ValkeyGlideCluster|int|false;
+
+    /**
      * @see ValkeyGlide::delIfEq()
      */
     public function delIfEq(string $key, string $value): ValkeyGlideCluster|bool;

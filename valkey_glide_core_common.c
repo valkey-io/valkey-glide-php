@@ -243,6 +243,7 @@ int prepare_core_args(core_command_args_t* args,
         case Copy:
         case Decr:
         case DecrBy:
+        case DelEx:
         case DelIfEq:
         case GetEx:
         case GetSet:
@@ -451,9 +452,7 @@ int prepare_key_value_args(core_command_args_t* args,
     if (args->options.keep_ttl) {
         total_args++; /* KEEPTTL */
     }
-    if (args->options.has_ifeq || args->options.has_ifne) {
-        total_args += 2; /* IFEQ/IFNE + value */
-    }
+    total_args += 2 * args->options.condition_count; /* IFEQ/IFNE + value */
     if (args->options.persist) {
         total_args++; /* PERSIST */
     }
@@ -628,13 +627,15 @@ int prepare_key_value_args(core_command_args_t* args,
         arg_idx++;
     }
 
-    if (args->options.has_ifeq || args->options.has_ifne) {
-        (*cmd_args)[arg_idx]     = (uintptr_t) (args->options.has_ifeq ? "IFEQ" : "IFNE");
+    for (int i = 0; i < args->options.condition_count; i++) {
+        const value_condition_t* cond = &args->options.conditions[i];
+
+        (*cmd_args)[arg_idx]     = (uintptr_t) cond->name;
         (*cmd_args_len)[arg_idx] = 4;
         arg_idx++;
 
-        (*cmd_args)[arg_idx]     = (uintptr_t) args->options.if_value;
-        (*cmd_args_len)[arg_idx] = args->options.if_len;
+        (*cmd_args)[arg_idx]     = (uintptr_t) cond->value;
+        (*cmd_args_len)[arg_idx] = cond->len;
         arg_idx++;
     }
 
@@ -1520,23 +1521,74 @@ int parse_set_options(zval* options, core_options_t* opts) {
                     return 0;
                 }
             }
-            /* IFEQ / IFNE options - string comparison value. A later one replaces an earlier
-             * one. */
-            else if (strcasecmp(opt, "IFEQ") == 0 || strcasecmp(opt, "IFNE") == 0) {
-                if (Z_TYPE_P(z_option) != IS_STRING) {
-                    return 0;
-                }
-
-                opts->if_value = Z_STRVAL_P(z_option);
-                opts->if_len   = Z_STRLEN_P(z_option);
-                opts->has_ifeq = (strcasecmp(opt, "IFEQ") == 0);
-                opts->has_ifne = !opts->has_ifeq;
+            /* IFEQ / IFNE options */
+            else if (parse_value_condition_option(opt, strlen(opt), z_option, opts) == 0) {
+                return 0;
             }
         }
     }
     ZEND_HASH_FOREACH_END();
 
     return 1;
+}
+
+/**
+ * Parse an IFEQ/IFNE value condition. The comparison value must be a string. Conditions are
+ * sent in the order given, so more than one makes the server reject the command.
+ *
+ * `name` is matched case-insensitively over `name_len` bytes. Returns 1 if the condition was
+ * parsed, 0 if its value is invalid, or -1 if `name` is not IFEQ or IFNE.
+ */
+int parse_value_condition_option(const char*     name,
+                                 size_t          name_len,
+                                 zval*           value,
+                                 core_options_t* opts) {
+    int is_ifeq = (zend_binary_strcasecmp(name, name_len, "IFEQ", 4) == 0);
+
+    if (!is_ifeq && zend_binary_strcasecmp(name, name_len, "IFNE", 4) != 0) {
+        return -1;
+    }
+
+    ZVAL_DEREF(value);
+    if (Z_TYPE_P(value) != IS_STRING) {
+        return 0;
+    }
+
+    if (opts->condition_count < MAX_VALUE_CONDITIONS) {
+        value_condition_t* cond = &opts->conditions[opts->condition_count++];
+
+        cond->name  = is_ifeq ? "IFEQ" : "IFNE";
+        cond->value = Z_STRVAL_P(value);
+        cond->len   = Z_STRLEN_P(value);
+    }
+    return 1;
+}
+
+/**
+ * Parse DELEX options: ['IFEQ' => 'value'] or ['IFNE' => 'value']. Other keys are ignored.
+ *
+ * Returns 0 if a comparison value is invalid or no condition is given, since DELEX requires
+ * one.
+ */
+int parse_delex_options(zval* options, core_options_t* opts) {
+    zend_string* option_key;
+    zval*        z_option;
+
+    memset(opts, 0, sizeof(core_options_t));
+
+    if (!options || Z_TYPE_P(options) != IS_ARRAY) {
+        return 0;
+    }
+
+    ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(options), option_key, z_option) {
+        if (option_key && parse_value_condition_option(
+                              ZSTR_VAL(option_key), ZSTR_LEN(option_key), z_option, opts) == 0) {
+            return 0;
+        }
+    }
+    ZEND_HASH_FOREACH_END();
+
+    return opts->condition_count > 0;
 }
 
 int process_core_int_result(CommandResponse* response, void* output, zval* return_value) {
