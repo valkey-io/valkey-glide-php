@@ -1254,7 +1254,6 @@ int execute_set_command_internal(valkey_glide_object* valkey_glide,
                                  size_t*              old_val_len,
                                  zval*                return_value) {
     core_command_args_t args = {0};
-    args.glide_client        = valkey_glide->glide_client;
     args.cmd_type            = Set;
     args.key                 = key;
     args.key_len             = key_len;
@@ -1272,6 +1271,12 @@ int execute_set_command_internal(valkey_glide_object* valkey_glide,
             /* If parsing failed, return error */
             return 0;
         }
+    }
+
+    /* Read the handle after parsing: an error handler run by it may have closed the client */
+    args.glide_client = valkey_glide->glide_client;
+    if (!args.glide_client) {
+        return 0;
     }
 
     /* Set expire if provided */

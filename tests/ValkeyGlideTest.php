@@ -1023,7 +1023,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         try {
             $this->valkey_glide->del('foo');
             $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['NXX']));
+            $this->assertKeyEquals('bar', 'foo');
             $this->assertTrue($this->valkey_glide->set('foo', 'baz', ['KEEPTTL' => true, 'EX' => 60]));
+            $this->assertKeyEquals('baz', 'foo');
+            $this->assertBetween($this->valkey_glide->ttl('foo'), 58, 60);
             $this->assertTrue($this->valkey_glide->set('foo', 'qux', [null, 'XX']));
         } finally {
             restore_error_handler();
@@ -1046,6 +1049,46 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             restore_error_handler();
         }
         $this->assertKeyEquals('qux', 'foo');
+
+        $this->valkey_glide->del('foo');
+    }
+
+    /* The E_DEPRECATED handler for an unknown SET option may close the client or change
+     * referenced option values; set() must not use what it changed */
+    public function testSetUnknownOptionHandlerSideEffects()
+    {
+        $this->valkey_glide->del('foo');
+
+        // The handler closes the client: set() returns false without sending
+        $client = $this->newInstance();
+        set_error_handler(function () use ($client): bool {
+            $client->close();
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $this->assertFalse($client->set('foo', 'closed', ['NXX']));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertKeyMissing('foo');
+
+        if (!$this->is_valkey || !$this->minVersionCheck('8.1.0')) {
+            return;
+        }
+
+        // The handler replaces a referenced IFEQ value: the new value is compared
+        $this->assertTrue($this->valkey_glide->set('foo', 'bar'));
+        $cmp = str_repeat('x', 3);
+        set_error_handler(function () use (&$cmp): bool {
+            $cmp = str_repeat('bar', 1);
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $this->assertTrue($this->valkey_glide->set('foo', 'baz', ['IFEQ' => &$cmp, 'NXX']));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertKeyEquals('baz', 'foo');
 
         $this->valkey_glide->del('foo');
     }
