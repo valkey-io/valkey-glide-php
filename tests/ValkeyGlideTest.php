@@ -11710,13 +11710,15 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             return new ValkeyGlideCluster(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
-                persistent: true
+                persistent: true,
+                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
             );
         }
         $client = new ValkeyGlide();
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
-            persistent_id: 'prefix_test'
+            persistent_id: 'prefix_test',
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
         );
         return $client;
     }
