@@ -12,11 +12,11 @@ Note: After installation, add "extension=valkey_glide" to your php.ini file.</de
   <email>noreply@valkey.io</email>
   <active>yes</active>
  </lead>
- <date>2025-01-26</date>
+ <date>2026-11-17</date>
  <time>18:25:00</time>
  <version>
-  <release>1.1.2</release>
-  <api>1.1.2</api>
+  <release>1.2.0</release>
+  <api>1.2.0</api>
  </version>
  <stability>
   <release>stable</release>
@@ -121,12 +121,15 @@ Requirements:
    <dir name="Search">
     <file name="FtAggregateBuilder.php" role="php" />
     <file name="FtCreateBuilder.php" role="php" />
+    <file name="FtHybridBuilder.php" role="php" />
     <file name="FtNumericField.php" role="php" />
+    <file name="FtPipelineClauses.php" role="php" />
     <file name="FtReducer.php" role="php" />
     <file name="FtSearchBuilder.php" role="php" />
     <file name="FtTagField.php" role="php" />
     <file name="FtTextField.php" role="php" />
     <file name="FtVectorField.php" role="php" />
+    <file name="LoadField.php" role="php" />
    </dir>
    <dir name="src">
     <file name="client_constructor_mock.c" role="src" />
