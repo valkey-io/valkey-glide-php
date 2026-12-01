@@ -72,7 +72,7 @@
 
 ### Changes
 
-* Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `SCORER`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD`/`NOHL`/`SORTABLE UNF`, FLOAT16/BFLOAT16 vectors and `FtVectorField::sortable()` ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `SCORER`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD`/`SORTABLE UNF` and FLOAT16/BFLOAT16 vectors ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * Add the `FtReducer::toList()`, `firstValue()` and `randomSample()` reducers ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * On a standalone client, cursor paging needs `READ_FROM_PRIMARY` ([valkey-glide#7860](https://github.com/valkey-io/valkey-glide/issues/7860)) ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * `FT.*` methods called inside `multi()` or `pipeline()` run immediately and are not part of `exec()`'s result ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))

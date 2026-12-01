@@ -2444,31 +2444,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         }
     }
 
-    /* ── FT.CREATE NOHL (C-1, valkey-search 1.3) ──────────────────────── */
-
-    public function testFtCreateNoHighlight()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $result = $this->getClient()->ftCreate(
-                (new FtCreateBuilder())
-                    ->index($idx)
-                    ->on('HASH')
-                    ->prefix([$prefix])
-                    ->noHighlight()
-                    ->addField(new FtTextField('title'))
-            );
-            $this->assertTrue($result);
-        } finally {
-            $this->getClient()->ftDropIndex($idx);
-        }
-    }
-
     /* ── FT.SEARCH WITHSCORES + SCORER (valkey-search 1.3) ───────── */
 
     public function testFtSearchWithScoresAndScorer()

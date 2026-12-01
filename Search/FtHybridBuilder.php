@@ -238,7 +238,7 @@ class FtHybridBuilder
 
     /**
      * Fuse the two arms using a caller-supplied expression (a
-     * valkey-search extension not present in RediSearch's FT.HYBRID).
+     * valkey-search extension to FT.HYBRID).
      *
      * @param string      $expr         Fusion expression, e.g.
      *                                   `'@__search_score + @__vector_score'`.

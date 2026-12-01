@@ -329,15 +329,12 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
         ft_buf_destroy(&attrs);
     }
 
-    /* SORTABLE (common to TEXT, TAG, NUMERIC, VECTOR). UNF is only
+    /* SORTABLE (common to TEXT, TAG, NUMERIC). UNF is only
      * recognised by the server directly after SORTABLE (valkey-search
      * 1.3.0, src/commands/ft_create_parser.cc: "UNF is only recognized
      * directly after SORTABLE, as in Redis") -- so it is emitted here,
      * immediately after the SORTABLE token, and only when 'sortable' is
-     * also true. VECTOR fields accept SORTABLE for RediSearch-client
-     * compatibility (it has no effect) but never UNF; the PHP builder
-     * (FtVectorField) has no unf() method, so 'unf' never appears
-     * alongside a VECTOR schema entry in practice. */
+     * also true. */
     if ((z = ft_find(field, "sortable")) && zend_is_true(z)) {
         FT_BUF_LIT(buf, "SORTABLE");
         if ((z = ft_find(field, "unf")) && zend_is_true(z)) {
@@ -367,7 +364,7 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
  * ==================================================================== */
 
 /* Serialize the FT.CREATE options array (ON, PREFIX, FILTER, LANGUAGE,
- * SCORE_FIELD, NOHL, and the FT 1.2-era text-indexing flags) into buf. */
+ * SCORE_FIELD, and the FT 1.2-era text-indexing flags) into buf. */
 static void ft_build_create_options(ft_arg_buf_t* buf, HashTable* opts) {
     zval* z;
 
@@ -432,7 +429,7 @@ static void ft_build_create_options(ft_arg_buf_t* buf, HashTable* opts) {
         ft_buf_add(buf, Z_STRVAL_P(z), Z_STRLEN_P(z));
     }
 
-    /* FILTER, SCORE_FIELD, NOHL (valkey-search 1.3.0,
+    /* FILTER, SCORE_FIELD (valkey-search 1.3.0,
      * src/commands/ft_create_parser.cc). */
     if ((z = ft_find(opts, "FILTER")) && Z_TYPE_P(z) == IS_STRING) {
         FT_BUF_LIT(buf, "FILTER");
@@ -442,10 +439,6 @@ static void ft_build_create_options(ft_arg_buf_t* buf, HashTable* opts) {
     if ((z = ft_find(opts, "SCORE_FIELD")) && Z_TYPE_P(z) == IS_STRING) {
         FT_BUF_LIT(buf, "SCORE_FIELD");
         ft_buf_add(buf, Z_STRVAL_P(z), Z_STRLEN_P(z));
-    }
-
-    if ((z = ft_find(opts, "NOHL")) && zend_is_true(z)) {
-        FT_BUF_LIT(buf, "NOHL");
     }
 }
 
