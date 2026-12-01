@@ -1050,7 +1050,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('foo');
     }
 
-    /* IFEQ/IFNE take only string comparison values; NX/XX combinations are sent to the server */
+    /* IFEQ/IFNE take only string comparison values; combinations with NX/XX or each other are sent to the server */
     public function testValkeyIfEqIfNeInvalidCombinations()
     {
         if (! $this->is_valkey || ! $this->minVersionCheck('8.1.0')) {
@@ -1086,12 +1086,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $this->assertEquals('', $warning);
             $this->assertStringContains('syntax error', (string) $this->valkey_glide->getLastError());
 
-            // When both IFEQ and IFNE are given, the last one applies
-            $this->assertTrue($this->valkey_glide->set('foo', 'bar'));
-            $this->assertFalse($this->valkey_glide->set('foo', 'baz', ['IFEQ' => 'bar', 'IFNE' => 'bar']));
-            $this->assertEquals('bar', $this->valkey_glide->get('foo'));
-            $this->assertTrue($this->valkey_glide->set('foo', 'baz', ['IFNE' => 'bar', 'IFEQ' => 'bar']));
-            $this->assertEquals('baz', $this->valkey_glide->get('foo'));
+            // Both IFEQ and IFNE are sent, and the server rejects the command
+            $this->assertTrue($this->valkey_glide->clearLastError());
+            $this->assertFalse($this->valkey_glide->set('foo', 'baz', ['IFEQ' => 'bar', 'IFNE' => 'other']));
+            $this->assertStringContains('syntax error', (string) $this->valkey_glide->getLastError());
         }
 
         $this->valkey_glide->del('foo');
@@ -6513,6 +6511,62 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals(0, $this->valkey_glide->exists($key));
     }
 
+    public function testDelEx(): void
+    {
+        if (!$this->minVersionCheck('9.2.0')) {
+            $this->markTestSkipped('DELEX requires Valkey 9.2.0+ (current: ' . $this->version . ')');
+        }
+
+        $key = 'delex_' . uniqid();
+        $this->valkey_glide->set($key, 'value');
+
+        // Condition not met - key remains untouched.
+        $this->assertEquals(0, $this->valkey_glide->delex($key, ['IFEQ' => 'other']));
+        $this->assertKeyEquals('value', $key);
+
+        // Condition met - key is deleted. Option names are case-insensitive.
+        $this->assertEquals(1, $this->valkey_glide->delex($key, ['ifeq' => 'value']));
+        $this->assertKeyMissing($key);
+
+        $this->valkey_glide->set($key, 'value');
+        $this->assertEquals(1, $this->valkey_glide->delex($key, ['IFNE' => 'other']));
+        $this->assertKeyMissing($key);
+
+        // A referenced comparison value is followed.
+        $this->valkey_glide->set($key, 'value');
+        $cmp = 'value';
+        $this->assertEquals(1, $this->valkey_glide->delex($key, ['IFEQ' => &$cmp]));
+        $this->assertKeyMissing($key);
+
+        // Both IFEQ and IFNE are sent, and the server rejects the command.
+        $this->valkey_glide->set($key, 'value');
+        $this->assertTrue($this->valkey_glide->clearLastError());
+        $this->assertFalse($this->valkey_glide->delex($key, ['IFEQ' => 'value', 'IFNE' => 'other']));
+        $this->assertStringContains('wrong number of arguments', (string) $this->valkey_glide->getLastError());
+
+        $this->valkey_glide->del($key);
+    }
+
+    /* DELEX without a valid IFEQ/IFNE condition is rejected without sending */
+    public function testDelExInvalidOptions(): void
+    {
+        $key = 'delex_invalid_' . uniqid();
+        $this->valkey_glide->set($key, 'value');
+
+        $this->assertTrue($this->valkey_glide->clearLastError());
+        $this->assertFalse($this->valkey_glide->delex($key));
+        $this->assertFalse($this->valkey_glide->delex($key, ['IFDEQ' => 'value']));
+        $this->assertFalse($this->valkey_glide->delex($key, ["IFEQ\0x" => 'value']));
+        $this->assertFalse($this->valkey_glide->delex($key, ['IFNE']));
+        $this->assertFalse($this->valkey_glide->delex($key, ['IFNE' => 42]));
+
+        // No server error was recorded and the key was not deleted.
+        $this->assertNull($this->valkey_glide->getLastError());
+        $this->assertKeyEquals('value', $key);
+
+        $this->valkey_glide->del($key);
+    }
+
     public function testHashFieldExpirationCommandValidation(): void
     {
         if (!$this->compare_major_version_number(9)) {
@@ -11656,13 +11710,15 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             return new ValkeyGlideCluster(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
-                persistent: true
+                persistent: true,
+                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
             );
         }
         $client = new ValkeyGlide();
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
-            persistent_id: 'prefix_test'
+            persistent_id: 'prefix_test',
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
         );
         return $client;
     }
@@ -11817,6 +11873,29 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $this->assertKeyEquals('value', 'delifeq', $raw);
 
         $raw->del("{$p}delifeq", 'delifeq');
+        $client->close();
+    }
+
+    public function testPrefixDelEx()
+    {
+        if (!$this->minVersionCheck('9.2.0')) {
+            $this->markTestSkipped('DELEX requires Valkey 9.2.0+ (current: ' . $this->version . ')');
+        }
+
+        $raw = $this->valkey_glide;
+        $p = self::KEY_PREFIX;
+        $raw->del("{$p}delex", 'delex');
+
+        $client = $this->newPrefixedInstance();
+
+        // The prefix is applied to the key, so only the prefixed key is compared and deleted.
+        $this->assertTrue($raw->set("{$p}delex", 'value'));
+        $this->assertTrue($raw->set('delex', 'value'));
+        $this->assertEquals(1, $client->delex('delex', ['IFEQ' => 'value']));
+        $this->assertKeyMissing("{$p}delex", $raw);
+        $this->assertKeyEquals('value', 'delex', $raw);
+
+        $raw->del('delex');
         $client->close();
     }
 

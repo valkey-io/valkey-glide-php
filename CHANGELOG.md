@@ -22,6 +22,7 @@
 
 ### Features
 
+* Add `DELEX` command for standalone and cluster clients ([#500](https://github.com/valkey-io/valkey-glide-php/issues/500))
 * `hSetEx` accepts the PHPRedis signature `hSetEx(string $key, array $fields, ?array $expiry = null)`, with key `NX`/`XX` conditions (Valkey 9.1+), `EXAT`, `PXAT`, and `KEEPTTL` through the `$expiry` array, e.g. `['XX', 'FNX', 'EX' => 60]` ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
 ### Fixes
@@ -78,7 +79,7 @@
 * `FT.*` methods called inside `multi()` or `pipeline()` run immediately and are not part of `exec()`'s result ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * `FtSearchBuilder::withSortKeys()` without `sortBy()` is deprecated ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * Add PHP 8.6 to the supported versions and the CI test matrix. The extension no longer uses `XtOffsetOf`, `zval_is_true`, `zval_dtor` and `INI_INT`, which PHP 8.6 removed; their replacements (`offsetof`, `zend_is_true`, `zval_ptr_dtor_nogc`, `zend_ini_long`) work on all supported PHP versions
-* Add `IFNE` option to `set()` for standalone and cluster clients (Valkey 9.2+): `set($key, $value, ['IFNE' => $comparison])` sets the key only if its current value differs from `$comparison`, and sets a missing key. It follows the same rules as `IFEQ`: the comparison value must be a string, and if both are given, the last one applies ([#406](https://github.com/valkey-io/valkey-glide-php/issues/406))
+* Add `IFNE` option to `set()` for standalone and cluster clients (Valkey 9.2+): `set($key, $value, ['IFNE' => $comparison])` sets the key only if its current value differs from `$comparison`, and sets a missing key. It follows the same rules as `IFEQ`: the comparison value must be a string. If both are given, the command is sent and the server rejects it with a syntax error ([#406](https://github.com/valkey-io/valkey-glide-php/issues/406))
 * At most 10,000 messages or 64 MiB of payload are queued per pub/sub subscriber (a single larger message is still delivered when the queue is empty). When a slow callback falls behind, newer messages are dropped and a warning with the drop count is logged (at most once per second); previously every message was queued, without a limit ([#363](https://github.com/valkey-io/valkey-glide-php/issues/363))
 * Add persistent clients for PHP-FPM and other long-lived worker processes: `connect(persistent_id: ...)` and `new ValkeyGlideCluster(persistent: true)` keep the client open after the request and reuse it in later requests that use the same configuration, instead of connecting (and, for clusters, discovering the topology) on every request. New ini setting `valkey_glide.max_persistent_clients` (default 32) caps kept clients per process (per thread under ZTS). See "Persistent Clients" in the README ([#219](https://github.com/valkey-io/valkey-glide-php/issues/219))
 * Add `ValkeyGlide::pconnect()`, which takes the same arguments as `connect()` and keeps the client as a persistent client, even without a `persistent_id`, unless `valkey_glide.max_persistent_clients` is `0` (PHPRedis compatible). It is standalone only; for the cluster client use `new ValkeyGlideCluster(persistent: true)`
