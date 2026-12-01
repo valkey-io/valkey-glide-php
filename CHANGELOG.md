@@ -17,6 +17,7 @@
 
 ### Deprecated
 
+* `FtAggregateBuilder::load()` with an entry that is neither a string nor a `LoadField` is deprecated and emits `E_USER_DEPRECATED`; the entry is still sent as given ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * The `hSetEx($key, $seconds, $mode, $field, $value, ...$fields_and_vals)` form and `hPSetEx()` are deprecated and emit `E_DEPRECATED` on every call. They keep their behavior and gain no new options. Use the PHPRedis form `hSetEx($key, [$field => $value, ...], ['EX' => $seconds])`, or `['PX' => $ms]` instead of `hPSetEx`. A `$mode` of `'NX'`/`'XX'` (a field condition) becomes `'FNX'`/`'FXX'` in the new `$expiry` array; plain `'NX'`/`'XX'` there is the key condition ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
 ### Features
@@ -25,7 +26,8 @@
 
 ### Fixes
 
-* `ftCreate()`, `ftSearch()` and `ftAggregate()` now send float arguments (`FtCreateBuilder::score()`, `FtTextField::weight()` and `PARAMS` values) in the shortest form that reads back as the same double, with a `.` as the decimal point under any locale. `ftCreate()` and `ftSearch()` rounded them to 6 significant digits, so `0.123456789` was sent as `0.123457` and `1234567.0` as `1.23457e+6`, and under a locale with a decimal comma `2.5` was sent as `2,5`. `FtAggregateBuilder::params()` rounded floats to the `precision` INI setting (14 significant digits by default), so `0.1 + 0.2` was sent as `0.3` ([#488](https://github.com/valkey-io/valkey-glide-php/issues/488))
+* `FtAggregateBuilder::params()` now leaves float values as floats, so `ftAggregate()` sends them in the shortest form that reads back as the same double. It converted them with `(string)`, which rounds to the `precision` INI setting (14 significant digits by default), so `0.1 + 0.2` was sent as `0.3` ([#488](https://github.com/valkey-io/valkey-glide-php/issues/488))
+* `ftCreate()` and `ftSearch()` send float arguments in full precision, not rounded to six significant digits ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * `ValkeyGlideCluster` now uses a PHPRedis-style `$auth` given as a password, `[password]`, `[user, password]` or `['user' => ..., 'pass' => ...]`, and converts scalars and a null user as PHPRedis `RedisCluster` does. Only a `$credentials`-style array was read, so these connected without credentials. `false`, `[null]` and `[false]` mean no credentials, as in PHPRedis. Any other `$auth` it can't read now throws instead of connecting without credentials ([#454](https://github.com/valkey-io/valkey-glide-php/issues/454))
 * `ValkeyGlideCluster` now applies the PHPRedis-style `$timeout` as the connection timeout; it was ignored. A `$timeout` of 0 keeps `advanced_config['connection_timeout']` if it is set, or else the default; under 1 ms sets 1 ms; a negative, non-finite or too large one throws. `$read_timeout` gets the same checks: 0 keeps the default request timeout (5 s) and under 1 ms sets 1 ms, where both fell back to the default, and a negative, non-finite or too large one throws, where it was cast to an integer as is ([#455](https://github.com/valkey-io/valkey-glide-php/issues/455))
 * `set()` with the `IFEQ` option is now rejected when compression is enabled: it returns `false`, sets the error reported by `getLastError()` and leaves the key unchanged. The server compared the uncompressed comparison value against the compressed stored value, so the condition never matched and the write was silently skipped ([#458](https://github.com/valkey-io/valkey-glide-php/issues/458))
@@ -71,6 +73,11 @@
 
 ### Changes
 
+* Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `SCORER`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD`/`NOHL`/`SORTABLE UNF`, FLOAT16/BFLOAT16 vectors and `FtVectorField::sortable()` ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* Add the `FtReducer::toList()`, `firstValue()` and `randomSample()` reducers ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* On a standalone client, cursor paging needs `READ_FROM_PRIMARY` ([valkey-glide#7860](https://github.com/valkey-io/valkey-glide/issues/7860)) ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* `FT.*` methods called inside `multi()` or `pipeline()` run immediately and are not part of `exec()`'s result ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* `FtSearchBuilder::withSortKeys()` without `sortBy()` is deprecated ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * Add PHP 8.6 to the supported versions and the CI test matrix. The extension no longer uses `XtOffsetOf`, `zval_is_true`, `zval_dtor` and `INI_INT`, which PHP 8.6 removed; their replacements (`offsetof`, `zend_is_true`, `zval_ptr_dtor_nogc`, `zend_ini_long`) work on all supported PHP versions
 * Add `IFNE` option to `set()` for standalone and cluster clients (Valkey 9.2+): `set($key, $value, ['IFNE' => $comparison])` sets the key only if its current value differs from `$comparison`, and sets a missing key. It follows the same rules as `IFEQ`: the comparison value must be a string, and if both are given, the last one applies ([#406](https://github.com/valkey-io/valkey-glide-php/issues/406))
 * At most 10,000 messages or 64 MiB of payload are queued per pub/sub subscriber (a single larger message is still delivered when the queue is empty). When a slow callback falls behind, newer messages are dropped and a warning with the drop count is logged (at most once per second); previously every message was queued, without a limit ([#363](https://github.com/valkey-io/valkey-glide-php/issues/363))
