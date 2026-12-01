@@ -112,7 +112,7 @@ brew install protobuf
 protoc --version
 
 # If protoc is not found or does not work correctly, update the PATH
-echo 'export PATH="/opt/homebrew/opt/protobuf@3/bin:$PATH"' >> /Users/$USER/.bash_profile
+echo "export PATH=\"$(brew --prefix protobuf)/bin:\$PATH\"" >> /Users/$USER/.bash_profile
 source /Users/$USER/.bash_profile
 protoc --version
 ```
