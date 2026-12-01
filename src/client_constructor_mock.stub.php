@@ -121,6 +121,9 @@ class ClientConstructorMock
      *                                           framework attribution. Empty is treated as UNSET, so no "(tag)"
      *                                           suffix is added. A non-empty value must contain only printable
      *                                           ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public static function simulate_standalone_constructor(
         ?array $addresses = null,
@@ -187,6 +190,9 @@ class ClientConstructorMock
      *                                                "(tag)" suffix is added. A non-empty value must contain only
      *                                                printable ASCII, excluding space, '(' and ')'
      *                                                (^[\x21-\x27\x2A-\x7E]+$).
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public static function simulate_cluster_constructor(
         ?array $addresses = null,

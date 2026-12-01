@@ -442,6 +442,9 @@ class ValkeyGlideCluster
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
      * $read_timeout with $request_timeout, $auth with $credentials).
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public function __construct(
         ?string $name = null,
@@ -527,8 +530,7 @@ class ValkeyGlideCluster
     /**
      * Return the position of the first bit set to 0 or 1 in a string.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlideCluster::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/bitpos/
      * @see https://glide.valkey.io/concepts/client-features/compression/

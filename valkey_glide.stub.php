@@ -539,6 +539,9 @@ class ValkeyGlide
      *
      * @throws ValkeyGlideException If conflicting parameters are specified or connection fails
      *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
+     *
      * @example Connect with parameters
      * $client = new ValkeyGlide();
      * $client->connect(addresses: [['host' => 'localhost', 'port' => 6379]], use_tls: true);
@@ -663,8 +666,7 @@ class ValkeyGlide
     /**
      * Append data to a ValkeyGlide STRING key.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key   The key in question
      * @param mixed $value  The data to append to the key.
@@ -683,8 +685,7 @@ class ValkeyGlide
     /**
      * Count the number of set bits in a ValkeyGlide string.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/bitcount/
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -706,8 +707,7 @@ class ValkeyGlide
     /**
      * Perform a bitwise operation between one or more string keys and store the result.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/bitop/
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -726,8 +726,7 @@ class ValkeyGlide
     /**
      * Return the position of the first bit set to 0 or 1 in a string.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/bitpos/
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -1091,8 +1090,7 @@ class ValkeyGlide
     /**
      * Decrement a ValkeyGlide integer by 1 or a provided value.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key The key to decrement
      * @param int    $by  How much to decrement the key.  Note that if this value is
@@ -1114,8 +1112,7 @@ class ValkeyGlide
     /**
      * Decrement a Valkey integer by a value
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key   The integer key to decrement.
      * @param int    $value How much to decrement the key.
@@ -1165,6 +1162,7 @@ class ValkeyGlide
      * @since Valkey 9.2.0
      *
      * @see https://valkey.io/commands/delex/
+     * @see https://glide.valkey.io/concepts/client-features/compression/
      *
      * @example $valkey_glide->delex('foo', ['IFEQ' => 'bar']);
      */
@@ -1173,9 +1171,7 @@ class ValkeyGlide
     /**
      * Deletes a string key if its value equals the given comparison value.
      *
-     * Not supported when compression is enabled, because the server would compare against the
-     * compressed value. In that case the command is rejected and `false` is returned without
-     * deleting the key (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key   The key to delete.
      * @param string $value The comparison value. The key is only deleted if its current value
@@ -1671,8 +1667,7 @@ class ValkeyGlide
     /**
      * Get the bit at a given index in a string key.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key The key to query.
      * @param int    $idx The Nth bit that we want to query.
@@ -1722,8 +1717,7 @@ class ValkeyGlide
     /**
      * Retrieve a substring of a string by index.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key   The string to query.
      * @param int    $start The zero-based starting index.
@@ -1743,8 +1737,7 @@ class ValkeyGlide
     /**
      * Get the longest common subsequence between two string keys.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key1    The first key to check
      * @param string $key2    The second key to check
@@ -2305,8 +2298,7 @@ class ValkeyGlide
     /**
      * Increment a key's value, optionally by a specific amount.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/incr
      * @see https://valkey.io/commands/incrby
@@ -2325,8 +2317,7 @@ class ValkeyGlide
     /**
      * Increment a key by a specific integer value
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/incrby
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -2346,8 +2337,7 @@ class ValkeyGlide
     /**
      * Increment a numeric key by a floating point value.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key The key to increment
      * @param floag $value How much to increment (or decrement) the value.
@@ -3673,10 +3663,10 @@ class ValkeyGlide
      *                                key or NULL if the key didn't exist.
      * ['IFEQ' => 'value']            Only set the key if its current value equals `value`.
      *                                Since Valkey 8.1.0. Does not set a missing key. `value`
-     *                                must be a string. Not supported with compression enabled.
+     *                                must be a string. Not supported when compression is enabled.
      * ['IFNE' => 'value']            Only set the key if its current value differs from `value`.
      *                                Since Valkey 9.2.0. Sets a missing key. `value` must be a
-     *                                string. Not supported with compression enabled.
+     *                                string. Not supported when compression is enabled.
      *
      * IFEQ and IFNE can't be combined; the server rejects the command.
      *
@@ -3695,8 +3685,7 @@ class ValkeyGlide
     /**
      * Set a specific bit in a ValkeyGlide string to zero or one
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/setbit
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -3715,8 +3704,7 @@ class ValkeyGlide
     /**
      * Update or append to a ValkeyGlide string at a specific starting index
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @see https://valkey.io/commands/setrange
      * @see https://glide.valkey.io/concepts/client-features/compression/
@@ -3947,8 +3935,7 @@ class ValkeyGlide
     /**
      * Retrieve the length of a ValkeyGlide STRING key.
      *
-     * Not supported when compression is enabled: the command is rejected and `false` is returned
-     * (see {@see ValkeyGlide::getLastError()}).
+     * Not supported when compression is enabled.
      *
      * @param string $key The key we want the length of.
      *
