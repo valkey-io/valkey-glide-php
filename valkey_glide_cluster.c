@@ -820,14 +820,12 @@ HKEYS_METHOD_IMPL(ValkeyGlideCluster)
 HVALS_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
-/* {{{ proto long ValkeyGlideCluster::hSetEx(string key, long seconds, string field, string value,
- * ...) */
+/* {{{ proto int ValkeyGlideCluster::hSetEx(string key, array fields, ?array expiry = null) */
 HSETEX_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
-/* {{{ proto long ValkeyGlideCluster::hPSetEx(string key, long milliseconds, string field, string
- * value,
- * ...) */
+/* {{{ proto int ValkeyGlideCluster::hPSetEx(string key, int milliseconds, ...) (deprecated)
+ * TODO(#491): remove hPSetEx */
 HPSETEX_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
@@ -1815,6 +1813,20 @@ FT_ALIASUPDATE_METHOD_IMPL(ValkeyGlideCluster)
 
 /* {{{ proto array|false ValkeyGlideCluster::ftAliasList() */
 FT_ALIASLIST_METHOD_IMPL(ValkeyGlideCluster)
+/* }}} */
+
+/* {{{ proto array|false ValkeyGlideCluster::ftHybrid(\ValkeyGlide\Search\FtHybridBuilder $builder)
+ */
+FT_HYBRID_METHOD_IMPL(ValkeyGlideCluster)
+/* }}} */
+
+/* {{{ proto array|false ValkeyGlideCluster::ftCursorRead(string index, int cursorId, ?int count =
+ * null) */
+FT_CURSOR_READ_METHOD_IMPL(ValkeyGlideCluster)
+/* }}} */
+
+/* {{{ proto bool ValkeyGlideCluster::ftCursorDel(string index, int cursorId) */
+FT_CURSOR_DEL_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
 #endif /* PHP_REDIS_CLUSTER_C */
