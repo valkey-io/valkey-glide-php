@@ -12598,6 +12598,15 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $error = $create(0.123456789, 1234567.0);
         $this->assertStringContains("'SCORE' '0.123456789'", $error);
         $this->assertStringContains("'WEIGHT' '1234567'", $error);
+        /* (string) gives '0.3' at the default precision of 14, so this fails if score() or
+         * weight() cast to string */
+        $error = $create(0.1 + 0.2, 0.1 + 0.2);
+        $this->assertStringContains("'SCORE' '0.30000000000000004'", $error);
+        $this->assertStringContains("'WEIGHT' '0.30000000000000004'", $error);
+        /* (string) gives '1.0E+20' at any precision, and '%.6g' gives '1e+20' */
+        $error = $create(1e20, 1e20);
+        $this->assertStringContains("'SCORE' '1.0e+20'", $error);
+        $this->assertStringContains("'WEIGHT' '1.0e+20'", $error);
         $this->assertStringContains("'r' '0.9999999'", $search(0.9999999));
         $this->assertStringContains("'r' '1.0e+20'", $search(1e20));
 
