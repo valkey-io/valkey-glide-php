@@ -1007,11 +1007,16 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::hSetEx
+     *
+     * TODO(#491): narrow to hSetEx(string $key, array $fields, ?array $expiry = null).
      */
-    public function hSetEx(string $key, int $seconds, ?string $mode, string $field, mixed $value, mixed ...$fields_and_vals): ValkeyGlideCluster|int|false;
+    public function hSetEx(string $key, array|int $fields, array|string|null $expiry = null, mixed ...$legacy_fields_and_vals): ValkeyGlideCluster|int|false;
 
     /**
+     * Deprecated; use hSetEx with ['PX' => $milliseconds]. See https://github.com/valkey-io/valkey-glide-php/issues/491
      * @see ValkeyGlide::hPSetEx
+     *
+     * TODO(#491): remove hPSetEx.
      */
     public function hPSetEx(string $key, int $milliseconds, ?string $mode, string $field, mixed $value, mixed ...$fields_and_vals): ValkeyGlideCluster|int|false;
 
@@ -2185,4 +2190,19 @@ class ValkeyGlideCluster
      * @see ValkeyGlide::ftAliasList
      */
     public function ftAliasList(): ValkeyGlideCluster|array|false;
+
+    /**
+     * @see ValkeyGlide::ftHybrid
+     */
+    public function ftHybrid(\ValkeyGlide\Search\FtHybridBuilder $builder): ValkeyGlideCluster|array|false;
+
+    /**
+     * @see ValkeyGlide::ftCursorRead
+     */
+    public function ftCursorRead(string $index, int $cursorId, ?int $count = null): ValkeyGlideCluster|array|false;
+
+    /**
+     * @see ValkeyGlide::ftCursorDel
+     */
+    public function ftCursorDel(string $index, int $cursorId): ValkeyGlideCluster|bool;
 }
