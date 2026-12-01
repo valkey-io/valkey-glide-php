@@ -70,7 +70,7 @@
 * `hPExpire()`, `hExpireAt()` and `hPExpireAt()` with an `NX`/`XX`/`GT`/`LT` mode send `HPEXPIRE`, `HEXPIREAT` and `HPEXPIREAT`. They sent `HEXPIRE`, so milliseconds and timestamps were read as relative seconds ([#443](https://github.com/valkey-io/valkey-glide-php/issues/443))
 * Field and member names that contain a NUL byte keep their full name as reply array keys in `hGetAll()`, `hScan()`, `zRange(..., true)`, `zScan()` and stream replies. The name was cut at the NUL, so fields overwrote each other ([#443](https://github.com/valkey-io/valkey-glide-php/issues/443))
 * `xAdd()` stores integer field names (`['7' => 'seven']`, or a list) instead of dropping them, and throws without sending the command when a value cannot be converted to a string ([#443](https://github.com/valkey-io/valkey-glide-php/issues/443))
-* The `glide-compressed` benchmark now enables compression; it previously passed only `backend`, so compression stayed off ([#498](https://github.com/valkey-io/valkey-glide-php/pull/498))
+* Fixed `glide-compressed` benchmark to enables compression.([#498](https://github.com/valkey-io/valkey-glide-php/pull/498))
 
 ### Changes
 
