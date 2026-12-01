@@ -1396,6 +1396,15 @@ int parse_core_options(zval* options, core_options_t* opts) {
 }
 
 /**
+ * Warn that an unknown SET option is ignored. Returns 0 if the error handler threw.
+ * TODO(#NNN): reject unknown options instead.
+ */
+static int deprecate_unknown_set_option(const char* name) {
+    php_error_docref(NULL, E_DEPRECATED, "Unknown option '%s' is deprecated and ignored", name);
+    return !EG(exception);
+}
+
+/**
  * Parse SET command specific options
  */
 int parse_set_options(zval* options, core_options_t* opts) {
@@ -1442,8 +1451,11 @@ int parse_set_options(zval* options, core_options_t* opts) {
                 /* KEEPTTL option */
                 else if (strcasecmp(opt, "KEEPTTL") == 0) {
                     opts->keep_ttl = 1;
+                } else if (!deprecate_unknown_set_option(opt)) {
+                    return 0;
                 }
             }
+            /* Non-string entries such as null are ignored */
         } else {
             /* Handle string keys - these are options with values */
             char* opt = ZSTR_VAL(option_key);
@@ -1521,9 +1533,13 @@ int parse_set_options(zval* options, core_options_t* opts) {
                     return 0;
                 }
             }
-            /* IFEQ / IFNE options */
-            else if (parse_value_condition_option(opt, strlen(opt), z_option, opts) == 0) {
-                return 0;
+            /* IFEQ / IFNE options, then options the client doesn't recognize */
+            else {
+                int rc = parse_value_condition_option(opt, strlen(opt), z_option, opts);
+
+                if (rc == 0 || (rc == -1 && !deprecate_unknown_set_option(opt))) {
+                    return 0;
+                }
             }
         }
     }

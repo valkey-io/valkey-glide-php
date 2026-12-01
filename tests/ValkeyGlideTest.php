@@ -1012,6 +1012,44 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('foo');
     }
 
+    /* Unknown SET options are ignored and emit E_DEPRECATED; non-string entries are ignored silently */
+    public function testSetUnknownOptions()
+    {
+        $deprecations = [];
+        set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
+            $deprecations[] = $errstr;
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $this->valkey_glide->del('foo');
+            $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['NXX']));
+            $this->assertTrue($this->valkey_glide->set('foo', 'baz', ['KEEPTTL' => true, 'EX' => 60]));
+            $this->assertTrue($this->valkey_glide->set('foo', 'qux', [null, 'XX']));
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertCount(2, $deprecations);
+        $this->assertStringContains("Unknown option 'NXX' is deprecated and ignored", $deprecations[0]);
+        $this->assertStringContains("Unknown option 'KEEPTTL' is deprecated and ignored", $deprecations[1]);
+        $this->assertKeyEquals('qux', 'foo');
+
+        // An error handler that throws stops the command before it is sent
+        set_error_handler(function (int $errno, string $errstr): bool {
+            throw new ErrorException($errstr, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $this->assertThrowsMatch('foo', function () {
+                $this->valkey_glide->set('foo', 'new', ['NXX']);
+            }, '/deprecated/');
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertKeyEquals('qux', 'foo');
+
+        $this->valkey_glide->del('foo');
+    }
+
     /* Test Valkey >= 8.1 IFEQ SET option */
     public function testValkeyIfEq()
     {
