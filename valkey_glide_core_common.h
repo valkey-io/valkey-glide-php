@@ -67,34 +67,43 @@ typedef struct {
     } data;
 } core_arg_t;
 
+/* An IFEQ/IFNE value condition */
+typedef struct {
+    const char* name; /* "IFEQ" or "IFNE" */
+    const char* value;
+    size_t      len;
+} value_condition_t;
+
+/* More than one condition is invalid; two are enough for the server to reject the command */
+#define MAX_VALUE_CONDITIONS 2
+
 /* Common command options */
 typedef struct {
-    char*  if_value; /* IFEQ/IFNE comparison value */
-    size_t if_len;   /* IFEQ/IFNE value length */
-    long   expire_seconds;
-    long   expire_milliseconds;
-    long   expire_at_seconds;      /* EXAT - expire at unix timestamp in seconds */
-    long   expire_at_milliseconds; /* PXAT - expire at unix timestamp in milliseconds */
-    long   start;
-    long   end;
-    long   offset;
-    long   count;
-    int    has_expire;
-    int    has_pexpire;
-    int    has_exat;
-    int    has_pxat;
-    int    nx; /* Only if not exists */
-    int    xx; /* Only if exists */
-    int    ch; /* Changed flag */
-    int    has_range;
-    int    has_limit;
-    int    get_old_value; /* GET flag for SET commands */
-    int    keep_ttl;      /* KEEPTTL flag for SET commands */
-    int    bybit;         /* BYBIT flag for bit commands */
-    int    approximate;   /* ~ flag for approximate operations */
-    int    persist;       /* PERSIST flag for GETEX commands */
-    int    has_ifeq;      /* IFEQ flag: SET only if the current value equals if_value */
-    int    has_ifne;      /* IFNE flag: SET only if the current value differs from if_value */
+    long expire_seconds;
+    long expire_milliseconds;
+    long expire_at_seconds;      /* EXAT - expire at unix timestamp in seconds */
+    long expire_at_milliseconds; /* PXAT - expire at unix timestamp in milliseconds */
+    long start;
+    long end;
+    long offset;
+    long count;
+    int  has_expire;
+    int  has_pexpire;
+    int  has_exat;
+    int  has_pxat;
+    int  nx; /* Only if not exists */
+    int  xx; /* Only if exists */
+    int  ch; /* Changed flag */
+    int  has_range;
+    int  has_limit;
+    int  get_old_value; /* GET flag for SET commands */
+    int  keep_ttl;      /* KEEPTTL flag for SET commands */
+    int  bybit;         /* BYBIT flag for bit commands */
+    int  approximate;   /* ~ flag for approximate operations */
+    int  persist;       /* PERSIST flag for GETEX commands */
+
+    value_condition_t conditions[MAX_VALUE_CONDITIONS]; /* IFEQ/IFNE, in the order given */
+    int               condition_count;
 } core_options_t;
 
 /* Argument allocation type */
@@ -261,6 +270,15 @@ int parse_core_options(zval* options, core_options_t* opts);
 
 /* Parse SET command specific options */
 int parse_set_options(zval* options, core_options_t* opts);
+
+/* Parse an IFEQ/IFNE value condition (shared by SET and DELEX) */
+int parse_value_condition_option(const char*     name,
+                                 size_t          name_len,
+                                 zval*           value,
+                                 core_options_t* opts);
+
+/* Parse DELEX command options */
+int parse_delex_options(zval* options, core_options_t* opts);
 
 
 /* ====================================================================

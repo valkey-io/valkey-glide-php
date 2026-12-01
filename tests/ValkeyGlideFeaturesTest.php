@@ -2821,6 +2821,30 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testCompressionBlockedDelEx()
+    {
+        if (!$this->minVersionCheck('9.2.0')) {
+            $this->markTestSkipped('DELEX requires Valkey 9.2.0+ (current: ' . $this->version . ')');
+        }
+
+        $client = $this->getCompressedClient();
+        // Keep the value below the compression threshold so a regression that removes the
+        // compression guard would make DELEX match and delete the key.
+        $data = 'delex_data';
+        $key = 'compression_blocked_delex_' . uniqid();
+
+        try {
+            $client->set($key, $data);
+            $this->assertTrue($client->clearLastError());
+            $result = $client->delex($key, ['IFEQ' => $data]);
+            $this->assertFalse($result, 'DELEX should return false when compression is enabled');
+            $this->assertStringContains('incompatible with compression', (string) $client->getLastError());
+            $this->assertEquals($data, $client->get($key), 'DELEX should not delete the key when compression is enabled');
+        } finally {
+            $client->del($key);
+        }
+    }
+
     public function testCompressionBlockedSetIfEq()
     {
         if (!$this->is_valkey || !$this->minVersionCheck('8.1.0')) {
