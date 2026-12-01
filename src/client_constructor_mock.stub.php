@@ -115,7 +115,7 @@ class ClientConstructorMock
      *                                           framework attribution. Empty is treated as UNSET, so no "(tag)"
      *                                           suffix is added. A non-empty value must contain only printable
      *                                           ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
-     * @param bool|null $search_coordinator      Whether to route FT.SEARCH, FT.AGGREGATE and FT.PROFILE to a random shard.
+     * @param bool|null $search_coordinator      Whether to route ftSearch() and ftAggregate() to a random shard.
      */
     public static function simulate_standalone_constructor(
         ?array $addresses = null,
@@ -177,7 +177,7 @@ class ClientConstructorMock
      *                                                "(tag)" suffix is added. A non-empty value must contain only
      *                                                printable ASCII, excluding space, '(' and ')'
      *                                                (^[\x21-\x27\x2A-\x7E]+$).
-     * @param bool|null $search_coordinator           Whether to route FT.SEARCH, FT.AGGREGATE and FT.PROFILE to a random shard.
+     * @param bool|null $search_coordinator           Whether to route ftSearch() and ftAggregate() to a random shard.
      */
     public static function simulate_cluster_constructor(
         ?array $addresses = null,
