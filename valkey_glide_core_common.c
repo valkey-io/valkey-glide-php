@@ -452,9 +452,7 @@ int prepare_key_value_args(core_command_args_t* args,
     if (args->options.keep_ttl) {
         total_args++; /* KEEPTTL */
     }
-    if (args->options.has_ifeq || args->options.has_ifne) {
-        total_args += 2; /* IFEQ/IFNE + value */
-    }
+    total_args += 2 * args->options.condition_count; /* IFEQ/IFNE + value */
     if (args->options.persist) {
         total_args++; /* PERSIST */
     }
@@ -629,13 +627,15 @@ int prepare_key_value_args(core_command_args_t* args,
         arg_idx++;
     }
 
-    if (args->options.has_ifeq || args->options.has_ifne) {
-        (*cmd_args)[arg_idx]     = (uintptr_t) (args->options.has_ifeq ? "IFEQ" : "IFNE");
+    for (int i = 0; i < args->options.condition_count; i++) {
+        const value_condition_t* cond = &args->options.conditions[i];
+
+        (*cmd_args)[arg_idx]     = (uintptr_t) cond->name;
         (*cmd_args_len)[arg_idx] = 4;
         arg_idx++;
 
-        (*cmd_args)[arg_idx]     = (uintptr_t) args->options.if_value;
-        (*cmd_args_len)[arg_idx] = args->options.if_len;
+        (*cmd_args)[arg_idx]     = (uintptr_t) cond->value;
+        (*cmd_args_len)[arg_idx] = cond->len;
         arg_idx++;
     }
 
@@ -1533,8 +1533,8 @@ int parse_set_options(zval* options, core_options_t* opts) {
 }
 
 /**
- * Parse an IFEQ/IFNE value condition. The comparison value must be a string; a later
- * condition replaces an earlier one.
+ * Parse an IFEQ/IFNE value condition. The comparison value must be a string. Conditions are
+ * sent in the order given, so more than one makes the server reject the command.
  *
  * Returns 1 if the condition was parsed, 0 if its value is invalid, or -1 if `name` is
  * not IFEQ or IFNE.
@@ -1551,10 +1551,13 @@ int parse_value_condition_option(const char* name, zval* value, core_options_t* 
         return 0;
     }
 
-    opts->if_value = Z_STRVAL_P(value);
-    opts->if_len   = Z_STRLEN_P(value);
-    opts->has_ifeq = is_ifeq;
-    opts->has_ifne = !is_ifeq;
+    if (opts->condition_count < MAX_VALUE_CONDITIONS) {
+        value_condition_t* cond = &opts->conditions[opts->condition_count++];
+
+        cond->name  = is_ifeq ? "IFEQ" : "IFNE";
+        cond->value = Z_STRVAL_P(value);
+        cond->len   = Z_STRLEN_P(value);
+    }
     return 1;
 }
 
@@ -1581,7 +1584,7 @@ int parse_delex_options(zval* options, core_options_t* opts) {
     }
     ZEND_HASH_FOREACH_END();
 
-    return opts->has_ifeq || opts->has_ifne;
+    return opts->condition_count > 0;
 }
 
 int process_core_int_result(CommandResponse* response, void* output, zval* return_value) {

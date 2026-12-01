@@ -3608,7 +3608,7 @@ class ValkeyGlide
      *                                Since Valkey 9.2.0. Sets a missing key. `value` must be a
      *                                string. Not supported with compression enabled.
      *
-     * Only one of IFEQ and IFNE is used; if both are given, the last one applies.
+     * IFEQ and IFNE can't be combined; the server rejects the command.
      *
      * @return ValkeyGlide|string|bool True if the key was set or false on failure.
      *

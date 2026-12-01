@@ -1050,7 +1050,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('foo');
     }
 
-    /* IFEQ/IFNE take only string comparison values; NX/XX combinations are sent to the server */
+    /* IFEQ/IFNE take only string comparison values; combinations with NX/XX or each other are sent to the server */
     public function testValkeyIfEqIfNeInvalidCombinations()
     {
         if (! $this->is_valkey || ! $this->minVersionCheck('8.1.0')) {
@@ -1086,12 +1086,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $this->assertEquals('', $warning);
             $this->assertStringContains('syntax error', (string) $this->valkey_glide->getLastError());
 
-            // When both IFEQ and IFNE are given, the last one applies
-            $this->assertTrue($this->valkey_glide->set('foo', 'bar'));
-            $this->assertFalse($this->valkey_glide->set('foo', 'baz', ['IFEQ' => 'bar', 'IFNE' => 'bar']));
-            $this->assertEquals('bar', $this->valkey_glide->get('foo'));
-            $this->assertTrue($this->valkey_glide->set('foo', 'baz', ['IFNE' => 'bar', 'IFEQ' => 'bar']));
-            $this->assertEquals('baz', $this->valkey_glide->get('foo'));
+            // Both IFEQ and IFNE are sent, and the server rejects the command
+            $this->assertTrue($this->valkey_glide->clearLastError());
+            $this->assertFalse($this->valkey_glide->set('foo', 'baz', ['IFEQ' => 'bar', 'IFNE' => 'other']));
+            $this->assertStringContains('syntax error', (string) $this->valkey_glide->getLastError());
         }
 
         $this->valkey_glide->del('foo');
@@ -6534,11 +6532,19 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals(1, $this->valkey_glide->delex($key, ['IFNE' => 'other']));
         $this->assertKeyMissing($key);
 
-        // The last condition applies; a referenced comparison value is followed.
+        // A referenced comparison value is followed.
         $this->valkey_glide->set($key, 'value');
         $cmp = 'value';
-        $this->assertEquals(1, $this->valkey_glide->delex($key, ['IFNE' => 'value', 'IFEQ' => &$cmp]));
+        $this->assertEquals(1, $this->valkey_glide->delex($key, ['IFEQ' => &$cmp]));
         $this->assertKeyMissing($key);
+
+        // Both IFEQ and IFNE are sent, and the server rejects the command.
+        $this->valkey_glide->set($key, 'value');
+        $this->assertTrue($this->valkey_glide->clearLastError());
+        $this->assertFalse($this->valkey_glide->delex($key, ['IFEQ' => 'value', 'IFNE' => 'other']));
+        $this->assertStringContains('wrong number of arguments', (string) $this->valkey_glide->getLastError());
+
+        $this->valkey_glide->del($key);
     }
 
     /* DELEX without a valid IFEQ/IFNE condition is rejected without sending */
