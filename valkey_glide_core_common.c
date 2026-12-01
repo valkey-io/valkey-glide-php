@@ -1522,7 +1522,7 @@ int parse_set_options(zval* options, core_options_t* opts) {
                 }
             }
             /* IFEQ / IFNE options */
-            else if (parse_value_condition_option(opt, z_option, opts) == 0) {
+            else if (parse_value_condition_option(opt, strlen(opt), z_option, opts) == 0) {
                 return 0;
             }
         }
@@ -1536,13 +1536,16 @@ int parse_set_options(zval* options, core_options_t* opts) {
  * Parse an IFEQ/IFNE value condition. The comparison value must be a string. Conditions are
  * sent in the order given, so more than one makes the server reject the command.
  *
- * Returns 1 if the condition was parsed, 0 if its value is invalid, or -1 if `name` is
- * not IFEQ or IFNE.
+ * `name` is matched case-insensitively over `name_len` bytes. Returns 1 if the condition was
+ * parsed, 0 if its value is invalid, or -1 if `name` is not IFEQ or IFNE.
  */
-int parse_value_condition_option(const char* name, zval* value, core_options_t* opts) {
-    int is_ifeq = (strcasecmp(name, "IFEQ") == 0);
+int parse_value_condition_option(const char*     name,
+                                 size_t          name_len,
+                                 zval*           value,
+                                 core_options_t* opts) {
+    int is_ifeq = (zend_binary_strcasecmp(name, name_len, "IFEQ", 4) == 0);
 
-    if (!is_ifeq && strcasecmp(name, "IFNE") != 0) {
+    if (!is_ifeq && zend_binary_strcasecmp(name, name_len, "IFNE", 4) != 0) {
         return -1;
     }
 
@@ -1578,7 +1581,8 @@ int parse_delex_options(zval* options, core_options_t* opts) {
     }
 
     ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(options), option_key, z_option) {
-        if (option_key && parse_value_condition_option(ZSTR_VAL(option_key), z_option, opts) == 0) {
+        if (option_key && parse_value_condition_option(
+                              ZSTR_VAL(option_key), ZSTR_LEN(option_key), z_option, opts) == 0) {
             return 0;
         }
     }

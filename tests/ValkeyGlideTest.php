@@ -6556,6 +6556,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertTrue($this->valkey_glide->clearLastError());
         $this->assertFalse($this->valkey_glide->delex($key));
         $this->assertFalse($this->valkey_glide->delex($key, ['IFDEQ' => 'value']));
+        $this->assertFalse($this->valkey_glide->delex($key, ["IFEQ\0x" => 'value']));
         $this->assertFalse($this->valkey_glide->delex($key, ['IFNE']));
         $this->assertFalse($this->valkey_glide->delex($key, ['IFNE' => 42]));
 

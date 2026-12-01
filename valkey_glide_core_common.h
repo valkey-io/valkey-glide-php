@@ -272,7 +272,10 @@ int parse_core_options(zval* options, core_options_t* opts);
 int parse_set_options(zval* options, core_options_t* opts);
 
 /* Parse an IFEQ/IFNE value condition (shared by SET and DELEX) */
-int parse_value_condition_option(const char* name, zval* value, core_options_t* opts);
+int parse_value_condition_option(const char*     name,
+                                 size_t          name_len,
+                                 zval*           value,
+                                 core_options_t* opts);
 
 /* Parse DELEX command options */
 int parse_delex_options(zval* options, core_options_t* opts);
