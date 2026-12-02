@@ -329,17 +329,8 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
         ft_buf_destroy(&attrs);
     }
 
-    /* SORTABLE (common to TEXT, TAG, NUMERIC). UNF is only
-     * recognised by the server directly after SORTABLE (valkey-search
-     * 1.3.0, src/commands/ft_create_parser.cc: "UNF is only recognized
-     * directly after SORTABLE, as in Redis") -- so it is emitted here,
-     * immediately after the SORTABLE token, and only when 'sortable' is
-     * also true. */
     if ((z = ft_find(field, "sortable")) && zend_is_true(z)) {
         FT_BUF_LIT(buf, "SORTABLE");
-        if ((z = ft_find(field, "unf")) && zend_is_true(z)) {
-            FT_BUF_LIT(buf, "UNF");
-        }
     }
 
     return 1;
@@ -813,9 +804,9 @@ int build_ft_info_args(const char*   index_name,
  *     'search' => ['query' => string, 'scorer' => ?string, 'yieldScoreAs' => ?string],
  *     'vsim'   => [
  *         'field' => string, 'vector' => mixed, 'isParamRef' => bool,
- *         'k' => ?int, 'efRuntime' => ?int, 'shardKRatio' => ?float,
+ *         'k' => ?int, 'efRuntime' => ?int,
  *         'yieldScoreAs' => ?string,
- *         'filter' => ?['expression' => string, 'policy' => ?string, 'batchSize' => ?int],
+ *         'filter' => ?['expression' => string, 'policy' => ?string],
  *     ],
  *     'combine'      => ?['method' => 'RRF'|'LINEAR'|'FUNCTION', ...],
  *     'loadAll'      => bool,
@@ -841,29 +832,21 @@ static void ft_hybrid_build_vsim_filter(ft_arg_buf_t* buf, HashTable* filter_ht)
         return;
     }
     zval* z_policy = ft_find(filter_ht, "policy");
-    zval* z_batch  = ft_find(filter_ht, "batchSize");
 
     int has_policy = z_policy && Z_TYPE_P(z_policy) == IS_STRING && Z_STRLEN_P(z_policy) > 0;
-    int has_batch  = z_batch && Z_TYPE_P(z_batch) != IS_NULL;
 
-    if (!has_policy && !has_batch) {
+    if (!has_policy) {
         /* Uncounted extension: a bare expression. */
         FT_BUF_LIT(buf, "FILTER");
         ft_buf_add_zval(buf, z_expr);
         return;
     }
 
-    /* Counted form: FILTER <token_count> <expr> [POLICY p] [BATCH_SIZE n] */
+    /* Counted form: FILTER <token_count> <expr> [POLICY p] */
     ft_arg_buf_t sub;
     ft_buf_init(&sub);
-    if (has_policy) {
-        FT_BUF_LIT(&sub, "POLICY");
-        ft_buf_add(&sub, Z_STRVAL_P(z_policy), Z_STRLEN_P(z_policy));
-    }
-    if (has_batch) {
-        FT_BUF_LIT(&sub, "BATCH_SIZE");
-        ft_buf_add_zval(&sub, z_batch);
-    }
+    FT_BUF_LIT(&sub, "POLICY");
+    ft_buf_add(&sub, Z_STRVAL_P(z_policy), Z_STRLEN_P(z_policy));
     FT_BUF_LIT(buf, "FILTER");
     /* token_count = 1 (the expression) + len(sub) */
     ft_buf_add_long(buf, 1 + sub.count);
@@ -892,8 +875,8 @@ static void ft_hybrid_build_search_arm(ft_arg_buf_t* buf, HashTable* search_ht) 
 }
 
 /*
- * Serialize the VSIM arm: VSIM @field <$param> [KNN n [K k] [EF_RUNTIME e]
- * [SHARD_K_RATIO r]] [YIELD_SCORE_AS alias] [FILTER ...]
+ * Serialize the VSIM arm: VSIM @field <$param> [KNN n [K k] [EF_RUNTIME e]]
+ * [YIELD_SCORE_AS alias] [FILTER ...]
  *
  * Returns 1 if a PARAMS entry must be synthesized for the vector (i.e.
  * 'isParamRef' was false), 0 if the caller already supplied a "$name"
@@ -936,12 +919,10 @@ static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf,
         }
     }
 
-    zval* z_k           = ft_find(vsim_ht, "k");
-    zval* z_ef_runtime  = ft_find(vsim_ht, "efRuntime");
-    zval* z_shard_ratio = ft_find(vsim_ht, "shardKRatio");
-    int   has_knn       = (z_k && Z_TYPE_P(z_k) != IS_NULL) ||
-                  (z_ef_runtime && Z_TYPE_P(z_ef_runtime) != IS_NULL) ||
-                  (z_shard_ratio && Z_TYPE_P(z_shard_ratio) != IS_NULL);
+    zval* z_k          = ft_find(vsim_ht, "k");
+    zval* z_ef_runtime = ft_find(vsim_ht, "efRuntime");
+    int   has_knn =
+        (z_k && Z_TYPE_P(z_k) != IS_NULL) || (z_ef_runtime && Z_TYPE_P(z_ef_runtime) != IS_NULL);
     if (has_knn) {
         ft_arg_buf_t sub;
         ft_buf_init(&sub);
@@ -952,10 +933,6 @@ static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf,
         if (z_ef_runtime && Z_TYPE_P(z_ef_runtime) != IS_NULL) {
             FT_BUF_LIT(&sub, "EF_RUNTIME");
             ft_buf_add_zval(&sub, z_ef_runtime);
-        }
-        if (z_shard_ratio && Z_TYPE_P(z_shard_ratio) != IS_NULL) {
-            FT_BUF_LIT(&sub, "SHARD_K_RATIO");
-            ft_buf_add_zval(&sub, z_shard_ratio);
         }
         FT_BUF_LIT(buf, "KNN");
         ft_buf_add_long(buf, sub.count);
