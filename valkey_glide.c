@@ -1721,7 +1721,7 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
     }
     valkey_glide->connecting = true;
     /* Establish connection with validated parameters */
-    int result = valkey_glide_create_connection(valkey_glide,
+    int result               = valkey_glide_create_connection(valkey_glide,
                                                 addresses,
                                                 use_tls,
                                                 credentials,

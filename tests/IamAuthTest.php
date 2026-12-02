@@ -685,6 +685,39 @@ class IamAuthTest extends ValkeyGlideBaseTest
         }
     }
 
+    /**
+     * The destructor of an exception the provider throws can throw too; the renewal still fails
+     * quietly and nothing reaches the command.
+     */
+    public function testCredentialProviderExceptionWithThrowingDestructor()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls === 2) {
+                throw new class extends RuntimeException {
+                    public function __destruct()
+                    {
+                        throw new LogicException('destructor');
+                    }
+                };
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+
+        usleep(1200000);
+        $thrown = null;
+        try {
+            $this->assertConnected($client);
+        } catch (Throwable $exception) {
+            $thrown = $exception->getMessage();
+        }
+        $this->assertTrue($thrown === null, "The command threw: $thrown");
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
     public function testCredentialProviderReferencingItsClientIsCollected()
     {
         $this->skipIfTlsDisabled();
@@ -795,6 +828,52 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertTrue($observer->get() === null);
         $this->assertEquals('Client is closing', $result);
         $this->assertFalse($client->ping());
+    }
+
+    /**
+     * Freeing the provider during close() runs its callable's destructor, which must not
+     * reconnect the object while close() still releases its resolver and saved request.
+     */
+    public function testClusterCredentialProviderCannotReconnectWhileClosing()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlideCluster $client = null;
+            public array $reconnect = [];
+            public ?string $result = null;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                try {
+                    $this->client->__construct(...$this->reconnect);
+                    $this->result = 'connected';
+                } catch (ValkeyGlideException $exception) {
+                    $this->result = $exception->getMessage();
+                }
+            }
+        };
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs($provider, cluster: true));
+        $provider->client = $client;
+        $provider->reconnect = [
+            'addresses' => [self::TLS_ADDRESS_CLUSTER],
+            'use_tls' => true,
+            'advanced_config' => ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]],
+            'address_resolver' => fn (string $host, int $port): array => ['host' => $host, 'port' => $port],
+        ];
+        $result = &$provider->result;
+        unset($provider);
+
+        $client->close();
+        $this->assertEquals('ValkeyGlideCluster is closing', $result);
+        $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals('OPT_SLAVE_FAILOVER: client is closed', $client->getLastError());
     }
 
     public function testClusterFailoverRejectsReconnectByCredentialProvider()

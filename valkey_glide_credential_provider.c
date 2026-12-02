@@ -182,7 +182,7 @@ struct valkey_glide_credential_provider {
     int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
     /* A parsed result not yet installed, freed at request shutdown after a bailout */
     struct credential_entry*                 candidate;
-    pid_t     pid;
+    pid_t                                    pid;
     struct valkey_glide_credential_provider* next;
 };
 
@@ -483,7 +483,11 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
             zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
         } else {
             log_renewal_failure(provider, error);
-            zend_clear_exception();
+            /* Releasing an exception can run a destructor that throws another one. A renewal
+             * failure never reaches the command, so drop them all */
+            while (EG(exception) && !script_is_exiting()) {
+                zend_clear_exception();
+            }
         }
     }
     if (provider->free_pending) {
