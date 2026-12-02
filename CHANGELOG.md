@@ -73,6 +73,7 @@
 
 ### Changes
 
+* The default connection timeout is now 2 seconds, as in the Valkey GLIDE core and the other GLIDE clients. It was 250 ms, which a TLS connection to a remote server or a client on a busy host can exceed, failing with `connection attempt timed out`. Connecting to a server that is down or unreachable now takes up to about 2 s to fail (about 2.5 s for a cluster client), instead of about 0.25 s. Set `advanced_config['connection_timeout']` (or `ValkeyGlideCluster`'s PHPRedis-style `$timeout`) to keep a shorter timeout. The README has a new Timeouts section ([#474](https://github.com/valkey-io/valkey-glide-php/issues/474))
 * Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `SCORER`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD`/`NOHL`/`SORTABLE UNF`, FLOAT16/BFLOAT16 vectors and `FtVectorField::sortable()` ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * Add the `FtReducer::toList()`, `firstValue()` and `randomSample()` reducers ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * On a standalone client, cursor paging needs `READ_FROM_PRIMARY` ([valkey-glide#7860](https://github.com/valkey-io/valkey-glide/issues/7860)) ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
