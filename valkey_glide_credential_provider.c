@@ -180,6 +180,8 @@ struct valkey_glide_credential_provider {
     int64_t   last_success_ms; /* monotonic */
     int64_t   last_warning_ms; /* monotonic, of the last renewal failure logged; 0 if none */
     int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
+    /* A parsed result not yet installed, freed at request shutdown after a bailout */
+    struct credential_entry*                 candidate;
     pid_t     pid;
     struct valkey_glide_credential_provider* next;
 };
@@ -393,6 +395,7 @@ static const char* parse_result(zval* result, uintptr_t id, credential_entry_t**
 static void provider_free_now(valkey_glide_credential_provider_t* provider) {
     provider_unlist(provider);
     registry_remove(provider->id);
+    entry_free(provider->candidate);
     zval callable;
     ZVAL_UNDEF(&callable);
     if (provider->has_callable) {
@@ -452,10 +455,15 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     } else {
         error = parse_result(&retval, provider->id, &entry);
     }
+    provider->candidate = entry;
     zval_ptr_dtor(&retval);
-    /* A destructor of the result (e.g. an extra object in it) can throw */
+    provider->candidate = NULL;
+    /* A destructor of the result (e.g. an extra object in it) can throw, or take long enough
+     * for the credentials to expire */
     if (!error && EG(exception)) {
         error = "credentialProvider threw an exception";
+    } else if (!error && entry->expires_at_ms && entry->expires_at_ms <= wall_clock_ms()) {
+        error = "credentialProvider result: the credentials have already expired";
     }
 
     bool installed = false;
@@ -580,6 +588,8 @@ void valkey_glide_credential_request_shutdown(void) {
         /* A bailout (fatal error, timeout) inside the callable skipped the end of fetch(), and
          * one during connect() can leave a provider no client owns */
         provider->in_call = false;
+        entry_free(provider->candidate);
+        provider->candidate = NULL;
         if (provider->free_pending || !provider->owned) {
             provider_free_now(provider);
             continue;

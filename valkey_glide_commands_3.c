@@ -898,6 +898,15 @@ static int initialize_batch_mode(valkey_glide_object* valkey_glide,
         return 1;
     }
 
+    /* A command waiting on the callable has already chosen to run rather than be queued, and
+     * would then read its result as queued */
+    if (valkey_glide_credential_in_callable()) {
+        valkey_glide_set_last_error(
+            valkey_glide,
+            "multi() and pipeline() cannot be called inside a credentialProvider call");
+        return 0;
+    }
+
     /* Initialize batch mode */
     valkey_glide->is_in_batch_mode = true;
     valkey_glide->batch_type       = batch_type;
