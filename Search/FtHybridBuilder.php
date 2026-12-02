@@ -44,7 +44,6 @@ class FtHybridBuilder
     private bool $vsimVectorIsParamRef = false;
     private ?int $vsimK = null;
     private ?int $vsimEfRuntime = null;
-    private ?float $vsimShardKRatio = null;
     private ?string $vsimYieldScoreAs = null;
     private ?array $vsimFilter = null;
 
@@ -103,12 +102,11 @@ class FtHybridBuilder
      *                                   Mutually exclusive with
      *                                   `$vector`.
      * @param int|null     $k           Nearest-neighbour count.
-     *                                   Omitting the whole KNN block (k,
-     *                                   efRuntime and shardKRatio all
-     *                                   null) defaults to 10 server-side.
+     *                                   Omitting the whole KNN block (k
+     *                                   and efRuntime both null) defaults
+     *                                   to 10 server-side.
      * @param int|null     $efRuntime   HNSW search-time effort. Only
      *                                   valid with the KNN block written.
-     * @param float|null   $shardKRatio Per-shard fanout tuning.
      * @param string|null  $yieldScoreAs Expose this arm's score (the
      *                                   vector distance) under this
      *                                   column name.
@@ -124,7 +122,6 @@ class FtHybridBuilder
         ?string $paramRef = null,
         ?int $k = null,
         ?int $efRuntime = null,
-        ?float $shardKRatio = null,
         ?string $yieldScoreAs = null,
         ?array $filter = null
     ): self {
@@ -136,9 +133,6 @@ class FtHybridBuilder
         if ($paramRef !== null && !str_starts_with($paramRef, '$')) {
             throw new \ValkeyGlideException("FtHybridBuilder::vsim: paramRef must start with '$'");
         }
-        if ($shardKRatio !== null && !is_finite($shardKRatio)) {
-            throw new \ValkeyGlideException('FtHybridBuilder::vsim: shardKRatio must be a finite number');
-        }
         $this->vsimField = $field;
         if ($paramRef !== null) {
             $this->vsimVector = $paramRef;
@@ -149,7 +143,6 @@ class FtHybridBuilder
         }
         $this->vsimK = $k;
         $this->vsimEfRuntime = $efRuntime;
-        $this->vsimShardKRatio = $shardKRatio;
         $this->vsimYieldScoreAs = $yieldScoreAs;
         $this->vsimFilter = $filter;
         return $this;
@@ -163,18 +156,12 @@ class FtHybridBuilder
      * @param string|null $policy     'ADHOC' or 'BATCHES'. Required for
      *                                 the server to recognise POLICY at
      *                                 all -- the uncounted FILTER
-     *                                 extension (no policy/batchSize)
-     *                                 can't carry one.
-     * @param int|null    $batchSize  Requires $policy = 'BATCHES'.
+     *                                 extension (no policy) can't carry
+     *                                 one.
      */
-    public static function vsimFilter(string $expression, ?string $policy = null, ?int $batchSize = null): array
+    public static function vsimFilter(string $expression, ?string $policy = null): array
     {
-        if ($batchSize !== null && $policy !== 'BATCHES') {
-            throw new \ValkeyGlideException(
-                'FtHybridBuilder::vsimFilter: batchSize requires policy=BATCHES'
-            );
-        }
-        return ['expression' => $expression, 'policy' => $policy, 'batchSize' => $batchSize];
+        return ['expression' => $expression, 'policy' => $policy];
     }
 
     /**
@@ -238,7 +225,7 @@ class FtHybridBuilder
 
     /**
      * Fuse the two arms using a caller-supplied expression (a
-     * valkey-search extension not present in RediSearch's FT.HYBRID).
+     * valkey-search extension to FT.HYBRID).
      *
      * @param string      $expr         Fusion expression, e.g.
      *                                   `'@__search_score + @__vector_score'`.
@@ -398,7 +385,6 @@ class FtHybridBuilder
                 'isParamRef' => $this->vsimVectorIsParamRef,
                 'k' => $this->vsimK,
                 'efRuntime' => $this->vsimEfRuntime,
-                'shardKRatio' => $this->vsimShardKRatio,
                 'yieldScoreAs' => $this->vsimYieldScoreAs,
                 'filter' => $this->vsimFilter,
             ],
