@@ -97,7 +97,13 @@ class ClientConstructorMock
      *                                           connection_timeout is in milliseconds.
      * @param bool|null $lazy_connect            Whether to use lazy connection.
      * @param resource|null $context             Stream context for the connection.
-     * @param array|null $compression            Compression configuration ['enabled' => true, 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
+     * @param array|null $compression            Compression configuration array with the following keys:
+     *                                           - 'enabled' (bool): Whether compression is enabled (default: false).
+     *                                           - 'backend' (int): ValkeyGlide::COMPRESSION_BACKEND_ZSTD or ValkeyGlide::COMPRESSION_BACKEND_LZ4 (default: ZSTD).
+     *                                           - 'compression_level' (int, optional): Backend compression level (default: the backend default).
+     *                                           - 'min_compression_size' (int): Minimum value size in bytes to compress (default: 64, minimum: 6).
+     *                                           - 'max_decompressed_size' (int, optional): Maximum decompressed size in bytes (default: 512 MB).
+     *                                           Example: ['enabled' => true, 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
      *                                           'compression_level' => 3, 'min_compression_size' => 256].
      * @param array|null $client_side_cache      Client-side cache configuration ['cache_id' => string, 'max_cache_kb' => int,
      *                                           'entry_ttl_ms' => int, 'eviction_policy' => ?int, 'enable_metrics' => bool].
@@ -116,6 +122,9 @@ class ClientConstructorMock
      *                                           suffix is added. A non-empty value must contain only printable
      *                                           ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
      * @param bool|null $search_coordinator      Whether to route ftSearch() and ftAggregate() to a random shard.
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public static function simulate_standalone_constructor(
         ?array $addresses = null,
@@ -162,7 +171,13 @@ class ClientConstructorMock
      *                                                For cluster mode, requires Valkey 9.0+ with cluster-databases > 1.
      *                                                If not specified, defaults to database 0.
      * @param resource|null $context                     Stream context for the connection.
-     * @param array|null $compression                 Compression configuration ['enabled' => true, 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
+     * @param array|null $compression                 Compression configuration array with the following keys:
+     *                                                - 'enabled' (bool): Whether compression is enabled (default: false).
+     *                                                - 'backend' (int): ValkeyGlide::COMPRESSION_BACKEND_ZSTD or ValkeyGlide::COMPRESSION_BACKEND_LZ4 (default: ZSTD).
+     *                                                - 'compression_level' (int, optional): Backend compression level (default: the backend default).
+     *                                                - 'min_compression_size' (int): Minimum value size in bytes to compress (default: 64, minimum: 6).
+     *                                                - 'max_decompressed_size' (int, optional): Maximum decompressed size in bytes (default: 512 MB).
+     *                                                Example: ['enabled' => true, 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
      *                                                'compression_level' => 3, 'min_compression_size' => 256].
      * @param array|null $client_side_cache           Client-side cache configuration ['cache_id' => string, 'max_cache_kb' => int,
      *                                                'entry_ttl_ms' => int, 'eviction_policy' => ?int, 'enable_metrics' => bool].
@@ -178,6 +193,9 @@ class ClientConstructorMock
      *                                                printable ASCII, excluding space, '(' and ')'
      *                                                (^[\x21-\x27\x2A-\x7E]+$).
      * @param bool|null $search_coordinator           Whether to route ftSearch() and ftAggregate() to a random shard.
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public static function simulate_cluster_constructor(
         ?array $addresses = null,
