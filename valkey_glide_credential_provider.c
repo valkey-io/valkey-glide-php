@@ -2,7 +2,6 @@
 
 #include "valkey_glide_credential_provider.h"
 
-#include <ctype.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -12,6 +11,7 @@
 #include <unistd.h>
 
 #include "common.h"
+#include "logger.h"
 #include "valkey_glide_prefix.h"
 #include "zend_exceptions.h"
 
@@ -40,18 +40,27 @@ typedef struct credential_entry {
     struct credential_entry* next;
 } credential_entry_t;
 
-static pthread_mutex_t     registry_mutex   = PTHREAD_MUTEX_INITIALIZER;
-static credential_entry_t* registry         = NULL;
-static pid_t               registry_pid     = 0;
-static atomic_uintptr_t    next_provider_id = 1;
+static pthread_mutex_t     registry_mutex = PTHREAD_MUTEX_INITIALIZER;
+static credential_entry_t* registry       = NULL;
+/* Read and written by every PHP thread under ZTS, outside the mutex */
+static _Atomic(pid_t)   registry_pid     = 0;
+static atomic_uintptr_t next_provider_id = 1;
+
+/* Free a credential buffer, clearing it first so the secret does not stay in freed memory */
+static void secret_free(char* secret, size_t len) {
+    if (secret) {
+        ZEND_SECURE_ZERO(secret, len);
+        free(secret);
+    }
+}
 
 static void entry_free(credential_entry_t* entry) {
     if (!entry) {
         return;
     }
-    free(entry->access_key_id);
-    free(entry->secret_access_key);
-    free(entry->session_token);
+    secret_free(entry->access_key_id, entry->access_key_id_len);
+    secret_free(entry->secret_access_key, entry->secret_access_key_len);
+    secret_free(entry->session_token, entry->session_token_len);
     free(entry);
 }
 
@@ -60,13 +69,14 @@ static void entry_free(credential_entry_t* entry) {
  * that does not exist in the child: start over. The parent's entries belong to
  * clients the child never uses, so they are only dropped. */
 static void registry_after_fork(void) {
-    pid_t pid = getpid();
-    if (registry_pid != pid) {
-        if (registry_pid != 0) {
+    pid_t pid      = getpid();
+    pid_t previous = atomic_load(&registry_pid);
+    if (previous != pid) {
+        if (previous != 0) {
             pthread_mutex_init(&registry_mutex, NULL);
             registry = NULL;
         }
-        registry_pid = pid;
+        atomic_store(&registry_pid, pid);
     }
 }
 
@@ -164,9 +174,11 @@ struct valkey_glide_credential_provider {
     bool      in_call;      /* the callable is running */
     bool      free_pending; /* freed while the callable ran: free when it returns */
     bool      listed;       /* in this thread's provider list */
+    bool      owned;        /* held by a client, which frees it; else request shutdown does */
     int64_t   interval_ms;
     int64_t   last_attempt_ms; /* monotonic */
     int64_t   last_success_ms; /* monotonic */
+    int64_t   last_warning_ms; /* monotonic, of the last renewal failure logged; 0 if none */
     int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
     pid_t     pid;
     struct valkey_glide_credential_provider* next;
@@ -213,31 +225,91 @@ static char* copy_field(zval* value) {
     return copy;
 }
 
-static bool is_blank(zval* value) {
-    for (size_t index = 0; index < Z_STRLEN_P(value); index++) {
-        if (!isspace((unsigned char) Z_STRVAL_P(value)[index])) {
-            return false;
-        }
+/* Decode the UTF-8 sequence at the start of s. Returns its length, or 0 if it is not valid
+ * UTF-8 (truncated, overlong, a surrogate or above U+10FFFF), as Rust's str::from_utf8 */
+static size_t utf8_decode(const unsigned char* s, size_t len, uint32_t* code_point) {
+    if (s[0] < 0x80) {
+        *code_point = s[0];
+        return 1;
     }
-    return true;
+    size_t   size;
+    uint32_t min;
+    if ((s[0] & 0xE0) == 0xC0) {
+        size        = 2;
+        min         = 0x80;
+        *code_point = s[0] & 0x1F;
+    } else if ((s[0] & 0xF0) == 0xE0) {
+        size        = 3;
+        min         = 0x800;
+        *code_point = s[0] & 0x0F;
+    } else if ((s[0] & 0xF8) == 0xF0) {
+        size        = 4;
+        min         = 0x10000;
+        *code_point = s[0] & 0x07;
+    } else {
+        return 0;
+    }
+    if (len < size) {
+        return 0;
+    }
+    for (size_t index = 1; index < size; index++) {
+        if ((s[index] & 0xC0) != 0x80) {
+            return 0;
+        }
+        *code_point = (*code_point << 6) | (s[index] & 0x3F);
+    }
+    if (*code_point < min || *code_point > 0x10FFFF ||
+        (*code_point >= 0xD800 && *code_point <= 0xDFFF)) {
+        return 0;
+    }
+    return size;
+}
+
+/* Unicode White_Space, which the core's str::trim() removes */
+static bool is_unicode_space(uint32_t code_point) {
+    return (code_point >= 0x09 && code_point <= 0x0D) || code_point == 0x20 || code_point == 0x85 ||
+           code_point == 0xA0 || code_point == 0x1680 ||
+           (code_point >= 0x2000 && code_point <= 0x200A) || code_point == 0x2028 ||
+           code_point == 0x2029 || code_point == 0x202F || code_point == 0x205F ||
+           code_point == 0x3000;
+}
+
+typedef enum { FIELD_OK, FIELD_NOT_UTF8, FIELD_BLANK } field_check_t;
+
+/* Check a string field the way the core does: valid UTF-8, and blank if it trims to nothing */
+static field_check_t check_field(zval* value) {
+    const unsigned char* bytes = (const unsigned char*) Z_STRVAL_P(value);
+    size_t               len   = Z_STRLEN_P(value);
+    bool                 blank = true;
+    for (size_t index = 0; index < len;) {
+        uint32_t code_point;
+        size_t   size = utf8_decode(bytes + index, len - index, &code_point);
+        if (!size) {
+            return FIELD_NOT_UTF8;
+        }
+        blank = blank && is_unicode_space(code_point);
+        index += size;
+    }
+    return blank ? FIELD_BLANK : FIELD_OK;
 }
 
 /* Validate the callable's return value and copy it into a new entry. Returns an
  * error message, or NULL with *out set. Messages never contain credential values. */
 static const char* parse_result(zval* result, uintptr_t id, credential_entry_t** out) {
+    /* The callable may return by reference */
+    ZVAL_DEREF(result);
     if (Z_TYPE_P(result) != IS_ARRAY) {
         return "credentialProvider must return an array";
     }
     HashTable* result_ht = Z_ARRVAL_P(result);
 
     zval* access_key_id = zend_hash_str_find_deref(result_ht, "accessKeyId", strlen("accessKeyId"));
-    if (!access_key_id || Z_TYPE_P(access_key_id) != IS_STRING || is_blank(access_key_id)) {
+    if (!access_key_id || Z_TYPE_P(access_key_id) != IS_STRING) {
         return "credentialProvider result: accessKeyId must be a non-blank string";
     }
     zval* secret_access_key =
         zend_hash_str_find_deref(result_ht, "secretAccessKey", strlen("secretAccessKey"));
-    if (!secret_access_key || Z_TYPE_P(secret_access_key) != IS_STRING ||
-        is_blank(secret_access_key)) {
+    if (!secret_access_key || Z_TYPE_P(secret_access_key) != IS_STRING) {
         return "credentialProvider result: secretAccessKey must be a non-blank string";
     }
     zval* session_token =
@@ -252,14 +324,8 @@ static const char* parse_result(zval* result, uintptr_t id, credential_entry_t**
     if (expires_at && Z_TYPE_P(expires_at) != IS_NULL && Z_TYPE_P(expires_at) != IS_LONG) {
         return "credentialProvider result: expiresAt must be an integer or null";
     }
-    int64_t expires_at_ms =
-        expires_at && Z_TYPE_P(expires_at) == IS_LONG && Z_LVAL_P(expires_at) > 0
-            ? (int64_t) Z_LVAL_P(expires_at)
-            : 0;
-    if (expires_at_ms > 0 && expires_at_ms <= wall_clock_ms()) {
-        return "credentialProvider result: the credentials have already expired";
-    }
 
+    /* Before the content checks, which read every byte */
     size_t session_token_len = session_token ? Z_STRLEN_P(session_token) : 0;
     if (Z_STRLEN_P(access_key_id) > VALKEY_GLIDE_CREDENTIAL_MAX_BYTES ||
         Z_STRLEN_P(secret_access_key) > VALKEY_GLIDE_CREDENTIAL_MAX_BYTES ||
@@ -267,6 +333,38 @@ static const char* parse_result(zval* result, uintptr_t id, credential_entry_t**
         Z_STRLEN_P(access_key_id) + Z_STRLEN_P(secret_access_key) + session_token_len >
             VALKEY_GLIDE_CREDENTIAL_MAX_BYTES) {
         return "credentialProvider result: the credentials exceed 1 MiB";
+    }
+
+    switch (check_field(access_key_id)) {
+        case FIELD_BLANK:
+            return "credentialProvider result: accessKeyId must be a non-blank string";
+        case FIELD_NOT_UTF8:
+            return "credentialProvider result: accessKeyId must be valid UTF-8";
+        case FIELD_OK:
+            break;
+    }
+    switch (check_field(secret_access_key)) {
+        case FIELD_BLANK:
+            return "credentialProvider result: secretAccessKey must be a non-blank string";
+        case FIELD_NOT_UTF8:
+            return "credentialProvider result: secretAccessKey must be valid UTF-8";
+        case FIELD_OK:
+            break;
+    }
+    if (session_token && check_field(session_token) == FIELD_NOT_UTF8) {
+        return "credentialProvider result: sessionToken must be valid UTF-8";
+    }
+
+    int64_t expires_at_ms = 0; /* none */
+    if (expires_at && Z_TYPE_P(expires_at) == IS_LONG) {
+        if (Z_LVAL_P(expires_at) <= 0) {
+            return "credentialProvider result: expiresAt must be a Unix time in milliseconds, or "
+                   "null for no expiry";
+        }
+        if ((int64_t) Z_LVAL_P(expires_at) <= wall_clock_ms()) {
+            return "credentialProvider result: the credentials have already expired";
+        }
+        expires_at_ms = (int64_t) Z_LVAL_P(expires_at);
     }
 
     credential_entry_t* entry = calloc(1, sizeof(*entry));
@@ -306,6 +404,25 @@ static void provider_free_now(valkey_glide_credential_provider_t* provider) {
     zval_ptr_dtor(&callable);
 }
 
+/* Whether the pending exception ends the script (exit(), die() or another engine exit), so it
+ * must not be cleared */
+static bool script_is_exiting(void) {
+    return EG(exception) &&
+           (zend_is_unwind_exit(EG(exception)) || zend_is_graceful_exit(EG(exception)));
+}
+
+/* A renewal before a command failed: log it at most once per refresh interval. error never
+ * contains credential values */
+static void log_renewal_failure(valkey_glide_credential_provider_t* provider, const char* error) {
+    int64_t now = monotonic_ms();
+    if (provider->last_warning_ms && now - provider->last_warning_ms < provider->interval_ms) {
+        return;
+    }
+    provider->last_warning_ms = now;
+    VALKEY_LOG_WARN_FMT(
+        "credential_provider", "Renewal failed, keeping the previous credentials: %s", error);
+}
+
 bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
                                             bool                                throw_on_error) {
     if (!provider->has_callable || provider->in_call) {
@@ -317,7 +434,10 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     }
 
     provider->last_attempt_ms = monotonic_ms();
-    provider->in_call         = true;
+    /* Both stay set until the last step that can run PHP code (destroying the result, the
+     * exception or the callable), so a close there is deferred and the provider and the handle
+     * of a pending command stay valid */
+    provider->in_call = true;
     callable_depth++;
     zval retval;
     ZVAL_UNDEF(&retval);
@@ -332,11 +452,7 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     } else {
         error = parse_result(&retval, provider->id, &entry);
     }
-    /* Destroying the result can run a destructor that closes the client. The guards stay up
-     * until then, so the close is deferred (free_pending) and the provider stays valid */
     zval_ptr_dtor(&retval);
-    callable_depth--;
-    provider->in_call = false;
     /* A destructor of the result (e.g. an extra object in it) can throw */
     if (!error && EG(exception)) {
         error = "credentialProvider threw an exception";
@@ -352,17 +468,22 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         entry_free(entry);
     }
 
-    if (error) {
+    /* exit() inside the callable stays pending, so the script stops */
+    if (error && !script_is_exiting()) {
         if (throw_on_error) {
             /* Chains the callable's exception, if any, as the previous one */
             zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
-        } else if (EG(exception)) {
+        } else {
+            log_renewal_failure(provider, error);
             zend_clear_exception();
         }
     }
     if (provider->free_pending) {
         provider_free_now(provider);
+    } else {
+        provider->in_call = false;
     }
+    callable_depth--;
     return installed;
 }
 
@@ -405,21 +526,24 @@ static bool provider_is_due(const valkey_glide_credential_provider_t* provider) 
            provider->expires_at_ms - wall_clock_ms() <= provider->interval_ms;
 }
 
-void valkey_glide_credential_refresh_if_due(const void* glide_client) {
+bool valkey_glide_credential_refresh_if_due(const void* glide_client) {
     if (!thread_providers) {
-        return;
+        return true;
     }
     valkey_glide_object* valkey_glide = valkey_glide_prefix_find_object(glide_client);
     if (!valkey_glide || !valkey_glide->credential_provider) {
-        return;
+        return true;
     }
     valkey_glide_credential_provider_t* provider = valkey_glide->credential_provider;
+    /* With an exception pending, the callable would not run and the failure path would clear
+     * that exception */
     if (!provider->has_callable || provider->in_call || provider->pid != getpid() ||
-        !provider_is_due(provider)) {
-        return;
+        EG(exception) || !provider_is_due(provider)) {
+        return true;
     }
-    /* A failure keeps the previous snapshot; the command still runs */
+    /* A failure keeps the previous snapshot */
     valkey_glide_credential_provider_fetch(provider, false);
+    return !script_is_exiting();
 }
 
 bool valkey_glide_credential_client_has_provider(const void* glide_client) {
@@ -430,6 +554,10 @@ bool valkey_glide_credential_client_has_provider(const void* glide_client) {
     return valkey_glide && valkey_glide->credential_provider &&
            valkey_glide->credential_provider->has_callable &&
            valkey_glide->credential_provider->pid == getpid();
+}
+
+void valkey_glide_credential_provider_set_owned(valkey_glide_credential_provider_t* provider) {
+    provider->owned = true;
 }
 
 void valkey_glide_credential_provider_free(valkey_glide_credential_provider_t* provider) {
@@ -449,6 +577,13 @@ void valkey_glide_credential_request_shutdown(void) {
         valkey_glide_credential_provider_t* provider = thread_providers;
         provider_unlist(provider);
         registry_remove(provider->id);
+        /* A bailout (fatal error, timeout) inside the callable skipped the end of fetch(), and
+         * one during connect() can leave a provider no client owns */
+        provider->in_call = false;
+        if (provider->free_pending || !provider->owned) {
+            provider_free_now(provider);
+            continue;
+        }
         if (provider->has_callable) {
             zval callable;
             ZVAL_COPY_VALUE(&callable, &provider->callable);

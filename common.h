@@ -488,6 +488,10 @@ typedef struct {
     /* Custom IAM credential provider (iamConfig credentialProvider), NULL if none */
     valkey_glide_credential_provider_t* credential_provider;
 
+    /* Set while the core client is created. PHP callables that run then (credential provider,
+     * address resolver) must not connect this object again */
+    bool connecting;
+
     /* Persistent client (persistent_id / $persistent), NULL if not persistent */
     valkey_glide_persistent_client_t* persistent;
     zend_string*                      persistent_key;

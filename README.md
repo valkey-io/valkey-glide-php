@@ -380,7 +380,7 @@ $client->connect(
                 'accessKeyId' => $vault->accessKeyId(),         // required
                 'secretAccessKey' => $vault->secretAccessKey(), // required
                 'sessionToken' => $vault->sessionToken(),       // optional
-                'expiresAt' => $vault->expiresAtMillis(),       // optional, Unix epoch milliseconds
+                'expiresAt' => $vault->expiresAtMillis(),       // optional, Unix epoch ms; null for no expiry
             ],
         ]
     ]
@@ -388,10 +388,12 @@ $client->connect(
 ```
 
 The provider runs on connect, before a command once half the refresh interval has passed (or
-when the credentials expire within one interval), and in `refreshIamToken()`. PHP code can
-only run in your script, so the provider is not called while the script is idle: the client
-signs new tokens with the last credentials until they expire. A client with a credential
-provider is never persistent and cannot use `address_resolver`.
+when the credentials expire within one interval), while `subscribe()`, `psubscribe()` or
+`ssubscribe()` waits for messages, and in `refreshIamToken()`. PHP code can only run in your
+script, so the provider is not called while the script is otherwise idle: the client signs
+new tokens with the last credentials until they expire. If a renewal before a command fails, the previous
+credentials stay and a warning is logged. A client with a credential provider is never
+persistent and cannot use `address_resolver`.
 
 ### With TLS
 

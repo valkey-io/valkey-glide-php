@@ -1367,8 +1367,9 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     valkey_glide_init_common_constructor_params(&common_params);
 
     /* Check if already connected */
-    if (valkey_glide->glide_client != NULL) {
-        const char* error_message = "Client is already connected";
+    if (valkey_glide->glide_client != NULL || valkey_glide->connecting) {
+        const char* error_message = valkey_glide->connecting ? "Client is already connecting"
+                                                             : "Client is already connected";
         VALKEY_LOG_ERROR("valkey_glide_create_connection", error_message);
         zend_throw_exception(get_valkey_glide_exception_ce(), error_message, 0);
         return FAILURE;
@@ -1493,8 +1494,10 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     /* Issue the connection request. */
     AddressResolverCallback             resolver_cb = NULL;
     valkey_glide_credential_provider_t* provider    = NULL;
-    const ConnectionResponse*           conn_resp =
+    valkey_glide->connecting                        = true;
+    const ConnectionResponse* conn_resp =
         create_glide_client(&client_config, &resolver_cb, &provider);
+    valkey_glide->connecting = false;
 
     /* Clean up temporary addresses array if we created it */
     if (created_addresses) {

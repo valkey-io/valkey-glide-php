@@ -123,8 +123,8 @@ bool valkey_glide_persistent_begin(valkey_glide_object*                      val
     /* So is a custom IAM credential provider, and the request does not identify it */
     if (config->credentials && config->credentials->iam_config &&
         config->credentials->iam_config->credential_provider) {
-        VALKEY_LOG_DEBUG("persistent_client",
-                         "Credential provider configured; client will not be persistent");
+        VALKEY_LOG_WARN("persistent_client",
+                        "Credential provider configured; client will not be persistent");
         return false;
     }
 

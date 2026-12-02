@@ -410,6 +410,8 @@ static const ConnectionResponse* create_base_glide_client(
             config->credentials->iam_config->credential_provider,
             config->credentials->iam_config->refresh_interval_seconds);
         if (!provider) {
+            /* The callable may have closed clients before it failed */
+            valkey_glide_run_deferred_closes();
             return NULL; /* exception pending */
         }
     }
@@ -420,6 +422,7 @@ static const ConnectionResponse* create_base_glide_client(
 
     if (!request_bytes) {
         valkey_glide_credential_provider_free(provider);
+        valkey_glide_run_deferred_closes();
         return NULL;
     }
 
@@ -454,6 +457,9 @@ static const ConnectionResponse* create_base_glide_client(
 
     /* The provider lives as long as the client; without one it is not needed */
     if (conn_resp && !conn_resp->connection_error_message) {
+        if (provider) {
+            valkey_glide_credential_provider_set_owned(provider);
+        }
         *out_provider = provider;
     } else {
         valkey_glide_credential_provider_free(provider);
@@ -796,6 +802,18 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
     if (valkey_glide->client_pid != getpid()) {
         connection_request__connection_request__free_unpacked(conn_req, NULL);
         zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_FORK_ERROR, 0);
+        return false;
+    }
+
+    /* The new core client signs an IAM token at once: renew custom IAM credentials that are due.
+     * The provider callable can close clients or change the state checked below */
+    bool proceed = valkey_glide_credential_refresh_if_due(valkey_glide->glide_client);
+    valkey_glide_run_deferred_closes();
+    if (!proceed || !valkey_glide->glide_client) {
+        connection_request__connection_request__free_unpacked(conn_req, NULL);
+        if (proceed) {
+            valkey_glide_set_last_error(valkey_glide, "OPT_SLAVE_FAILOVER: client is closed");
+        }
         return false;
     }
 

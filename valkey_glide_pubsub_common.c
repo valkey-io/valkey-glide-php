@@ -469,7 +469,10 @@ struct CommandResult* pubsub_command(const void*          connection,
     valkey_glide_prefixed_args_t prefixed;
     struct CommandResult*        result;
     /* Renew the custom IAM credentials the core will sign with, if due */
-    valkey_glide_credential_refresh_if_due(connection);
+    if (!valkey_glide_credential_refresh_if_due(connection)) {
+        valkey_glide_run_deferred_closes();
+        return NULL;
+    }
     if (valkey_glide_prefix_client_args(
             connection, command_type, arg_count, args, args_len, &prefixed)) {
         result = command(
@@ -500,10 +503,11 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
 
         /* Renew the custom IAM credentials the core signs reconnects with, if due. Without the
          * queue mutex: the provider callable can take any time */
-        valkey_glide_credential_refresh_if_due((const void*) connection);
+        bool proceed = valkey_glide_credential_refresh_if_due((const void*) connection);
         /* The provider callable may have closed clients: release them now, not at shutdown */
         valkey_glide_run_deferred_closes();
-        if (!info->is_active || zend_hash_num_elements(info->subscribed_channels) == 0) {
+        if (!proceed || !info->is_active ||
+            zend_hash_num_elements(info->subscribed_channels) == 0) {
             break;
         }
 

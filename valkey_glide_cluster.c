@@ -47,8 +47,10 @@ static int valkey_glide_cluster_create_connection(
     zend_bool                                    periodic_checks_is_null,
     zend_bool                                    persistent) {
     /* Constructing again would drop the current client without releasing it */
-    if (valkey_glide->glide_client != NULL) {
-        const char* error_message = "ValkeyGlideCluster is already connected";
+    if (valkey_glide->glide_client != NULL || valkey_glide->connecting) {
+        const char* error_message = valkey_glide->connecting
+                                        ? "ValkeyGlideCluster is already connecting"
+                                        : "ValkeyGlideCluster is already connected";
         VALKEY_LOG_ERROR("cluster_construct", error_message);
         zend_throw_exception(get_valkey_glide_exception_ce(), error_message, 0);
         return FAILURE;
@@ -129,8 +131,10 @@ static int valkey_glide_cluster_create_connection(
     valkey_glide_credential_provider_t* provider      = NULL;
     uint8_t*                            request_bytes = NULL;
     size_t                              request_len   = 0;
-    const ConnectionResponse*           conn_resp     = create_glide_cluster_client(
+    valkey_glide->connecting                          = true;
+    const ConnectionResponse* conn_resp               = create_glide_cluster_client(
         &client_config, &resolver_cb, &provider, &request_bytes, &request_len);
+    valkey_glide->connecting = false;
 
     /* No response: building the request failed (an exception is pending) */
     if (!conn_resp) {

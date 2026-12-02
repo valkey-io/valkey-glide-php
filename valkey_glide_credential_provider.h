@@ -45,8 +45,10 @@ zval* valkey_glide_credential_provider_callable(valkey_glide_credential_provider
 
 /*
  * Call the callable now and replace the snapshot. With throw_on_error a failure
- * throws ValkeyGlideException; otherwise the exception is cleared and the
- * previous snapshot stays. Returns whether a new snapshot was installed.
+ * throws ValkeyGlideException; otherwise the failure is logged, the exception
+ * is cleared (unless the callable called exit()) and the previous snapshot
+ * stays. Returns whether a new snapshot was installed. The provider may have
+ * been freed on return when the callable closed its client.
  */
 bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
                                             bool                                throw_on_error);
@@ -54,13 +56,18 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
 /*
  * Before a core call: renew the snapshot of the provider of the client that
  * owns glide_client if it is due. Never throws. Costs one compare when this
- * thread has no provider.
+ * thread has no provider. Returns false when the callable called exit(): the
+ * caller then skips the core call and returns.
  */
-void valkey_glide_credential_refresh_if_due(const void* glide_client);
+bool valkey_glide_credential_refresh_if_due(const void* glide_client);
 
 /* Whether the client that owns glide_client has a provider whose callable can still run, so a
  * long wait must wake up to renew its snapshot. */
 bool valkey_glide_credential_client_has_provider(const void* glide_client);
+
+/* The provider now belongs to a client, which frees it with valkey_glide_credential_provider_free()
+ */
+void valkey_glide_credential_provider_set_owned(valkey_glide_credential_provider_t* provider);
 
 /*
  * Remove the snapshot from the registry (a later core call gets no credentials)
@@ -75,8 +82,8 @@ void valkey_glide_credential_provider_free(valkey_glide_credential_provider_t* p
  */
 bool valkey_glide_credential_in_callable(void);
 
-/* RSHUTDOWN: release this thread's callables and close their snapshots. The
- * providers themselves are freed when their clients are. */
+/* RSHUTDOWN: release this thread's callables and close their snapshots. A
+ * provider is freed when its client is, or here if no client owns it. */
 void valkey_glide_credential_request_shutdown(void);
 
 /*

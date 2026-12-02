@@ -286,7 +286,8 @@ class ValkeyGlide
      * @var string
      * IAM config key for a custom credential provider: a callable returning
      * ['accessKeyId' => string, 'secretAccessKey' => string,
-     *  'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch milliseconds)].
+     *  'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch milliseconds, null for no
+     *  expiry)].
      * Without it the default AWS credential chain is used.
      */
     public const IAM_CONFIG_CREDENTIAL_PROVIDER = 'credentialProvider';
@@ -489,10 +490,12 @@ class ValkeyGlide
      *                                'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch ms)]
      *                                instead of the default AWS credential chain. It is called on connect,
      *                                before a command once half the refresh interval has passed (or the
-     *                                credentials expire within one interval), and by refreshIamToken().
-     *                                It is not called while the script is idle: the core then signs new
-     *                                tokens with the last credentials until they expire. A client with a
-     *                                credential provider is never persistent and cannot use address_resolver.
+     *                                credentials expire within one interval), while subscribe(),
+     *                                psubscribe() or ssubscribe() waits for messages, and by
+     *                                refreshIamToken(). It is not called while the script is otherwise
+     *                                idle: the core then signs new tokens with the last credentials until
+     *                                they expire. A client with a credential provider is never persistent
+     *                                and cannot use address_resolver.
      * @param int|null $read_from Read strategy: READ_FROM_PRIMARY, READ_FROM_PREFER_REPLICA, etc. (default: READ_FROM_PRIMARY)
      * @param int|null $request_timeout Request timeout in milliseconds
      * @param array|null $reconnect_strategy Reconnection configuration
