@@ -155,7 +155,8 @@ class ValkeyGlideCluster
      * @var string
      * IAM config key for a custom credential provider: a callable returning
      * ['accessKeyId' => string, 'secretAccessKey' => string,
-     *  'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch milliseconds)].
+     *  'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch milliseconds, null for no
+     *  expiry)].
      * Without it the default AWS credential chain is used.
      */
     public const IAM_CONFIG_CREDENTIAL_PROVIDER = 'credentialProvider';

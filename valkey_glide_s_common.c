@@ -1960,6 +1960,12 @@ int execute_cluster_scan_command(const void* glide_client,
     CommandResult* result =
         request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
     valkey_glide_note_io_error(glide_client, result);
+
+    if (valkey_glide_credential_refresh_if_due(glide_client)) {
+        /* Call request_cluster_scan FFI function directly */
+        result = request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
+    }
+    
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
 
