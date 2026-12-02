@@ -392,7 +392,8 @@ when the credentials expire within one interval), while `subscribe()`, `psubscri
 `ssubscribe()` waits for messages, and in `refreshIamToken()`. PHP code can only run in your
 script, so the provider is not called while the script is otherwise idle: the client signs
 new tokens with the last credentials until they expire. If a renewal before a command fails, the previous
-credentials stay and a warning is logged. A client with a credential provider is never
+credentials stay and a warning is logged. Inside the provider, `multi()`, `pipeline()` and
+`setOption(OPT_SLAVE_FAILOVER)` are refused. A client with a credential provider is never
 persistent and cannot use `address_resolver`.
 
 ### With TLS

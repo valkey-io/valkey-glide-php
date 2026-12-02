@@ -806,14 +806,26 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
     }
 
     /* The new core client signs an IAM token at once: renew custom IAM credentials that are due.
-     * The provider callable can close clients or change the state checked below */
-    bool proceed = valkey_glide_credential_refresh_if_due(valkey_glide->glide_client);
+     * The provider callable can close or reconnect this object, update its saved request (CLIENT
+     * SETNAME) or change the state checked below */
+    const void* handle  = valkey_glide->glide_client;
+    bool        proceed = valkey_glide_credential_refresh_if_due(handle);
     valkey_glide_run_deferred_closes();
-    if (!proceed || !valkey_glide->glide_client) {
-        connection_request__connection_request__free_unpacked(conn_req, NULL);
-        if (proceed) {
-            valkey_glide_set_last_error(valkey_glide, "OPT_SLAVE_FAILOVER: client is closed");
-        }
+    connection_request__connection_request__free_unpacked(conn_req, NULL);
+    if (!proceed) {
+        return false;
+    }
+    if (valkey_glide->glide_client != handle) {
+        valkey_glide_set_last_error(valkey_glide,
+                                    valkey_glide->glide_client
+                                        ? "OPT_SLAVE_FAILOVER: client was reconnected"
+                                        : "OPT_SLAVE_FAILOVER: client is closed");
+        return false;
+    }
+    conn_req = connection_request__connection_request__unpack(
+        NULL, valkey_glide->connection_request_len, valkey_glide->connection_request);
+    if (!conn_req) {
+        valkey_glide_set_last_error(valkey_glide, "OPT_SLAVE_FAILOVER: invalid connection request");
         return false;
     }
 
@@ -1542,6 +1554,9 @@ void valkey_glide_run_deferred_closes(void) {
 
 void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
     const void* glide_client = NULL;
+    /* Freeing the provider below can run its callable's destructor */
+    bool closing          = valkey_glide->closing;
+    valkey_glide->closing = true;
 
     /* A resolver call racing with the close falls back to the original address */
     valkey_glide_resolver_close(valkey_glide->resolver_cb);
@@ -1567,6 +1582,7 @@ void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
             g_deferred_closes          = deferred;
         }
         valkey_glide->resolver_cb = NULL;
+        valkey_glide->closing     = closing;
         return;
     }
     if (glide_client) {
@@ -1579,6 +1595,7 @@ void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
      * resolver_cache_free() for that and the other conditions this relies on */
     valkey_glide_resolver_release(valkey_glide->resolver_cb);
     valkey_glide->resolver_cb = NULL;
+    valkey_glide->closing     = closing;
 }
 
 /* Execute an ECHO command using the Valkey Glide client */

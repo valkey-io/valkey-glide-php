@@ -494,8 +494,9 @@ class ValkeyGlide
      *                                psubscribe() or ssubscribe() waits for messages, and by
      *                                refreshIamToken(). It is not called while the script is otherwise
      *                                idle: the core then signs new tokens with the last credentials until
-     *                                they expire. A client with a credential provider is never persistent
-     *                                and cannot use address_resolver.
+     *                                they expire. Inside the provider, multi(), pipeline() and
+     *                                setOption(OPT_SLAVE_FAILOVER) are refused. A client with a credential
+     *                                provider is never persistent and cannot use address_resolver.
      * @param int|null $read_from Read strategy: READ_FROM_PRIMARY, READ_FROM_PREFER_REPLICA, etc. (default: READ_FROM_PRIMARY)
      * @param int|null $request_timeout Request timeout in milliseconds
      * @param array|null $reconnect_strategy Reconnection configuration

@@ -488,9 +488,11 @@ typedef struct {
     /* Custom IAM credential provider (iamConfig credentialProvider), NULL if none */
     valkey_glide_credential_provider_t* credential_provider;
 
-    /* Set while the core client is created. PHP callables that run then (credential provider,
-     * address resolver) must not connect this object again */
+    /* Set while connect() (or the cluster constructor) or close() runs. PHP code that runs then
+     * (credential provider, address resolver, autoloader, destructors) must not connect this
+     * object again */
     bool connecting;
+    bool closing;
 
     /* Persistent client (persistent_id / $persistent), NULL if not persistent */
     valkey_glide_persistent_client_t* persistent;
@@ -513,6 +515,9 @@ void valkey_glide_batch_own_result(valkey_glide_object* valkey_glide,
                                    void (*free_result)(void* result_ptr));
 void valkey_glide_batch_efree_result(void* result_ptr);
 void valkey_glide_set_last_error(valkey_glide_object* valkey_glide, const char* msg);
+/* Throw and return true if connect() must not run on this object now: it is still connecting or
+ * closing. class_name starts the message */
+bool valkey_glide_connect_busy(valkey_glide_object* valkey_glide, const char* class_name);
 void valkey_glide_clear_last_error(valkey_glide_object* valkey_glide);
 void valkey_glide_record_command_error(valkey_glide_object* valkey_glide, CommandResult* result);
 

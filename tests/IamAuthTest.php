@@ -543,25 +543,64 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $client->close();
     }
 
-    public function testClusterFailoverRefusedInsideCredentialProvider()
+    public function testClusterCredentialsExpiringDuringResultDestructorAreNotInstalled()
     {
         $this->skipIfTlsDisabled();
 
         $calls = 0;
-        $result = null;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls) {
+            if (++$calls === 1) {
+                return self::PROVIDER_CREDENTIALS;
+            }
+            $slow = new class {
+                public function __destruct()
+                {
+                    usleep(300000);
+                }
+            };
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 100, 'extra' => $slow];
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        // The renewal fails, so the recreated core client signs with the first credentials
+        usleep(1200000);
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    /**
+     * A command waiting on the provider has already chosen to run rather than be queued, and
+     * holds the core client a failover change would replace.
+     */
+    public function testClusterCredentialProviderCannotStartBatchOrChangeFailover()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $refused = [];
         $client = null;
-        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client, &$result) {
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client, &$refused) {
             if (++$calls === 2) {
-                $result = $client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE);
+                $refused['multi'] = [$client->multi(), $client->getLastError()];
+                $refused['pipeline'] = [$client->pipeline(), $client->getLastError()];
+                $refused['failover'] = [
+                    $client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE),
+                    $client->getLastError(),
+                ];
             }
             return self::PROVIDER_CREDENTIALS;
         }, refreshIntervalSeconds: 2, cluster: true));
+        $client->set('iam_provider_refused', 'value');
 
         usleep(1200000);
-        $this->assertConnected($client);
+        $this->assertEquals('value', $client->get('iam_provider_refused'));
         $this->assertEquals(2, $calls);
-        $this->assertFalse($result);
-        $this->assertStringContains('inside a credentialProvider call', $client->getLastError());
+        foreach (['multi', 'pipeline', 'failover'] as $call) {
+            [$result, $error] = $refused[$call];
+            $this->assertFalse($result, $call);
+            $this->assertStringContains('inside a credentialProvider call', (string) $error);
+        }
+        $client->del('iam_provider_refused');
         $client->close();
     }
 
@@ -598,7 +637,8 @@ class IamAuthTest extends ValkeyGlideBaseTest
 
             $this->assertEquals(2, $calls);
             if ($action === 'queue') {
-                $this->assertEquals(52, count($result), $action);
+                $this->assertTrue(is_array($result), $action);
+                $this->assertEquals(52, is_array($result) ? count($result) : -1, $action);
                 $client->del('iam_provider_exec');
                 $client->close();
             } else {
@@ -661,32 +701,6 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertTrue($reference->get() === null);
     }
 
-    public function testCredentialProviderCannotConnectSameClient()
-    {
-        $this->skipIfTlsDisabled();
-
-        $nested = null;
-        $client = new ValkeyGlide();
-        $args = $this->credentialProviderArgs(function () use (&$client, &$nested) {
-            try {
-                $client->connect(
-                    addresses: [self::TLS_ADDRESS_STANDALONE],
-                    use_tls: true,
-                    advanced_config: ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]]
-                );
-                $nested = 'connected';
-            } catch (ValkeyGlideException $exception) {
-                $nested = $exception->getMessage();
-            }
-            return self::PROVIDER_CREDENTIALS;
-        });
-        $client->connect(...$args);
-
-        $this->assertEquals('Client is already connecting', $nested);
-        $this->assertConnected($client);
-        $client->close();
-    }
-
     public function testCredentialProviderReturningReference()
     {
         $this->skipIfTlsDisabled();
@@ -700,6 +714,130 @@ class IamAuthTest extends ValkeyGlideBaseTest
         };
         $client = $this->connectWithProvider([$source, 'credentials']);
         $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderCannotConnectSameClientFromAutoloader()
+    {
+        $this->skipIfTlsDisabled();
+
+        $class = 'IamProviderAutoloaded' . getmypid();
+        $nested = null;
+        $client = new ValkeyGlide();
+        // Validating the callable autoloads its class
+        $autoloader = function (string $name) use ($class, &$client, &$nested) {
+            if ($name !== $class) {
+                return;
+            }
+            try {
+                $client->connect(
+                    addresses: [self::TLS_ADDRESS_STANDALONE],
+                    use_tls: true,
+                    advanced_config: ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]]
+                );
+                $nested = 'connected';
+            } catch (ValkeyGlideException $exception) {
+                $nested = $exception->getMessage();
+            }
+            eval("class $class { public static function credentials(): array { return "
+                . var_export(self::PROVIDER_CREDENTIALS, true) . "; } }");
+        };
+        spl_autoload_register($autoloader);
+        try {
+            $client->connect(...$this->credentialProviderArgs("$class::credentials"));
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $this->assertEquals('Client is already connecting', $nested);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderCannotReconnectWhileClosing()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlide $client = null;
+            public array $reconnect = [];
+            public ?string $result = null;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                try {
+                    $this->client->connect(...$this->reconnect);
+                    $this->result = 'connected';
+                } catch (ValkeyGlideException $exception) {
+                    $this->result = $exception->getMessage();
+                }
+            }
+        };
+        $client = $this->connectWithProvider($provider);
+        $provider->client = $client;
+        $provider->reconnect = [
+            'addresses' => [self::TLS_ADDRESS_STANDALONE],
+            'use_tls' => true,
+            'advanced_config' => ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]],
+        ];
+        // Keep the provider object alive to read its result after close() destroys the callable
+        $observer = WeakReference::create($provider);
+        $result = &$provider->result;
+        unset($provider);
+
+        $client->close();
+        $this->assertTrue($observer->get() === null);
+        $this->assertEquals('Client is closing', $result);
+        $this->assertFalse($client->ping());
+    }
+
+    public function testClusterFailoverRejectsReconnectByCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = null;
+        $plain = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS, cluster: true);
+        unset($plain['credentials']);
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client, $plain) {
+            if (++$calls === 2) {
+                $client->close();
+                $client->__construct(...$plain);
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        usleep(1200000);
+        $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals('OPT_SLAVE_FAILOVER: client was reconnected', $client->getLastError());
+        // The replacement connection is left as it was
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testClusterFailoverKeepsNameSetByCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = null;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client) {
+            if (++$calls === 2) {
+                $client->rawcommand('allNodes', 'CLIENT', 'SETNAME', 'iam_provider_renamed');
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        usleep(1200000);
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals(2, $calls);
+        $this->assertEquals('iam_provider_renamed', $client->rawcommand('iam_provider_key', 'CLIENT', 'GETNAME'));
         $client->close();
     }
 
@@ -720,7 +858,10 @@ class IamAuthTest extends ValkeyGlideBaseTest
                 self::TLS_CERTIFICATE_PATH];
         $env = getenv() + ['MallocScribble' => '1', 'MALLOC_PERTURB_' => '85'];
         $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $env);
-        $this->assertTrue(is_resource($proc));
+        if (!is_resource($proc)) {
+            $this->fail("Could not start scenario $scenario");
+            return [-1, ''];
+        }
         stream_set_blocking($pipes[1], false);
         $out = '';
         $deadline = time() + $timeout;
