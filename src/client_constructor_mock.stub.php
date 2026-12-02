@@ -121,6 +121,7 @@ class ClientConstructorMock
      *                                           framework attribution. Empty is treated as UNSET, so no "(tag)"
      *                                           suffix is added. A non-empty value must contain only printable
      *                                           ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
+     * @param bool|null $search_coordinator      Whether to route ftSearch() and ftAggregate() to a random shard.
      *
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
@@ -145,6 +146,7 @@ class ClientConstructorMock
         int $node_discovery_mode = ValkeyGlide::NODE_DISCOVERY_MODE_STANDARD,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ): \Connection_request\ConnectionRequest;
 
     /**
@@ -190,6 +192,7 @@ class ClientConstructorMock
      *                                                "(tag)" suffix is added. A non-empty value must contain only
      *                                                printable ASCII, excluding space, '(' and ')'
      *                                                (^[\x21-\x27\x2A-\x7E]+$).
+     * @param bool|null $search_coordinator           Whether to route ftSearch() and ftAggregate() to a random shard.
      *
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
@@ -214,6 +217,7 @@ class ClientConstructorMock
         ?array $circuit_breaker = null,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ): \Connection_request\ConnectionRequest;
 
     /**

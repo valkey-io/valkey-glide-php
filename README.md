@@ -488,6 +488,17 @@ echo "PING result: " . $pingResult . "\n";
 $client->close();
 ```
 
+### Spreading Search Queries Across Shards (Cluster)
+
+By default `ftSearch()` and `ftAggregate()` go to the slot of the index name. With `search_coordinator: true`, a cluster client sends them (without `WITHCURSOR` or `LOCALONLY`) to a random slot, and to a random shard where `read_from` picks the node, so queries spread across shards. `rawcommand()` keeps the route the caller gives it, so `FT.SEARCH`, `FT.AGGREGATE` and `FT.PROFILE` sent through it are not spread. The valkey-search coordinator must be enabled on every shard; a shard without it fails the query with an `Index not found` error. The option has no effect on a standalone client.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    search_coordinator: true
+);
+```
+
 ### Timeouts
 
 | Timeout | Default | Set with |
