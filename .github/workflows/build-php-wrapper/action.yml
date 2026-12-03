@@ -24,9 +24,11 @@ runs:
       if: ${{ inputs.os == 'ubuntu' }}
       uses: ./.github/actions/configure-apt-retries
 
-    # On Ubuntu, `runner` is left empty so setup-php detects the runner type itself and uses its
-    # prebuilt PHP packages. Other platforms (macOS, the Amazon Linux container) select setup-php's
-    # `self-hosted` mode, which installs PHP with the platform's package manager.
+    # On GitHub-hosted runners (Ubuntu, macOS), `runner` is left empty so setup-php detects the
+    # runner type itself and uses its prebuilt PHP builds. Only the Amazon Linux container selects
+    # setup-php's `self-hosted` mode.
+    # arm64 macOS should avoid `self-hosted` mode as it will attempt to build and install PHP via
+    # Homebrew, which is highly likely to time out and fail
     # The step is attempted twice because setup-php can fail on transient network errors.
     - name: Setup PHP
       id: setup-php
@@ -35,18 +37,18 @@ runs:
       with:
         php-version: ${{ inputs.php-version }}
         extensions: tokenizer, json, ctype, iconv, mbstring, simplexml
-        tools: none
+        tools: composer
       env:
-        runner: ${{ inputs.os != 'ubuntu' && 'self-hosted' || '' }}
+        runner: ${{ inputs.os == 'amazon-linux' && 'self-hosted' || '' }}
     - name: Setup PHP (retry)
       if: ${{ steps.setup-php.outcome == 'failure' }}
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
       with:
         php-version: ${{ inputs.php-version }}
         extensions: tokenizer, json, ctype, iconv, mbstring, simplexml
-        tools: none
+        tools: composer
       env:
-        runner: ${{ inputs.os != 'ubuntu' && 'self-hosted' || '' }}
+        runner: ${{ inputs.os == 'amazon-linux' && 'self-hosted' || '' }}
 
     # phpize and php-config come from the php<version>-dev package, so it is installed explicitly
     # to make sure they match the PHP version selected above.
