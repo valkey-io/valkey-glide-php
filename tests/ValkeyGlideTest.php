@@ -12763,79 +12763,70 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
     }
 
     /**
-     * FT.* float arguments are sent in the shortest form that reads back as the same double, with
-     * '.' as the decimal point under any locale (#488). Without the search module the server's
-     * "unknown command" error echoes the arguments it received, so this runs on plain servers.
+     * Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float
+     * argument. Without the search module the server's "unknown command" error echoes the
+     * arguments it received, so this runs on plain servers; with the module the test is skipped.
      */
-    public function testFtFloatArgumentsAsSent()
+    private function assertFtFloatSent(string $text, float $value): void
     {
         foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
             require_once $file;
         }
-        /* Only a server without the search module echoes the arguments */
-        try {
-            $this->valkey_glide->ftList();
-            throw new TestSkippedException('The server has the search module');
-        } catch (ValkeyGlideException $e) {
-            if (stripos($e->getMessage(), 'unknown command') === false) {
-                throw $e;
-            }
-        }
-        $index = 'i' . uniqid();
-        $sent = function (callable $command): string {
+        /* ftList() first: on a server with the module it succeeds, so the test is skipped before
+         * ftCreate() creates an index */
+        $commands = [
+            fn () => $this->valkey_glide->ftList(),
+            fn () => $this->valkey_glide->ftCreate(
+                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
+                    ->addField((new \ValkeyGlide\Search\FtTextField('t'))->weight($value))
+            ),
+            fn () => $this->valkey_glide->ftSearch(
+                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
+            ),
+            fn () => $this->valkey_glide->ftAggregate(
+                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
+            ),
+        ];
+        $sent = '';
+        foreach ($commands as $command) {
             try {
                 $command();
             } catch (ValkeyGlideException $e) {
-                if (stripos($e->getMessage(), 'unknown command') !== false) {
-                    return $e->getMessage();
+                if (stripos($e->getMessage(), 'unknown command') === false) {
+                    throw $e;
                 }
-                throw $e;
+                $sent .= $e->getMessage();
+                continue;
             }
             throw new TestSkippedException('The server has the search module');
-        };
-        $create = fn (float $score, float $weight) => $sent(fn () => $this->valkey_glide->ftCreate(
-            (new \ValkeyGlide\Search\FtCreateBuilder())
-                ->index($index)
-                ->on('HASH')
-                ->score($score)
-                ->addField((new \ValkeyGlide\Search\FtTextField('t'))->weight($weight))
-        ));
-        $search = fn (float $value) => $sent(fn () => $this->valkey_glide->ftSearch(
-            (new \ValkeyGlide\Search\FtSearchBuilder())->index($index)->query('q')->params(['r' => $value])
-        ));
-        $aggregate = fn (float $value) => $sent(fn () => $this->valkey_glide->ftAggregate(
-            (new \ValkeyGlide\Search\FtAggregateBuilder())->index($index)->query('q')->params(['p' => $value])
-        ));
+        }
+        foreach (['SCORE', 'WEIGHT', 'r', 'p'] as $name) {
+            $this->assertStringContains("'$name' '$text'", $sent);
+        }
+    }
 
-        $error = $create(0.123456789, 1234567.0);
-        $this->assertStringContains("'SCORE' '0.123456789'", $error);
-        $this->assertStringContains("'WEIGHT' '1234567'", $error);
-        /* (string) gives '0.3' at the default precision of 14, so this fails if score() or
-         * weight() cast to string */
-        $error = $create(0.1 + 0.2, 0.1 + 0.2);
-        $this->assertStringContains("'SCORE' '0.30000000000000004'", $error);
-        $this->assertStringContains("'WEIGHT' '0.30000000000000004'", $error);
-        /* (string) gives '1.0E+20' at any precision, and '%.6g' gives '1e+20' */
-        $error = $create(1e20, 1e20);
-        $this->assertStringContains("'SCORE' '1.0e+20'", $error);
-        $this->assertStringContains("'WEIGHT' '1.0e+20'", $error);
-        $this->assertStringContains("'r' '0.9999999'", $search(0.9999999));
-        $this->assertStringContains("'r' '1.0e+20'", $search(1e20));
-        /* (string) gives '0.3' at the default precision of 14, and '1.0E+20' */
-        $this->assertStringContains("'p' '0.30000000000000004'", $aggregate(0.1 + 0.2));
-        $this->assertStringContains("'p' '1.0e+20'", $aggregate(1e20));
+    /* FT.* float arguments are sent in the shortest form that reads back as the same double:
+     * (string) rounds to 14 digits ('0.3', '1.0E+20') and "%.6g" to 6 ('1e+20') */
+    public function testFtFloatArgumentsPrecision()
+    {
+        $cases = [['0.123456789', 0.123456789], ['1234567', 1234567.0], ['0.30000000000000004', 0.1 + 0.2],
+                  ['1.0e+20', 1e20], ['0.9999999', 0.9999999]];
+        foreach ($cases as [$text, $value]) {
+            $this->assertFtFloatSent($text, $value);
+        }
+    }
 
+    /* FT.* float arguments use '.' as the decimal point under any locale (#488) */
+    public function testFtFloatArgumentsLocale()
+    {
         $locale = setlocale(LC_NUMERIC, 0);
         try {
             if (setlocale(LC_NUMERIC, 'de_DE.UTF-8', 'de_DE', 'de_DE.utf8') === false) {
                 throw new TestSkippedException('No locale with a decimal comma is installed');
             }
             $this->assertEquals(',', localeconv()['decimal_point']);
-            $error = $create(0.5, 2.5);
-            $this->assertStringContains("'SCORE' '0.5'", $error);
-            $this->assertStringContains("'WEIGHT' '2.5'", $error);
-            $this->assertStringContains("'r' '2.5'", $search(2.5));
-            $this->assertStringContains("'p' '2.5'", $aggregate(2.5));
+            $this->assertFtFloatSent('2.5', 2.5);
+            $this->assertFtFloatSent('1.5e-7', 1.5e-7);
         } finally {
             setlocale(LC_NUMERIC, $locale);
         }
