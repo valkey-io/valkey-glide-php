@@ -12,6 +12,10 @@
  */
 [$script, $certificate, $key] = $argv;
 
+// Without a php.ini (php -n) a shared OpenSSL is not loaded
+if (!extension_loaded('openssl') && function_exists('dl')) {
+    @dl('openssl');
+}
 if (!extension_loaded('openssl')) {
     exit(77);
 }

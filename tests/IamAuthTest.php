@@ -1004,16 +1004,13 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $this->markTestSkipped('proc_open is not available');
         }
         $certificates = dirname(self::TLS_CERTIFICATE_PATH);
-        $cmd = [PHP_BINARY, '-n'];
-        if (!extension_loaded('openssl')) {
-            array_push($cmd, '-d', 'extension=openssl');
-        }
-        array_push(
-            $cmd,
+        $cmd = [
+            PHP_BINARY,
+            '-n',
             __DIR__ . '/scripts/credential_capture_server.php',
             "$certificates/server.crt",
-            "$certificates/server.key"
-        );
+            "$certificates/server.key",
+        ];
         $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
         if (!is_resource($proc)) {
             $this->markTestSkipped('Could not start the capture server');
