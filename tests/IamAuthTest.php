@@ -576,6 +576,13 @@ class IamAuthTest extends ValkeyGlideBaseTest
     {
         $this->skipIfTlsDisabled();
 
+        // Seeded by another client: a command on the provider's client before the target one
+        // could renew the credentials early, when connecting is slow
+        $plain = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS, cluster: true);
+        unset($plain['credentials']);
+        $seed = new ValkeyGlideCluster(...$plain);
+        $seed->set('iam_provider_refused', 'value');
+
         $calls = 0;
         $refused = [];
         $client = null;
@@ -590,7 +597,6 @@ class IamAuthTest extends ValkeyGlideBaseTest
             }
             return self::PROVIDER_CREDENTIALS;
         }, refreshIntervalSeconds: 2, cluster: true));
-        $client->set('iam_provider_refused', 'value');
 
         usleep(1200000);
         $this->assertEquals('value', $client->get('iam_provider_refused'));
@@ -600,8 +606,9 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $this->assertFalse($result, $call);
             $this->assertStringContains('inside a credentialProvider call', (string) $error);
         }
-        $client->del('iam_provider_refused');
         $client->close();
+        $seed->del('iam_provider_refused');
+        $seed->close();
     }
 
     /**
@@ -716,6 +723,49 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertTrue($thrown === null, "The command threw: $thrown");
         $this->assertEquals(2, $calls);
         $client->close();
+    }
+
+    /**
+     * The provider closes its client, so the extension releases the callable, and its destructor
+     * throws. The command that waited on the renewal still runs and does not get the exception.
+     */
+    public function testCredentialProviderCallableDestructorThrowingAfterClose()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlide $client = null;
+            private int $calls = 0;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                if (++$this->calls === 2) {
+                    $this->client->close();
+                }
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                throw new LogicException('destructor');
+            }
+        };
+        $client = $this->connectWithProvider($provider, refreshIntervalSeconds: 2);
+        $provider->client = $client;
+        unset($provider);
+
+        usleep(1200000);
+        $thrown = null;
+        $result = null;
+        try {
+            $result = $client->ping();
+        } catch (Throwable $exception) {
+            $thrown = $exception->getMessage();
+        }
+        $this->assertTrue($thrown === null, "The command threw: $thrown");
+        $this->assertTrue($result);
+        $this->assertFalse($client->ping());
     }
 
     public function testCredentialProviderReferencingItsClientIsCollected()
@@ -918,6 +968,125 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertEquals(2, $calls);
         $this->assertEquals('iam_provider_renamed', $client->rawcommand('iam_provider_key', 'CLIENT', 'GETNAME'));
         $client->close();
+    }
+
+    /**
+     * Read lines from the capture server until one starts with $prefix. Returns the rest of
+     * that line, or null if none comes within $timeout seconds.
+     */
+    private function readCaptureLine($stream, string $prefix, int $timeout = 10): ?string
+    {
+        $deadline = time() + $timeout;
+        while (time() < $deadline) {
+            $read = [$stream];
+            $write = $except = null;
+            if (!stream_select($read, $write, $except, 0, 200000)) {
+                continue;
+            }
+            $line = fgets($stream);
+            if ($line === false) {
+                return null;
+            }
+            if (str_starts_with($line, $prefix)) {
+                return rtrim(substr($line, strlen($prefix)));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Start tests/scripts/credential_capture_server.php, a TLS endpoint that prints the IAM
+     * tokens clients authenticate with. Returns the process, its pipes and its port.
+     */
+    private function startCaptureServer(): array
+    {
+        if (!function_exists('proc_open')) {
+            $this->markTestSkipped('proc_open is not available');
+        }
+        $certificates = dirname(self::TLS_CERTIFICATE_PATH);
+        $cmd = [PHP_BINARY, '-n'];
+        if (!extension_loaded('openssl')) {
+            array_push($cmd, '-d', 'extension=openssl');
+        }
+        array_push(
+            $cmd,
+            __DIR__ . '/scripts/credential_capture_server.php',
+            "$certificates/server.crt",
+            "$certificates/server.key"
+        );
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        if (!is_resource($proc)) {
+            $this->markTestSkipped('Could not start the capture server');
+        }
+        $port = $this->readCaptureLine($pipes[1], 'PORT ');
+        if ($port === null) {
+            // Status 77: the script could not serve TLS
+            $status = proc_get_status($proc);
+            $this->stopCaptureServer($proc, $pipes);
+            $this->markTestSkipped($status['exitcode'] === 77 ? 'TLS is not available to PHP' : 'The capture server did not start');
+        }
+        return [$proc, $pipes, (int) $port];
+    }
+
+    private function stopCaptureServer($proc, array $pipes): void
+    {
+        // The server exits when its stdin closes
+        fclose($pipes[0]);
+        $deadline = microtime(true) + 3;
+        while (proc_get_status($proc)['running'] && microtime(true) < $deadline) {
+            usleep(50000);
+        }
+        if (proc_get_status($proc)['running']) {
+            proc_terminate($proc, 9);
+        }
+        fclose($pipes[1]);
+        proc_close($proc);
+    }
+
+    /**
+     * The tokens the core sends are signed with the credentials the provider returned: when
+     * connecting, and when it reconnects after refreshIamToken(). The test server accepts any
+     * token, so a stand-in server captures them.
+     */
+    public function testCredentialProviderSignsTokensWithItsCredentials()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$proc, $pipes, $port] = $this->startCaptureServer();
+        $client = null;
+        try {
+            $calls = 0;
+            $args = $this->credentialProviderArgs(function () use (&$calls) {
+                $calls++;
+                return [
+                    'accessKeyId' => "AKIATEST$calls",
+                    'secretAccessKey' => "secret$calls",
+                    'sessionToken' => "token$calls",
+                ];
+            });
+            $args['addresses'] = [['host' => 'localhost', 'port' => $port]];
+            $client = new ValkeyGlide();
+            $client->connect(...$args);
+
+            $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
+            $this->assertStringContains('X-Amz-Credential=AKIATEST1%2F', $token);
+            $this->assertStringContains('X-Amz-Security-Token=token1', $token);
+            $this->assertFalse(str_contains($token, 'secret1'));
+
+            // The new token is kept for the next reconnect: drop the connection to see it
+            $client->refreshIamToken();
+            fwrite($pipes[0], "drop\n");
+            $this->assertTrue($this->readCaptureLine($pipes[1], 'DROPPED') !== null);
+            // The command that finds the connection dropped makes the core reconnect, and may fail
+            $client->ping();
+            $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
+            $this->assertStringContains('X-Amz-Credential=AKIATEST2%2F', $token);
+            $this->assertStringContains('X-Amz-Security-Token=token2', $token);
+            $this->assertEquals(2, $calls);
+        } finally {
+            $client?->close();
+            $this->stopCaptureServer($proc, $pipes);
+        }
     }
 
     /**

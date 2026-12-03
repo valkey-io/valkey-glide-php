@@ -89,16 +89,29 @@ static credential_entry_t** registry_find(uintptr_t id) {
     return link;
 }
 
-/* Install entry as the snapshot of entry->id; frees the one it replaces */
-static void registry_store(credential_entry_t* entry) {
+static int64_t wall_clock_ms(void) {
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    return (int64_t) now.tv_sec * 1000 + now.tv_usec / 1000;
+}
+
+/* Install entry as the snapshot of entry->id and free the one it replaces. Returns false and
+ * keeps the current snapshot if entry has expired by now: checked under the lock, as the core
+ * reads it, so an expired snapshot never replaces a valid one */
+static bool registry_store(credential_entry_t* entry) {
     registry_after_fork();
     pthread_mutex_lock(&registry_mutex);
+    if (entry->expires_at_ms > 0 && entry->expires_at_ms <= wall_clock_ms()) {
+        pthread_mutex_unlock(&registry_mutex);
+        return false;
+    }
     credential_entry_t** link = registry_find(entry->id);
     credential_entry_t*  old  = *link;
     entry->next               = old ? old->next : NULL;
     *link                     = entry;
     pthread_mutex_unlock(&registry_mutex);
     entry_free(old);
+    return true;
 }
 
 static void registry_remove(uintptr_t id) {
@@ -111,12 +124,6 @@ static void registry_remove(uintptr_t id) {
     }
     pthread_mutex_unlock(&registry_mutex);
     entry_free(old);
-}
-
-static int64_t wall_clock_ms(void) {
-    struct timeval now;
-    gettimeofday(&now, NULL);
-    return (int64_t) now.tv_sec * 1000 + now.tv_usec / 1000;
 }
 
 static int64_t monotonic_ms(void) {
@@ -458,20 +465,23 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     provider->candidate = entry;
     zval_ptr_dtor(&retval);
     provider->candidate = NULL;
-    /* A destructor of the result (e.g. an extra object in it) can throw, or take long enough
-     * for the credentials to expire */
+    /* A destructor of the result (e.g. an extra object in it) can throw */
     if (!error && EG(exception)) {
         error = "credentialProvider threw an exception";
-    } else if (!error && entry->expires_at_ms && entry->expires_at_ms <= wall_clock_ms()) {
-        error = "credentialProvider result: the credentials have already expired";
     }
 
     bool installed = false;
     if (!error && !provider->free_pending) {
-        provider->expires_at_ms   = entry->expires_at_ms;
-        provider->last_success_ms = provider->last_attempt_ms;
-        registry_store(entry);
-        installed = true;
+        /* A destructor can also take long enough for the credentials to expire */
+        int64_t expires_at_ms = entry->expires_at_ms;
+        if (registry_store(entry)) {
+            provider->expires_at_ms   = expires_at_ms;
+            provider->last_success_ms = provider->last_attempt_ms;
+            installed                 = true;
+        } else {
+            entry_free(entry);
+            error = "credentialProvider result: the credentials have already expired";
+        }
     } else {
         entry_free(entry);
     }
@@ -494,6 +504,11 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         provider_free_now(provider);
     } else {
         provider->in_call = false;
+    }
+    /* Releasing the callable can run its destructor, which can throw. The provider is gone
+     * here, and callable_depth still defers closes */
+    while (!throw_on_error && EG(exception) && !script_is_exiting()) {
+        zend_clear_exception();
     }
     callable_depth--;
     return installed;
