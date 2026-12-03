@@ -219,7 +219,7 @@ installs a released version on Ubuntu 24.04; change the image (for example `ubun
 
 <!-- validate-pie-install:start -->
 ```bash
-docker run --rm -e VERSION=1.2.0 ubuntu:24.04 bash -euxc '
+docker run --rm -e VERSION=1.3.0 ubuntu:24.04 bash -euxc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl git unzip gcc make autoconf automake libtool \
