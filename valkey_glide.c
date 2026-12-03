@@ -1785,8 +1785,7 @@ PHP_METHOD(ValkeyGlide, __destruct) {
 }
 /* }}} */
 
-/* {{{ proto boolean ValkeyGlide::close()
- */
+/* Throw and return true if connect() must not run on this object now. See common.h */
 bool valkey_glide_connect_busy(valkey_glide_object* valkey_glide, const char* class_name) {
     if (!valkey_glide->connecting && !valkey_glide->closing) {
         return false;
@@ -1801,6 +1800,8 @@ bool valkey_glide_connect_busy(valkey_glide_object* valkey_glide, const char* cl
     return true;
 }
 
+/* {{{ proto boolean ValkeyGlide::close()
+ */
 PHP_METHOD(ValkeyGlide, close) {
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());

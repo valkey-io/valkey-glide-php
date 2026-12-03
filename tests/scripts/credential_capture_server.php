@@ -27,6 +27,21 @@ if (!$server) {
 }
 echo 'PORT ' . substr(strrchr(stream_socket_get_name($server, false), ':'), 1) . "\n";
 
+/* Read exactly $length bytes: a read on a TLS stream can return less. Null on EOF or timeout */
+function read_exact($connection, int $length): ?string
+{
+    $data = '';
+    while (strlen($data) < $length) {
+        $chunk = fread($connection, $length - strlen($data));
+        if ($chunk === false || $chunk === '') {
+            return null;
+        }
+        $data .= $chunk;
+    }
+    return $data;
+}
+
+/* Read one command as an array of strings. Null on EOF, timeout or a malformed frame */
 function read_command($connection): ?array
 {
     $line = fgets($connection);
@@ -35,8 +50,16 @@ function read_command($connection): ?array
     }
     $args = [];
     for ($count = (int) substr($line, 1); $count > 0; $count--) {
-        $length = (int) substr((string) fgets($connection), 1);
-        $args[] = substr((string) fread($connection, $length + 2), 0, $length);
+        $header = fgets($connection);
+        if ($header === false || $header === '' || $header[0] !== '$') {
+            return null;
+        }
+        $length = (int) substr($header, 1);
+        $payload = read_exact($connection, $length + 2);
+        if ($payload === null || !str_ends_with($payload, "\r\n")) {
+            return null;
+        }
+        $args[] = substr($payload, 0, $length);
     }
     return $args;
 }
@@ -76,6 +99,8 @@ while (time() < $deadline) {
                     unset($connections[$id]);
                 }
                 echo "DROPPED\n";
+                // The other ready streams may be among the closed ones
+                continue 2;
             }
         } elseif ($stream === $server) {
             $connection = @stream_socket_accept($server, 2);
@@ -92,8 +117,11 @@ while (time() < $deadline) {
             }
             $command = strtoupper($args[0]);
             // AUTH [username] token, or HELLO version AUTH username token
-            if ($command === 'AUTH' || ($command === 'HELLO' && strtoupper($args[2] ?? '') === 'AUTH')) {
+            if ($command === 'AUTH') {
                 echo 'AUTH ' . end($args) . "\n";
+            } elseif ($command === 'HELLO' && strtoupper($args[2] ?? '') === 'AUTH') {
+                // Options such as SETNAME can follow the token
+                echo 'AUTH ' . ($args[4] ?? '') . "\n";
             }
             reply($stream, $command);
         }

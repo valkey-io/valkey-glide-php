@@ -458,10 +458,6 @@ class IamAuthTest extends ValkeyGlideBaseTest
         usleep(1200000);
         $this->assertConnected($client);
         $this->assertEquals(2, $calls);
-
-        // Not due again right away
-        $this->assertConnected($client);
-        $this->assertEquals(2, $calls);
         $client->close();
     }
 
@@ -472,13 +468,87 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $calls = 0;
         $client = $this->connectWithProvider(function () use (&$calls) {
             $calls++;
-            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
+            // The first credentials expire within one refresh interval, the next ones much later
+            $expiresIn = $calls === 1 ? 60000 : 3600000;
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + $expiresIn];
         });
 
         // Credentials that expire within one refresh interval are due long before half of it
         usleep(1200000);
         $this->assertConnected($client);
         $this->assertEquals(2, $calls);
+
+        // The new credentials are far from expiring, and half the interval is 150 s away
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    /**
+     * After a failed renewal the next call waits longer than the minimum gap, so a provider that
+     * is down does not delay every command. The provider records when it ran: a stalled test
+     * machine can only make a later call legitimate, never a premature one.
+     */
+    public function testCredentialProviderBacksOffAfterFailure()
+    {
+        $this->skipIfTlsDisabled();
+
+        $started = [];
+        $failed = [];
+        $client = $this->connectWithProvider(function () use (&$started, &$failed) {
+            $started[] = hrtime(true);
+            if (count($started) > 1) {
+                $failed[] = hrtime(true);
+                throw new RuntimeException('vault unavailable');
+            }
+            // Due as soon as the minimum gap has passed
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
+        });
+
+        usleep(1100000);
+        $this->assertConnected($client);
+        usleep(1200000);
+        $this->assertConnected($client);
+
+        $this->assertTrue(count($started) >= 2);
+        // The wait after the first failure is 2 s, twice the minimum gap
+        if (count($started) >= 3) {
+            $waited = ($started[2] - $failed[0]) / 1e9;
+            $this->assertTrue($waited >= 1.95, "The provider was called again after $waited s");
+        }
+        $client->close();
+    }
+
+    /**
+     * The refresh interval counts from when the credentials are published, not from when the
+     * call started: a provider slower than half the interval is not called before every command.
+     * The provider records when it ran, so a stalled test machine cannot cause a false failure.
+     */
+    public function testCredentialProviderIntervalStartsWhenCredentialsArePublished()
+    {
+        $this->skipIfTlsDisabled();
+
+        $started = [];
+        $returned = [];
+        $client = $this->connectWithProvider(function () use (&$started, &$returned) {
+            $started[] = hrtime(true);
+            if (count($started) > 1) {
+                usleep(1200000);
+            }
+            $returned[] = hrtime(true);
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+
+        usleep(1100000);
+        $this->assertConnected($client);
+        $this->assertConnected($client);
+
+        $this->assertTrue(count($started) >= 2);
+        // Half the interval is 1 s, counted from when the second call returned
+        if (count($started) >= 3) {
+            $waited = ($started[2] - $returned[1]) / 1e9;
+            $this->assertTrue($waited >= 0.95, "The provider was called again after $waited s");
+        }
         $client->close();
     }
 
@@ -532,13 +602,20 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $calls = 0;
         $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls) {
             $calls++;
-            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 2000];
-        }, cluster: true));
+            // Only the second credentials expire soon, so how long connecting takes does not matter
+            $expiresIn = $calls === 2 ? 1500 : 3600000;
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + $expiresIn];
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        // Due after half the refresh interval: this command renews, and the new credentials expire
+        usleep(1200000);
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
 
         // The new core client signs a token at once: the expired credentials are renewed first
-        usleep(2500000);
+        usleep(2000000);
         $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
-        $this->assertEquals(2, $calls);
+        $this->assertEquals(3, $calls);
         $this->assertConnected($client);
         $client->close();
     }
@@ -972,12 +1049,13 @@ class IamAuthTest extends ValkeyGlideBaseTest
 
     /**
      * Read lines from the capture server until one starts with $prefix. Returns the rest of
-     * that line, or null if none comes within $timeout seconds.
+     * that line, or null if none comes within $timeout seconds. The lines it passes are added
+     * to $skipped.
      */
-    private function readCaptureLine($stream, string $prefix, int $timeout = 10): ?string
+    private function readCaptureLine($stream, string $prefix, int $timeout = 10, string &$skipped = ''): ?string
     {
-        $deadline = time() + $timeout;
-        while (time() < $deadline) {
+        $deadline = microtime(true) + $timeout;
+        while (microtime(true) < $deadline) {
             $read = [$stream];
             $write = $except = null;
             if (!stream_select($read, $write, $except, 0, 200000)) {
@@ -990,15 +1068,17 @@ class IamAuthTest extends ValkeyGlideBaseTest
             if (str_starts_with($line, $prefix)) {
                 return rtrim(substr($line, strlen($prefix)));
             }
+            $skipped .= $line;
         }
         return null;
     }
 
     /**
      * Start tests/scripts/credential_capture_server.php, a TLS endpoint that prints the IAM
-     * tokens clients authenticate with. Returns the process, its pipes and its port.
+     * tokens clients authenticate with. Returns the process, its pipes and its port, or null
+     * after failing the test.
      */
-    private function startCaptureServer(): array
+    private function startCaptureServer(): ?array
     {
         if (!function_exists('proc_open')) {
             $this->markTestSkipped('proc_open is not available');
@@ -1015,12 +1095,22 @@ class IamAuthTest extends ValkeyGlideBaseTest
         if (!is_resource($proc)) {
             $this->markTestSkipped('Could not start the capture server');
         }
-        $port = $this->readCaptureLine($pipes[1], 'PORT ');
+        $output = '';
+        $port = $this->readCaptureLine($pipes[1], 'PORT ', 10, $output);
         if ($port === null) {
-            // Status 77: the script could not serve TLS
+            // The script may still be exiting: its status is only known once it has
             $status = proc_get_status($proc);
+            for ($wait = 0; $status['running'] && $wait < 60; $wait++) {
+                usleep(50000);
+                $status = proc_get_status($proc);
+            }
             $this->stopCaptureServer($proc, $pipes);
-            $this->markTestSkipped($status['exitcode'] === 77 ? 'TLS is not available to PHP' : 'The capture server did not start');
+            // Status 77 is the script saying TLS is not available. Anything else is a broken fixture
+            if ($status['exitcode'] === 77) {
+                $this->markTestSkipped('TLS is not available to PHP');
+            }
+            $this->fail("The capture server did not start (exit status {$status['exitcode']}): $output");
+            return null;
         }
         return [$proc, $pipes, (int) $port];
     }
@@ -1041,15 +1131,45 @@ class IamAuthTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * The tokens the core sends are signed with the credentials the provider returned: when
-     * connecting, and when it reconnects after refreshIamToken(). The test server accepts any
-     * token, so a stand-in server captures them.
+     * The X-Amz-Signature a token has when signed with $secret: AWS Signature Version 4 for a
+     * query string request with an empty body.
+     */
+    private function expectedSignature(string $token, string $secret): string
+    {
+        [$host, $query] = explode('/?', $token, 2);
+        $params = [];
+        foreach (explode('&', $query) as $pair) {
+            [$name, $value] = explode('=', $pair, 2);
+            $params[$name] = $value;
+        }
+        unset($params['X-Amz-Signature']);
+        ksort($params, SORT_STRING);
+        $canonicalQuery = implode('&', array_map(fn ($name) => "$name={$params[$name]}", array_keys($params)));
+        $canonicalRequest = "GET\n/\n$canonicalQuery\nhost:$host\n\nhost\n" . hash('sha256', '');
+        [, $date, $region, $service] = explode('/', rawurldecode($params['X-Amz-Credential']));
+        $stringToSign = "AWS4-HMAC-SHA256\n{$params['X-Amz-Date']}\n$date/$region/$service/aws4_request\n"
+            . hash('sha256', $canonicalRequest);
+        $key = "AWS4$secret";
+        foreach ([$date, $region, $service, 'aws4_request'] as $part) {
+            $key = hash_hmac('sha256', $part, $key, true);
+        }
+        return hash_hmac('sha256', $stringToSign, $key);
+    }
+
+    /**
+     * The tokens the core sends are signed with the credentials the provider returned (access
+     * key ID, session token and secret): when connecting, and when it reconnects after
+     * refreshIamToken(). The test server accepts any token, so a stand-in server captures them.
      */
     public function testCredentialProviderSignsTokensWithItsCredentials()
     {
         $this->skipIfTlsDisabled();
 
-        [$proc, $pipes, $port] = $this->startCaptureServer();
+        $server = $this->startCaptureServer();
+        if ($server === null) {
+            return;
+        }
+        [$proc, $pipes, $port] = $server;
         $client = null;
         try {
             $calls = 0;
@@ -1068,7 +1188,7 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
             $this->assertStringContains('X-Amz-Credential=AKIATEST1%2F', $token);
             $this->assertStringContains('X-Amz-Security-Token=token1', $token);
-            $this->assertFalse(str_contains($token, 'secret1'));
+            $this->assertStringContains('X-Amz-Signature=' . $this->expectedSignature($token, 'secret1'), $token);
 
             // The new token is kept for the next reconnect: drop the connection to see it
             $client->refreshIamToken();
@@ -1079,6 +1199,7 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
             $this->assertStringContains('X-Amz-Credential=AKIATEST2%2F', $token);
             $this->assertStringContains('X-Amz-Security-Token=token2', $token);
+            $this->assertStringContains('X-Amz-Signature=' . $this->expectedSignature($token, 'secret2'), $token);
             $this->assertEquals(2, $calls);
         } finally {
             $client?->close();
@@ -1286,6 +1407,20 @@ class IamAuthTest extends ValkeyGlideBaseTest
             null,
             fn () => $client->connect(...$args),
             '/credentialProvider must be set inside iamConfig/'
+        );
+    }
+
+    public function testCredentialProviderRejectedByMonitor()
+    {
+        $args = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS);
+        $this->assertThrowsMatch(
+            null,
+            fn () => new ValkeyGlideMonitor(
+                addresses: $args['addresses'],
+                use_tls: true,
+                credentials: $args['credentials']
+            ),
+            '/credentialProvider is not supported by ValkeyGlideMonitor/'
         );
     }
 
