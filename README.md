@@ -19,10 +19,6 @@ GLIDE is the official open-source Valkey client library, proudly part of the Val
 - **[Cluster-Aware MGET/MSET/DEL/FLUSHALL](https://github.com/valkey-io/valkey-glide/wiki/General-Concepts#multi-slot-command-handling:~:text=Multi%2DSlot%20Command%20Execution,JSON.MGET)** – Execute multi-key commands across cluster slots without manual key grouping.
 - **[Cluster Scan](https://github.com/valkey-io/valkey-glide/wiki/General-Concepts#cluster-scan)** – Unified key iteration across shards using a consistent, high-level API for cluster environments.
 
-## Experimental Features
-
-- **Compression** – The compression feature is currently experimental. We are actively expanding this feature, and detailed documentation around risks and usage will be updated soon.
-
 ## Supported Engine Versions
 
 Valkey GLIDE is API-compatible with the following engine versions:
@@ -40,7 +36,7 @@ The release of Valkey GLIDE was tested on the following platforms:
 
 Linux:
 
-- Ubuntu 20 (x86_64/amd64 and arm64/aarch64)
+- Ubuntu 24.04 (x86_64/amd64 and arm64/aarch64)
 
 Alpine Linux:
 
@@ -540,6 +536,8 @@ A kept client is reused only by a request that uses the same configuration (and,
 - Its read routing is fixed when it is created: on a persistent client, `setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ...)` fails (returns false, see `getLastError()`) unless the mode matches the routing it already has (with an AZ-affinity `read_from`, it always fails). Set read routing with the constructor's `read_from` instead, which is also part of the configuration that decides whether a kept client is reused.
 
 The ini setting `valkey_glide.max_persistent_clients` (default `32`) limits how many clients each process keeps (each thread, in a thread-safe (ZTS) build such as FrankenPHP: four threads can keep up to 4 × 32 clients). When it is reached, the least recently used client that no object is using is closed to make room (for example after a password rotation, the client with the old password); if all kept clients are in use, the new client is closed at the end of the request as usual. `0` disables persistent clients.
+
+`getStatistics()` reports how persistent clients are used in the current process (thread, in a ZTS build): `persistent_clients_kept` is the number kept now; `persistent_clients_created`, `persistent_clients_reused` and `persistent_clients_busy` (a kept client was busy, so a client that is not kept was used instead) count how requests got their client; `persistent_clients_not_kept` and `persistent_clients_evicted` count the effects of `valkey_glide.max_persistent_clients`; and `persistent_clients_closed`, `persistent_clients_discarded_state`, `persistent_clients_discarded_restore` and `persistent_clients_discarded_fork` count kept clients closed by `close()`, after a connection-state change, after a failed `UNWATCH` or database restore, and after `fork()`. Read them at the end of a request, or log them periodically per worker, to see why requests open new connections.
 
 ## Building & Testing
 

@@ -113,7 +113,7 @@ runs:
       if: ${{ inputs.os == 'macos' }}
       shell: bash
       run: |
-        brew install autoconf automake libtool pkg-config protobuf@3 openssl clang-format
+        brew install autoconf automake libtool pkg-config openssl clang-format
 
     - name: Install protobuf compiler (Ubuntu)
       if: ${{ inputs.os == 'ubuntu' }}
@@ -130,11 +130,11 @@ runs:
         sudo apt-get install -y protobuf-c-compiler
         echo "protoc-c version: $(protoc-c --version)"
 
-    - name: Install protobuf compiler (macOS)
+    - name: Install protobuf-c (macOS)
       if: ${{ inputs.os == 'macos' }}
       shell: bash
       run: |
-        echo 'export PATH="/opt/homebrew/opt/protobuf@3/bin:$PATH"' >> $GITHUB_ENV
+        # protoc comes from install-shared-dependencies below
         # Install protobuf-c
         brew install protobuf-c
 

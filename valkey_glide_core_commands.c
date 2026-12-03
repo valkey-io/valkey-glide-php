@@ -388,8 +388,7 @@ static const ConnectionResponse* create_base_glide_client(
     }
 
     /* Set up client type for synchronous operation */
-    ClientType client_type;
-    client_type.tag = SyncClient;
+    ClientType client_type = {.tag = SyncClient};
 
     /* Acquire a per-client resolver slot if configured */
     AddressResolverCallback address_resolver_cb = NULL;
@@ -767,8 +766,7 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
     connection_request__connection_request__pack(conn_req, request_bytes);
     connection_request__connection_request__free_unpacked(conn_req, NULL);
 
-    ClientType client_type;
-    client_type.tag = SyncClient;
+    ClientType client_type = {.tag = SyncClient};
 
     /* Reuse the object's resolver slot; it is tied to the PHP callable, not to the core client */
     const ConnectionResponse* conn_resp = create_client(request_bytes,

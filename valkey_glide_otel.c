@@ -241,8 +241,8 @@ static struct OpenTelemetryConfig* parse_otel_config(zval* config_obj) {
         return NULL;
     }
 
-    // Create main FFI config struct
-    struct OpenTelemetryConfig* main_config = pemalloc(sizeof(struct OpenTelemetryConfig), 1);
+    // Create main FFI config struct, zeroed so a field the core adds later reads as zero
+    struct OpenTelemetryConfig* main_config = pecalloc(1, sizeof(struct OpenTelemetryConfig), 1);
     main_config->traces                     = traces_config;
     main_config->metrics                    = metrics_config;
     main_config->has_flush_interval_ms      = has_flush_interval;
@@ -282,9 +282,9 @@ static struct OpenTelemetryTracesConfig* parse_traces_config_object(zval* traces
         return NULL;
     }
 
-    // Allocate and populate FFI traces config struct
+    // Allocate (zeroed, as above) and populate FFI traces config struct
     struct OpenTelemetryTracesConfig* traces_config =
-        pemalloc(sizeof(struct OpenTelemetryTracesConfig), 1);
+        pecalloc(1, sizeof(struct OpenTelemetryTracesConfig), 1);
     traces_config->endpoint              = endpoint;  // Transfer ownership
     traces_config->has_sample_percentage = has_sample_percentage;
     traces_config->sample_percentage     = (uint32_t) sample_percentage;
@@ -312,9 +312,9 @@ static struct OpenTelemetryMetricsConfig* parse_metrics_config_object(zval* metr
         return NULL;
     }
 
-    // Allocate and populate FFI metrics config struct
+    // Allocate (zeroed, as above) and populate FFI metrics config struct
     struct OpenTelemetryMetricsConfig* metrics_config =
-        pemalloc(sizeof(struct OpenTelemetryMetricsConfig), 1);
+        pecalloc(1, sizeof(struct OpenTelemetryMetricsConfig), 1);
     metrics_config->endpoint = endpoint;  // Transfer ownership
 
     return metrics_config;
