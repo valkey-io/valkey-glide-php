@@ -516,6 +516,14 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $waited = ($started[2] - $failed[0]) / 1e9;
             $this->assertTrue($waited >= 1.95, "The provider was called again after $waited s");
         }
+
+        // Once the wait is over, the next command calls the provider again
+        $remaining = 2.3 - (hrtime(true) - $failed[0]) / 1e9;
+        if ($remaining > 0) {
+            usleep((int) ($remaining * 1000000));
+        }
+        $this->assertConnected($client);
+        $this->assertTrue(count($started) >= 3, 'The provider was not called again after the wait');
         $client->close();
     }
 
@@ -1054,21 +1062,31 @@ class IamAuthTest extends ValkeyGlideBaseTest
      */
     private function readCaptureLine($stream, string $prefix, int $timeout = 10, string &$skipped = ''): ?string
     {
+        // The stream is not blocking, so a line the child stops writing half way ends at the deadline
         $deadline = microtime(true) + $timeout;
+        $line = '';
         while (microtime(true) < $deadline) {
             $read = [$stream];
             $write = $except = null;
             if (!stream_select($read, $write, $except, 0, 200000)) {
                 continue;
             }
-            $line = fgets($stream);
-            if ($line === false) {
-                return null;
+            $chunk = fgets($stream);
+            if ($chunk === false) {
+                if (feof($stream)) {
+                    return null;
+                }
+                continue;
+            }
+            $line .= $chunk;
+            if (!str_ends_with($line, "\n")) {
+                continue;
             }
             if (str_starts_with($line, $prefix)) {
                 return rtrim(substr($line, strlen($prefix)));
             }
             $skipped .= $line;
+            $line = '';
         }
         return null;
     }
@@ -1093,8 +1111,10 @@ class IamAuthTest extends ValkeyGlideBaseTest
         ];
         $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
         if (!is_resource($proc)) {
-            $this->markTestSkipped('Could not start the capture server');
+            $this->fail('Could not start the capture server process');
+            return null;
         }
+        stream_set_blocking($pipes[1], false);
         $output = '';
         $port = $this->readCaptureLine($pipes[1], 'PORT ', 10, $output);
         if ($port === null) {
@@ -1131,17 +1151,38 @@ class IamAuthTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * The query parameters of an IAM token, with their values as sent (still encoded).
+     */
+    private function tokenParameters(string $token): array
+    {
+        $params = [];
+        foreach (explode('&', explode('/?', $token, 2)[1] ?? '') as $pair) {
+            [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $params[$name] = $value;
+        }
+        return $params;
+    }
+
+    /**
+     * Check that a token carries the access key ID, session token and signature of the
+     * $number-th credentials the test provider returned: AKIATEST<n>, token<n> and secret<n>.
+     */
+    private function assertTokenSignedWithCredentials(string $token, int $number): void
+    {
+        $params = $this->tokenParameters($token);
+        $this->assertEquals("AKIATEST$number", explode('/', rawurldecode($params['X-Amz-Credential'] ?? ''))[0]);
+        $this->assertEquals("token$number", rawurldecode($params['X-Amz-Security-Token'] ?? ''));
+        $this->assertEquals($this->expectedSignature($token, "secret$number"), $params['X-Amz-Signature'] ?? '');
+    }
+
+    /**
      * The X-Amz-Signature a token has when signed with $secret: AWS Signature Version 4 for a
      * query string request with an empty body.
      */
     private function expectedSignature(string $token, string $secret): string
     {
-        [$host, $query] = explode('/?', $token, 2);
-        $params = [];
-        foreach (explode('&', $query) as $pair) {
-            [$name, $value] = explode('=', $pair, 2);
-            $params[$name] = $value;
-        }
+        $host = explode('/?', $token, 2)[0];
+        $params = $this->tokenParameters($token);
         unset($params['X-Amz-Signature']);
         ksort($params, SORT_STRING);
         $canonicalQuery = implode('&', array_map(fn ($name) => "$name={$params[$name]}", array_keys($params)));
@@ -1185,10 +1226,7 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $client = new ValkeyGlide();
             $client->connect(...$args);
 
-            $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
-            $this->assertStringContains('X-Amz-Credential=AKIATEST1%2F', $token);
-            $this->assertStringContains('X-Amz-Security-Token=token1', $token);
-            $this->assertStringContains('X-Amz-Signature=' . $this->expectedSignature($token, 'secret1'), $token);
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 1);
 
             // The new token is kept for the next reconnect: drop the connection to see it
             $client->refreshIamToken();
@@ -1196,10 +1234,7 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $this->assertTrue($this->readCaptureLine($pipes[1], 'DROPPED') !== null);
             // The command that finds the connection dropped makes the core reconnect, and may fail
             $client->ping();
-            $token = (string) $this->readCaptureLine($pipes[1], 'AUTH ');
-            $this->assertStringContains('X-Amz-Credential=AKIATEST2%2F', $token);
-            $this->assertStringContains('X-Amz-Security-Token=token2', $token);
-            $this->assertStringContains('X-Amz-Signature=' . $this->expectedSignature($token, 'secret2'), $token);
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 2);
             $this->assertEquals(2, $calls);
         } finally {
             $client?->close();
@@ -1218,7 +1253,8 @@ class IamAuthTest extends ValkeyGlideBaseTest
         }
         $extension_path = __DIR__ . '/../modules/valkey_glide.so';
         $extension = file_exists($extension_path) ? $extension_path : 'valkey_glide';
-        $cmd = [PHP_BINARY, '-n', '-d', "extension=$extension",
+        // -n drops the parent's configuration, so pass on where a module given by name is found
+        $cmd = [PHP_BINARY, '-n', '-d', 'extension_dir=' . ini_get('extension_dir'), '-d', "extension=$extension",
                 __DIR__ . '/scripts/credential_provider_scenario.php', $scenario,
                 self::TLS_ADDRESS_STANDALONE['host'], (string) self::TLS_ADDRESS_STANDALONE['port'],
                 self::TLS_CERTIFICATE_PATH];

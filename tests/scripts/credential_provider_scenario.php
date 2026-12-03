@@ -61,7 +61,8 @@ switch ($scenario) {
         register_shutdown_function(function () use ($host, $port, $certs, $key) {
             $check = new ValkeyGlide();
             $check->connect(...connect_args($host, $port, $certs));
-            echo 'key exists: ' . (int) $check->exists($key) . "\n";
+            $exists = $check->exists($key);
+            echo is_int($exists) ? "key exists: $exists\n" : "key check failed\n";
             $check->del($key);
         });
         $client->set($key, 'value');

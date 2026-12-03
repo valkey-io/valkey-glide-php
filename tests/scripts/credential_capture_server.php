@@ -8,7 +8,7 @@
  * Serves a TLS endpoint that accepts any command. Prints "PORT <port>" when ready, and
  * "AUTH <token>" for each token a client authenticates with. A "drop" line on stdin closes every
  * connection, printing "DROPPED", so the client reconnects with the token it holds. Exits when
- * stdin closes. Exits with status 77 when TLS is not available.
+ * stdin closes. Exits with status 77 when OpenSSL is not available, and 1 when it cannot listen.
  */
 [$script, $certificate, $key] = $argv;
 
@@ -23,7 +23,9 @@ if (!extension_loaded('openssl')) {
 $context = stream_context_create(['ssl' => ['local_cert' => $certificate, 'local_pk' => $key, 'verify_peer' => false]]);
 $server = stream_socket_server('tls://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $context);
 if (!$server) {
-    exit(77);
+    // Not 77: the test must fail on a fixture that cannot listen
+    echo "Could not listen: $errstr\n";
+    exit(1);
 }
 echo 'PORT ' . substr(strrchr(stream_socket_get_name($server, false), ':'), 1) . "\n";
 
