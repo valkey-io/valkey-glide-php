@@ -444,7 +444,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, macos-15]
         # Pinned to the oldest and newest PHP versions v1.3.0 supports; update with each release
-        php: ["8.2", "8.5"]
+        php: ["8.2", "8.6"]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
