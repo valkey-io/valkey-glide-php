@@ -1119,7 +1119,8 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
     size_t i;
     for (i = 0; i < valkey_glide->command_count; i++) {
         struct batch_command* buffered = &valkey_glide->buffered_commands[i];
-        struct CmdInfo*       cmd_info = (struct CmdInfo*) emalloc(sizeof(struct CmdInfo));
+        /* Zeroed so a field the core adds later reads as zero. */
+        struct CmdInfo* cmd_info = (struct CmdInfo*) ecalloc(1, sizeof(struct CmdInfo));
 
         if (!cmd_info) {
             /* Cleanup on error */
