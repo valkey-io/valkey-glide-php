@@ -4154,10 +4154,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             addresses: [['host' => '127.0.0.1', 'port' => 6382]]
         );
 
-        // Verify 6382 is a master with an online replica. The role-change
-        // tests above make the server drop its replicas (the server
-        // disconnects them on every REPLICAOF), so 6383 can still be
-        // reconnecting when this test starts.
+        // Verify 6382 is a master with an online replica. The REPLICAOF
+        // tests above promote 6382 back with REPLICAOF NO ONE, which
+        // disconnects its replicas, so 6383 can still be reconnecting when
+        // this test starts.
         $this->assertRole($client, 'master');
         $this->waitFor(function () use ($client) {
             $info = $client->info('REPLICATION');
