@@ -19,8 +19,15 @@ zend_class_entry* get_valkey_glide_exception_ce(void);
 
 /* The core's default IAM token refresh interval */
 #define DEFAULT_REFRESH_INTERVAL_MS (300 * 1000)
-/* Shortest time between two calls of a callable from refresh_if_due() */
+/* Shortest time between two calls of a callable from refresh_if_due(). It doubles with each
+ * failed call in a row, up to MAX_REFRESH_GAP_MS, so a provider that is down and slow does not
+ * delay every command */
 #define MIN_REFRESH_GAP_MS 1000
+#define MAX_REFRESH_GAP_MS (30 * 1000)
+
+#define EXPIRED_ERROR                                                                       \
+    "credentialProvider result: the credentials have already expired (expiresAt is a Unix " \
+    "time in milliseconds)"
 
 /* ====================================================================
  * SNAPSHOT REGISTRY (process-global, read by core threads)
@@ -46,12 +53,17 @@ static credential_entry_t* registry       = NULL;
 static _Atomic(pid_t)   registry_pid     = 0;
 static atomic_uintptr_t next_provider_id = 1;
 
-/* Free a credential buffer, clearing it first so the secret does not stay in freed memory */
-static void secret_free(char* secret, size_t len) {
+/* Clear a credential buffer so the secret does not stay in memory */
+static void secret_clear(char* secret, size_t len) {
     if (secret) {
         ZEND_SECURE_ZERO(secret, len);
-        free(secret);
     }
+}
+
+/* Free a credential buffer, clearing it first */
+static void secret_free(char* secret, size_t len) {
+    secret_clear(secret, len);
+    free(secret);
 }
 
 static void entry_free(credential_entry_t* entry) {
@@ -67,12 +79,18 @@ static void entry_free(credential_entry_t* entry) {
 /* PHP thread only, before using the registry. A forked child gets the registry
  * as it was in the parent, and the mutex may have been held by a core thread
  * that does not exist in the child: start over. The parent's entries belong to
- * clients the child never uses, so they are only dropped. */
+ * clients the child never uses, so they are not freed, but their secrets are
+ * cleared. The child has one thread, so the list needs no lock. */
 static void registry_after_fork(void) {
     pid_t pid      = getpid();
     pid_t previous = atomic_load(&registry_pid);
     if (previous != pid) {
         if (previous != 0) {
+            for (credential_entry_t* entry = registry; entry; entry = entry->next) {
+                secret_clear(entry->access_key_id, entry->access_key_id_len);
+                secret_clear(entry->secret_access_key, entry->secret_access_key_len);
+                secret_clear(entry->session_token, entry->session_token_len);
+            }
             pthread_mutex_init(&registry_mutex, NULL);
             registry = NULL;
         }
@@ -186,6 +204,7 @@ struct valkey_glide_credential_provider {
     int64_t   last_attempt_ms; /* monotonic */
     int64_t   last_success_ms; /* monotonic */
     int64_t   last_warning_ms; /* monotonic, of the last renewal failure logged; 0 if none */
+    int       failures;        /* renewals before a command that failed in a row */
     int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
     /* A parsed result not yet installed, freed at request shutdown after a bailout */
     struct credential_entry*                 candidate;
@@ -371,7 +390,7 @@ static const char* parse_result(zval* result, uintptr_t id, credential_entry_t**
                    "null for no expiry";
         }
         if ((int64_t) Z_LVAL_P(expires_at) <= wall_clock_ms()) {
-            return "credentialProvider result: the credentials have already expired";
+            return EXPIRED_ERROR;
         }
         expires_at_ms = (int64_t) Z_LVAL_P(expires_at);
     }
@@ -423,14 +442,20 @@ static bool script_is_exiting(void) {
 
 /* A renewal before a command failed: log it at most once per refresh interval. error never
  * contains credential values */
-static void log_renewal_failure(valkey_glide_credential_provider_t* provider, const char* error) {
+static void log_renewal_failure(valkey_glide_credential_provider_t* provider,
+                                const char*                         error,
+                                const char*                         exception_class) {
     int64_t now = monotonic_ms();
     if (provider->last_warning_ms && now - provider->last_warning_ms < provider->interval_ms) {
         return;
     }
     provider->last_warning_ms = now;
-    VALKEY_LOG_WARN_FMT(
-        "credential_provider", "Renewal failed, keeping the previous credentials: %s", error);
+    VALKEY_LOG_WARN_FMT("credential_provider",
+                        "Renewal failed, keeping the previous credentials: %s%s%s%s",
+                        error,
+                        exception_class ? " (" : "",
+                        exception_class ? exception_class : "",
+                        exception_class ? ")" : "");
 }
 
 bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
@@ -475,12 +500,15 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         /* A destructor can also take long enough for the credentials to expire */
         int64_t expires_at_ms = entry->expires_at_ms;
         if (registry_store(entry)) {
-            provider->expires_at_ms   = expires_at_ms;
-            provider->last_success_ms = provider->last_attempt_ms;
+            provider->expires_at_ms = expires_at_ms;
+            /* From now, not from the start of the call: a slow provider would otherwise be
+             * due again as soon as it returns */
+            provider->last_success_ms = monotonic_ms();
+            provider->failures        = 0;
             installed                 = true;
         } else {
             entry_free(entry);
-            error = "credentialProvider result: the credentials have already expired";
+            error = EXPIRED_ERROR;
         }
     } else {
         entry_free(entry);
@@ -492,7 +520,14 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
             /* Chains the callable's exception, if any, as the previous one */
             zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
         } else {
-            log_renewal_failure(provider, error);
+            /* The class name only: a message could hold anything the provider read */
+            log_renewal_failure(
+                provider, error, EG(exception) ? ZSTR_VAL(EG(exception)->ce->name) : NULL);
+            if (provider->failures < 16) {
+                provider->failures++;
+            }
+            /* The wait before the next call counts from the end of this one */
+            provider->last_attempt_ms = monotonic_ms();
             /* Releasing an exception can run a destructor that throws another one. A renewal
              * failure never reaches the command, so drop them all */
             while (EG(exception) && !script_is_exiting()) {
@@ -542,7 +577,11 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
 
 static bool provider_is_due(const valkey_glide_credential_provider_t* provider) {
     int64_t now = monotonic_ms();
-    if (now - provider->last_attempt_ms < MIN_REFRESH_GAP_MS) {
+    int64_t gap = MIN_REFRESH_GAP_MS;
+    for (int failure = 0; failure < provider->failures && gap < MAX_REFRESH_GAP_MS; failure++) {
+        gap *= 2;
+    }
+    if (now - provider->last_attempt_ms < (gap < MAX_REFRESH_GAP_MS ? gap : MAX_REFRESH_GAP_MS)) {
         return false;
     }
     /* Half the interval, so the core's refresh tick signs with recent credentials */
