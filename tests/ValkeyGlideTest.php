@@ -12761,6 +12761,76 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
 
         $this->valkey_glide->del('{object}k', '{object}marker');
     }
+
+    /**
+     * Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float
+     * argument. Without the search module the server's "unknown command" error echoes the
+     * arguments it received, so this runs on plain servers; with the module the test is skipped.
+     */
+    private function assertFtFloatSent(string $text, float $value): void
+    {
+        foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
+            require_once $file;
+        }
+        /* ftList() first: on a server with the module it succeeds, so the test is skipped before
+         * ftCreate() creates an index */
+        $commands = [
+            fn () => $this->valkey_glide->ftList(),
+            fn () => $this->valkey_glide->ftCreate(
+                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
+                    ->addField((new \ValkeyGlide\Search\FtTextField('t'))->weight($value))
+            ),
+            fn () => $this->valkey_glide->ftSearch(
+                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
+            ),
+            fn () => $this->valkey_glide->ftAggregate(
+                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
+            ),
+        ];
+        $sent = '';
+        foreach ($commands as $command) {
+            try {
+                $command();
+            } catch (ValkeyGlideException $e) {
+                if (stripos($e->getMessage(), 'unknown command') === false) {
+                    throw $e;
+                }
+                $sent .= $e->getMessage();
+                continue;
+            }
+            throw new TestSkippedException('The server has the search module');
+        }
+        foreach (['SCORE', 'WEIGHT', 'r', 'p'] as $name) {
+            $this->assertStringContains("'$name' '$text'", $sent);
+        }
+    }
+
+    /* FT.* float arguments are sent in the shortest form that reads back as the same double:
+     * (string) rounds to 14 digits ('0.3', '1.0E+20') and "%.6g" to 6 ('1e+20') */
+    public function testFtFloatArgumentsPrecision()
+    {
+        $cases = [['0.123456789', 0.123456789], ['1234567', 1234567.0], ['0.30000000000000004', 0.1 + 0.2],
+                  ['1.0e+20', 1e20], ['0.9999999', 0.9999999]];
+        foreach ($cases as [$text, $value]) {
+            $this->assertFtFloatSent($text, $value);
+        }
+    }
+
+    /* FT.* float arguments use '.' as the decimal point under any locale (#488) */
+    public function testFtFloatArgumentsLocale()
+    {
+        $locale = setlocale(LC_NUMERIC, 0);
+        try {
+            if (setlocale(LC_NUMERIC, 'de_DE.UTF-8', 'de_DE', 'de_DE.utf8') === false) {
+                throw new TestSkippedException('No locale with a decimal comma is installed');
+            }
+            $this->assertEquals(',', localeconv()['decimal_point']);
+            $this->assertFtFloatSent('2.5', 2.5);
+            $this->assertFtFloatSent('1.5e-7', 1.5e-7);
+        } finally {
+            setlocale(LC_NUMERIC, $locale);
+        }
+    }
 }
 
 class HSetExThrowingString
