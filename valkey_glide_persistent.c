@@ -402,27 +402,16 @@ bool valkey_glide_persistent_begin(
         cache_track_config(config, identity);
         return false;
     }
-
-    zend_string*   key = persistent_key(is_cluster, persistent_id, persistent_id_len, identity);
-
     /* So is a custom IAM credential provider, and the request does not identify it */
     if (config->credentials && config->credentials->iam_config &&
         config->credentials->iam_config->credential_provider) {
         VALKEY_LOG_WARN("persistent_client",
                         "Credential provider configured; client will not be persistent");
+        cache_track_config(config, identity);
         return false;
     }
 
-    size_t   len           = 0;
-    uint8_t* request_bytes = create_connection_request(
-        &len, config, periodic_checks, is_cluster, refresh_topology_from_initial_nodes);
-    if (!request_bytes) {
-        return false; /* the caller checks EG(exception) */
-    }
-    zend_string* key =
-        persistent_key(is_cluster, persistent_id, persistent_id_len, request_bytes, len);
-    efree(request_bytes);
-
+    zend_string*   key = persistent_key(is_cluster, persistent_id, persistent_id_len, identity);
     zend_resource* res = zend_hash_find_ptr(&EG(persistent_list), key);
     if (res && res->type == le_valkey_glide_persistent && res->ptr) {
         valkey_glide_persistent_client_t* entry = (valkey_glide_persistent_client_t*) res->ptr;

@@ -175,9 +175,9 @@ static int valkey_glide_cluster_create_connection(
         return FAILURE;
     } else {
         VALKEY_LOG_INFO("cluster_construct", "ValkeyGlide cluster client created successfully");
-        valkey_glide->glide_client = conn_resp->conn_ptr;
-        valkey_glide->client_pid   = getpid();
-        valkey_glide->resolver_cb  = resolver_cb;
+        valkey_glide->glide_client        = conn_resp->conn_ptr;
+        valkey_glide->client_pid          = getpid();
+        valkey_glide->resolver_cb         = resolver_cb;
         valkey_glide->credential_provider = provider;
         valkey_glide_client_cache_attach(valkey_glide, client_config.base.client_side_cache);
         if (persistent_key) {

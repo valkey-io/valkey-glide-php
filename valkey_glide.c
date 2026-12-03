@@ -1660,9 +1660,9 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     }
 
     VALKEY_LOG_INFO("valkey_glide_create_connection", "ValkeyGlide client connected successfully");
-    valkey_glide->glide_client = conn_resp->conn_ptr;
-    valkey_glide->client_pid   = getpid();
-    valkey_glide->resolver_cb  = resolver_cb;
+    valkey_glide->glide_client        = conn_resp->conn_ptr;
+    valkey_glide->client_pid          = getpid();
+    valkey_glide->resolver_cb         = resolver_cb;
     valkey_glide->credential_provider = provider;
     valkey_glide_client_cache_attach(valkey_glide, client_config.client_side_cache);
     if (persistent_key) {

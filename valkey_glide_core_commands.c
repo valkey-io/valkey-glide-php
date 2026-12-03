@@ -420,9 +420,9 @@ static const ConnectionResponse* create_base_glide_client(
     bool                                                  is_cluster,
     bool                                                  refresh_topology_from_initial_nodes,
     AddressResolverCallback*                              out_resolver_cb,
+    valkey_glide_credential_provider_t**                  out_provider,
     uint8_t**                                             out_request,
     size_t*                                               out_request_len) {
-
     *out_provider = NULL;
 
     /* A custom credential provider is called once now, on the PHP thread: the core
@@ -522,7 +522,7 @@ static const ConnectionResponse* create_base_glide_client(
 
 /* Create a Valkey Glide client */
 const ConnectionResponse* create_glide_client(valkey_glide_base_client_configuration_t* config,
-                                              AddressResolverCallback* out_resolver_cb,
+                                              AddressResolverCallback*             out_resolver_cb,
                                               valkey_glide_credential_provider_t** out_provider) {
     return create_base_glide_client(config,
                                     VALKEY_GLIDE_PERIODIC_CHECKS_DISABLED,
