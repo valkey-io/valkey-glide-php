@@ -196,6 +196,8 @@ void valkey_glide_init_common_constructor_params(
     params->advanced_config            = NULL;
     params->lazy_connect               = 0;
     params->lazy_connect_is_null       = 1;
+    params->search_coordinator         = 0;
+    params->search_coordinator_is_null = 1;
     params->database_id                = 0;
     params->database_id_is_null        = 1;
     params->connection_timeout         = 0;
@@ -205,6 +207,20 @@ void valkey_glide_init_common_constructor_params(
     params->client_side_cache          = NULL;
     params->circuit_breaker            = NULL;
     params->address_resolver           = NULL;
+}
+
+/* A credential string reaches the core as a NUL-terminated C string, so an embedded NUL would cut
+ * it short on the wire ("abc\0def" authenticates as "abc"). Returns true, with an exception
+ * thrown, if zv is a string holding a NUL byte; name is the key for the message. */
+static bool credential_has_nul(zval* zv, const char* name) {
+    if (Z_TYPE_P(zv) != IS_STRING || !memchr(Z_STRVAL_P(zv), '\0', Z_STRLEN_P(zv))) {
+        return false;
+    }
+    char message[96];
+    snprintf(message, sizeof(message), "Credential '%s' must not contain NUL bytes.", name);
+    VALKEY_LOG_ERROR("valkey_glide_build_client_config_base", message);
+    zend_throw_exception(get_valkey_glide_exception_ce(), message, 0);
+    return true;
 }
 
 int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_params_t* params,
@@ -277,6 +293,9 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
 
     /* Set lazy connect option */
     config->lazy_connect = params->lazy_connect_is_null ? false : params->lazy_connect;
+
+    config->search_coordinator =
+        params->search_coordinator_is_null ? false : params->search_coordinator;
 
     /* Set database_id */
     config->database_id =
@@ -420,6 +439,10 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
         /* Check for username */
         zval* username_val = zend_hash_str_find(
             cred_ht, VALKEY_GLIDE_AUTH_USERNAME, sizeof(VALKEY_GLIDE_AUTH_USERNAME) - 1);
+        if (username_val && credential_has_nul(username_val, VALKEY_GLIDE_AUTH_USERNAME)) {
+            valkey_glide_cleanup_client_config(config);
+            return FAILURE;
+        }
         if (username_val && Z_TYPE_P(username_val) == IS_STRING) {
             config->credentials->username = Z_STRVAL_P(username_val);
         } else {
@@ -429,6 +452,10 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
         /* Check for password */
         zval* password_val = zend_hash_str_find(
             cred_ht, VALKEY_GLIDE_AUTH_PASSWORD, sizeof(VALKEY_GLIDE_AUTH_PASSWORD) - 1);
+        if (password_val && credential_has_nul(password_val, VALKEY_GLIDE_AUTH_PASSWORD)) {
+            valkey_glide_cleanup_client_config(config);
+            return FAILURE;
+        }
         if (password_val && Z_TYPE_P(password_val) == IS_STRING) {
             config->credentials->password = Z_STRVAL_P(password_val);
         } else {
@@ -449,6 +476,11 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
                 zend_hash_str_find(iam_ht,
                                    VALKEY_GLIDE_IAM_CONFIG_CLUSTER_NAME,
                                    sizeof(VALKEY_GLIDE_IAM_CONFIG_CLUSTER_NAME) - 1);
+            if (cluster_name_val &&
+                credential_has_nul(cluster_name_val, VALKEY_GLIDE_IAM_CONFIG_CLUSTER_NAME)) {
+                valkey_glide_cleanup_client_config(config);
+                return FAILURE;
+            }
             if (cluster_name_val && Z_TYPE_P(cluster_name_val) == IS_STRING) {
                 config->credentials->iam_config->cluster_name = Z_STRVAL_P(cluster_name_val);
             } else {
@@ -458,6 +490,10 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
             /* Parse region (required) */
             zval* region_val = zend_hash_str_find(
                 iam_ht, VALKEY_GLIDE_IAM_CONFIG_REGION, sizeof(VALKEY_GLIDE_IAM_CONFIG_REGION) - 1);
+            if (region_val && credential_has_nul(region_val, VALKEY_GLIDE_IAM_CONFIG_REGION)) {
+                valkey_glide_cleanup_client_config(config);
+                return FAILURE;
+            }
             if (region_val && Z_TYPE_P(region_val) == IS_STRING) {
                 config->credentials->iam_config->region = Z_STRVAL_P(region_val);
             } else {
@@ -1274,6 +1310,8 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
                                           zval*                address_resolver,
                                           zval*                circuit_breaker,
                                           zend_long            node_discovery_mode,
+                                          zend_bool            search_coordinator,
+                                          zend_bool            search_coordinator_is_null,
                                           const char*          persistent_id,
                                           size_t               persistent_id_len) {
     valkey_glide_php_common_constructor_params_t common_params;
@@ -1322,6 +1360,9 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         common_params.lazy_connect         = Z_TYPE_P(lazy_connect_zval) == IS_TRUE;
         common_params.lazy_connect_is_null = false;
     }
+
+    common_params.search_coordinator         = search_coordinator;
+    common_params.search_coordinator_is_null = search_coordinator_is_null;
 
     common_params.context           = context;
     common_params.compression       = compression;
@@ -1465,39 +1506,41 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
 /* Shared by connect() and pconnect(); `persistent` makes the client persistent
  * even without a persistent_id. */
 static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) {
-    char*  host                     = NULL;
-    size_t host_len                 = 0;
-    char*  persistent_id            = NULL;
-    size_t persistent_id_len        = 0;
-    zval*  addresses                = NULL;
-    zval*  credentials              = NULL;
-    zval*  port_zval                = NULL;
-    zval*  timeout_zval             = NULL;
-    zval*  retry_interval_zval      = NULL;
-    zval*  read_timeout_zval        = NULL;
-    zval*  use_tls_zval             = NULL;
-    zval*  read_from_zval           = NULL;
-    zval*  request_timeout_zval     = NULL;
-    zval*  reconnect_strategy       = NULL;
-    zval*  database_id_zval         = NULL;
-    char*  client_name              = NULL;
-    size_t client_name_len          = 0;
-    char*  client_az                = NULL;
-    size_t client_az_len            = 0;
-    char*  lib_name                 = NULL;
-    size_t lib_name_len             = 0;
-    char*  client_info_tag          = NULL;
-    size_t client_info_tag_len      = 0;
-    zval*  advanced_config          = NULL;
-    zval*  lazy_connect_zval        = NULL;
-    zval*  context                  = NULL;
-    zval*  compression              = NULL;
-    zval*  client_side_cache        = NULL;
-    zval*  address_resolver         = NULL;
-    zval*  circuit_breaker          = NULL;
-    zval*  node_discovery_mode_zval = NULL;
+    char*     host                       = NULL;
+    size_t    host_len                   = 0;
+    char*     persistent_id              = NULL;
+    size_t    persistent_id_len          = 0;
+    zval*     addresses                  = NULL;
+    zval*     credentials                = NULL;
+    zval*     port_zval                  = NULL;
+    zval*     timeout_zval               = NULL;
+    zval*     retry_interval_zval        = NULL;
+    zval*     read_timeout_zval          = NULL;
+    zval*     use_tls_zval               = NULL;
+    zval*     read_from_zval             = NULL;
+    zval*     request_timeout_zval       = NULL;
+    zval*     reconnect_strategy         = NULL;
+    zval*     database_id_zval           = NULL;
+    char*     client_name                = NULL;
+    size_t    client_name_len            = 0;
+    char*     client_az                  = NULL;
+    size_t    client_az_len              = 0;
+    char*     lib_name                   = NULL;
+    size_t    lib_name_len               = 0;
+    char*     client_info_tag            = NULL;
+    size_t    client_info_tag_len        = 0;
+    zval*     advanced_config            = NULL;
+    zval*     lazy_connect_zval          = NULL;
+    zval*     context                    = NULL;
+    zval*     compression                = NULL;
+    zval*     client_side_cache          = NULL;
+    zval*     address_resolver           = NULL;
+    zval*     circuit_breaker            = NULL;
+    zval*     node_discovery_mode_zval   = NULL;
+    zend_bool search_coordinator         = 0;
+    zend_bool search_coordinator_is_null = 1;
 
-    ZEND_PARSE_PARAMETERS_START(0, 25)
+    ZEND_PARSE_PARAMETERS_START(0, 26)
     Z_PARAM_OPTIONAL
     Z_PARAM_STRING_OR_NULL(host, host_len)
     Z_PARAM_ZVAL_OR_NULL(port_zval)
@@ -1524,6 +1567,7 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
     Z_PARAM_ZVAL_OR_NULL(node_discovery_mode_zval)
     Z_PARAM_STRING_OR_NULL(lib_name, lib_name_len)
     Z_PARAM_STRING_OR_NULL(client_info_tag, client_info_tag_len)
+    Z_PARAM_BOOL_OR_NULL(search_coordinator, search_coordinator_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     if (persistent && persistent_id == NULL) {
@@ -1642,6 +1686,8 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
                                                 address_resolver,
                                                 circuit_breaker,
                                                 node_discovery_mode,
+                                                search_coordinator,
+                                                search_coordinator_is_null,
                                                 persistent_id,
                                                 persistent_id_len);
 

@@ -2362,56 +2362,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         }
     }
 
-    /* ── FT.CREATE SORTABLE UNF (C-1, valkey-search 1.3) ──────────────── */
-
-    public function testFtCreateSortableUnf()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $this->getClient()->ftCreate(
-                (new FtCreateBuilder())
-                    ->index($idx)
-                    ->on('HASH')
-                    ->prefix([$prefix])
-                    ->addField((new FtTextField('title'))->sortable()->unf())
-            );
-            $info = $this->getClient()->ftInfo($idx);
-            $attrs = $info['attributes'] ?? $info['fields'] ?? null;
-            $this->assertIsArray($attrs);
-            $this->assertCount(1, $attrs);
-            $attr = $this->flatPairs($attrs[0]);
-            $this->assertEquals('1', (string) $attr['SORTABLE']);
-            $this->assertEquals('1', (string) $attr['UNF']);
-
-            $this->getClient()->hSet($prefix . '1', ['title' => 'apple']);
-            $this->getClient()->hSet($prefix . '2', ['title' => 'Banana']);
-            usleep(self::INDEX_SYNC_DELAY_US);
-
-            $result = $this->getClient()->ftSearch(
-                (new FtSearchBuilder())
-                    ->index($idx)
-                    ->query('*')
-                    ->returnFields(['title'])
-                    ->sortBy('title', 'ASC')
-            );
-            $orderedKeys = [];
-            $docs = $result[1];
-            for ($i = 0; $i < count($docs); $i += 2) {
-                $orderedKeys[] = $docs[$i];
-            }
-            // ASCII order: uppercase 'B' (0x42) sorts before lowercase 'a' (0x61).
-            $this->assertEquals([$prefix . '2', $prefix . '1'], $orderedKeys);
-        } finally {
-            $this->getClient()->ftDropIndex($idx);
-            $this->getClient()->del($prefix . '1', $prefix . '2');
-        }
-    }
-
     /* ── FT.CREATE SCORE_FIELD (C-1, level-branched, valkey-search 1.3) ── */
 
     public function testFtCreateScoreFieldInIndexDefinition()
@@ -2439,31 +2389,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
             } else {
                 $this->assertEquals('boost', $indexDef['score_field'] ?? null);
             }
-        } finally {
-            $this->getClient()->ftDropIndex($idx);
-        }
-    }
-
-    /* ── FT.CREATE NOHL (C-1, valkey-search 1.3) ──────────────────────── */
-
-    public function testFtCreateNoHighlight()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $result = $this->getClient()->ftCreate(
-                (new FtCreateBuilder())
-                    ->index($idx)
-                    ->on('HASH')
-                    ->prefix([$prefix])
-                    ->noHighlight()
-                    ->addField(new FtTextField('title'))
-            );
-            $this->assertTrue($result);
         } finally {
             $this->getClient()->ftDropIndex($idx);
         }

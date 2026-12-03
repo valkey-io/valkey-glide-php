@@ -41,7 +41,6 @@ class FtCreateBuilder
     private ?string $punctuation = null;
     private ?string $filter = null;
     private ?string $scoreField = null;
-    private bool $noHighlight = false;
 
     /** @var array<FtTextField|FtNumericField|FtTagField|FtVectorField> */
     private array $fields = [];
@@ -159,19 +158,6 @@ class FtCreateBuilder
     }
 
     /**
-     * Emit NOHL. valkey-search does not support highlighting at all, so
-     * this is a genuine no-op on this engine -- the token is accepted
-     * but not even stored for FT.INFO to report, unlike SORTABLE UNF
-     * which IS stored and reported despite also being a no-op.
-     * Implemented for wire compatibility with RediSearch clients.
-     */
-    public function noHighlight(bool $noHighlight = true): self
-    {
-        $this->noHighlight = $noHighlight;
-        return $this;
-    }
-
-    /**
      * Add a field to the schema.
      *
      * @param FtTextField|FtNumericField|FtTagField|FtVectorField $field
@@ -257,9 +243,6 @@ class FtCreateBuilder
         }
         if ($this->scoreField !== null) {
             $options['SCORE_FIELD'] = $this->scoreField;
-        }
-        if ($this->noHighlight) {
-            $options['NOHL'] = true;
         }
         return $options;
     }

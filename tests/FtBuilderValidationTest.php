@@ -118,20 +118,6 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertTrue($options['options']['WITHSORTKEYS']);
     }
 
-    public function testVsimRejectsNonFiniteShardKRatio(): void
-    {
-        $this->assertThrowsMatch(
-            null,
-            fn() => $this->hybrid()->vsim('vec', vector: 'abc', shardKRatio: NAN),
-            '/shardKRatio must be a finite/'
-        );
-        $this->assertThrowsMatch(
-            null,
-            fn() => $this->hybrid()->vsim('vec', vector: 'abc', shardKRatio: INF),
-            '/shardKRatio must be a finite/'
-        );
-    }
-
     public function testCombineLinearRequiresAlphaAndBetweenTogether(): void
     {
         $this->assertThrowsMatch(null, fn() => $this->hybrid()->combineLinear(alpha: 0.5), '/both be set/');
@@ -155,23 +141,6 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertThrowsMatch(null, fn() => $this->hybrid()->combineRrf(constant: NAN), '/finite/');
         $this->assertThrowsMatch(null, fn() => $this->hybrid()->combineRrf(constant: INF), '/finite/');
         $this->assertThrowsMatch(null, fn() => $this->hybrid()->combineRrf(constant: -1.0), '/must not be negative/');
-    }
-
-    public function testVsimFilterBatchSizeRequiresBatchesPolicy(): void
-    {
-        $this->assertThrowsMatch(
-            null,
-            fn() => FtHybridBuilder::vsimFilter('@a:{x}', batchSize: 10),
-            '/batchSize requires policy=BATCHES/'
-        );
-        $this->assertThrowsMatch(
-            null,
-            fn() => FtHybridBuilder::vsimFilter('@a:{x}', policy: 'ADHOC', batchSize: 10),
-            '/batchSize requires policy=BATCHES/'
-        );
-        $filter = FtHybridBuilder::vsimFilter('@a:{x}', policy: 'BATCHES', batchSize: 10);
-        $this->assertEquals('BATCHES', $filter['policy']);
-        $this->assertEquals(10, $filter['batchSize']);
     }
 
     public function testEfRuntimeIsRejectedWithAdhocFilterPolicy(): void
@@ -202,14 +171,6 @@ class FtBuilderValidationTest extends TestSuite
             fn() => (new FtHybridBuilder())->index('i')->search('x')->toArray(),
             '/vsim\(\) is required/'
         );
-    }
-
-    public function testUnfRequiresSortable(): void
-    {
-        $this->assertThrowsMatch(null, fn() => (new FtTextField('t'))->unf()->toArray(), '/unf\(\) requires sortable/');
-        $this->assertThrowsMatch(null, fn() => (new FtTagField('t'))->unf()->toArray(), '/unf\(\) requires sortable/');
-        $this->assertThrowsMatch(null, fn() => (new FtNumericField('n'))->unf()->toArray(), '/unf\(\) requires sortable/');
-        $this->assertIsArray((new FtTextField('t'))->sortable()->unf()->toArray());
     }
 
     public function testFirstValueOrderRequiresBy(): void

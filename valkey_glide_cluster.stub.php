@@ -328,7 +328,7 @@ class ValkeyGlideCluster
      * @param float|null $timeout               Connection timeout in seconds, in place of
      *                                          $advanced_config['connection_timeout']. 0 keeps
      *                                          $advanced_config['connection_timeout'] if it is set,
-     *                                          or else the default (250 ms).
+     *                                          or else the default (2 s).
      * @param float|null $read_timeout          Read timeout in seconds, in place of $request_timeout.
      *                                          0 keeps the default request timeout (5 s).
      * @param bool|null $persistent             Keep the client open after the request ends and reuse
@@ -402,7 +402,13 @@ class ValkeyGlideCluster
      *                                          and within the range supported by the server configuration.
      *                                          For cluster mode, requires Valkey 9.0+ with cluster-databases > 1.
      *                                          If not specified, defaults to database 0.
-     * @param array|null $compression           Compression configuration: ['enabled' => true, 'backend' => COMPRESSION_BACKEND_ZSTD, 'compression_level' => 3, 'min_compression_size' => 64]
+     * @param array|null $compression           Compression configuration array with the following keys:
+     *                                          - 'enabled' (bool): Whether compression is enabled (default: false).
+     *                                          - 'backend' (int): COMPRESSION_BACKEND_ZSTD or COMPRESSION_BACKEND_LZ4 (default: ZSTD).
+     *                                          - 'compression_level' (int, optional): Backend compression level (default: the backend default).
+     *                                          - 'min_compression_size' (int): Minimum value size in bytes to compress (default: 64, minimum: 6).
+     *                                          - 'max_decompressed_size' (int, optional): Maximum decompressed size in bytes (default: 512 MB).
+     *                                          Example: ['enabled' => true, 'backend' => COMPRESSION_BACKEND_ZSTD, 'compression_level' => 3, 'min_compression_size' => 64]
      * @param array|null $client_side_cache     Client-side cache configuration array from ClientSideCache::toArray():
      *                                          ['cache_id' => string, 'max_cache_kb' => int, 'entry_ttl_ms' => int,
      *                                          'eviction_policy' => ?int, 'enable_metrics' => bool]
@@ -432,10 +438,21 @@ class ValkeyGlideCluster
      *                                          is treated as UNSET, so no "(tag)" suffix is added. A non-empty
      *                                          value must contain only printable ASCII, excluding space, '('
      *                                          and ')' (^[\x21-\x27\x2A-\x7E]+$).
+     * @param bool|null $search_coordinator     Spread ftSearch() and ftAggregate() across shards (default:
+     *                                          false). When true, they (other than with WITHCURSOR or
+     *                                          LOCALONLY) go to a random slot, and $read_from picks the node
+     *                                          within that shard. rawcommand() keeps the route the caller gives
+     *                                          it, so FT.SEARCH, FT.AGGREGATE and FT.PROFILE sent through it are
+     *                                          not spread. Requires the valkey-search coordinator to be enabled
+     *                                          on every shard; a shard without it fails the query with an
+     *                                          "Index not found" error.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
      * $read_timeout with $request_timeout, $auth with $credentials).
+     *
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
+     * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
      */
     public function __construct(
         ?string $name = null,
@@ -463,6 +480,7 @@ class ValkeyGlideCluster
         ?array $circuit_breaker = null,
         ?string $lib_name = null,
         ?string $client_info_tag = null,
+        ?bool $search_coordinator = null,
     ) {
     }
 
@@ -521,7 +539,10 @@ class ValkeyGlideCluster
     /**
      * Return the position of the first bit set to 0 or 1 in a string.
      *
-     * @see https://https://valkey.io/commands/bitpos/
+     * Not supported when compression is enabled.
+     *
+     * @see https://valkey.io/commands/bitpos/
+     * @see https://glide.valkey.io/concepts/client-features/compression/
      *
      * @param string $key   The key to check (must be a string)
      * @param bool   $bit   Whether to look for an unset (0) or set (1) bit.
@@ -751,6 +772,11 @@ class ValkeyGlideCluster
      * @see ValkeyGlide::del()
      */
     public function del(array|string $key, string ...$other_keys): ValkeyGlideCluster|int|false;
+
+    /**
+     * @see ValkeyGlide::delex()
+     */
+    public function delex(string $key, ?array $options = null): ValkeyGlideCluster|int|false;
 
     /**
      * @see ValkeyGlide::delIfEq()

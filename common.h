@@ -200,7 +200,7 @@ typedef struct {
 #define VALKEY_GLIDE_DEFAULT_FACTOR 100
 #define VALKEY_GLIDE_DEFAULT_EXPONENT_BASE 2
 #define VALKEY_GLIDE_DEFAULT_JITTER_PERCENTAGE 20
-#define VALKEY_GLIDE_DEFAULT_CONNECTION_TIMEOUT 250
+#define VALKEY_GLIDE_DEFAULT_CONNECTION_TIMEOUT 2000
 
 /* TLS Constants */
 #define VALKEY_GLIDE_TLS_PREFIX "tls://"
@@ -332,6 +332,7 @@ typedef struct {
     int                                                database_id;             /* -1 if not set */
     bool                                               use_tls;
     bool                                               lazy_connect; /* false if not set */
+    bool                                               search_coordinator;
     zval* address_resolver; /* NULL if not set - PHP callable */
 } valkey_glide_base_client_configuration_t;
 
@@ -377,6 +378,8 @@ typedef struct {
     zend_bool request_timeout_is_null;
     zend_bool lazy_connect;
     zend_bool lazy_connect_is_null;
+    zend_bool search_coordinator;
+    zend_bool search_coordinator_is_null;
     zend_bool database_id_is_null;
     zval*     address_resolver; /* PHP callable or NULL */
     /* Connection timeout in milliseconds from PHPRedis-style $timeout; it takes the place of

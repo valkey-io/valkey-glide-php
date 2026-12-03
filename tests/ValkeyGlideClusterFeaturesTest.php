@@ -775,6 +775,25 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testConstructorWithSearchCoordinatorEnabled()
+    {
+        $valkey_glide = new ValkeyGlideCluster(
+            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            use_tls: false,
+            credentials: $this->getAuth(),
+            read_from: ValkeyGlide::READ_FROM_PRIMARY,
+            search_coordinator: true
+        );
+
+        try {
+            $this->assertTrue($valkey_glide->set('search_coordinator_key', 'v'));
+            $this->assertEquals('v', $valkey_glide->get('search_coordinator_key'));
+            $valkey_glide->del('search_coordinator_key');
+        } finally {
+            $valkey_glide->close();
+        }
+    }
+
     public function testConstructorWithLazyConnectDisabled()
     {
         // Test with lazy connection disabled
@@ -1967,6 +1986,23 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             } finally {
                 $admin->close();
             }
+        }
+    }
+
+    /* A NUL byte in a keyed $auth array is rejected, as in $credentials (#468) */
+    public function testPhpRedisStyleAuthRejectsNulBytes()
+    {
+        $seeds = $this->getClusterAddresses();
+        $auths = [
+            'username' => ['username' => "user\0x", 'password' => 'pass'],
+            'password' => ['username' => 'user', 'password' => "pass\0x"],
+        ];
+        foreach ($auths as $field => $auth) {
+            $this->assertThrowsMatch(
+                null,
+                fn () => new ValkeyGlideCluster(null, $seeds, auth: $auth),
+                "/Credential '$field' must not contain NUL bytes/"
+            );
         }
     }
 

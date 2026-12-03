@@ -146,7 +146,6 @@ $excluded_from_comparison = [
 
     // Redis 8+ specific commands (not in Valkey)
     'msetex',       // MSETEX - Redis 8+
-    'delex',        // DELEX - Redis 8+
     'xdelex',       // XDELEX - Redis 8+
     'digest',       // DIGEST - Redis 8+
     'getWithMeta',  // GETWITHMETA - Redis 8+
@@ -381,7 +380,7 @@ $glide_cluster_commands = array_values(array_diff(
 ));
 
 $cluster_excluded_from_comparison = [
-    'delex', 'delifeq', 'msetex', 'expiremember', 'expirememberat',
+    'delifeq', 'msetex', 'expiremember', 'expirememberat',
     'waitaof', 'getWithMeta', 'hgetWithMeta',
 ];
 

@@ -195,7 +195,8 @@ uint8_t* create_connection_request(size_t*                                   len
         conn_req.refresh_topology_from_initial_nodes = false;
     }
 
-    conn_req.lazy_connect = config->lazy_connect;
+    conn_req.lazy_connect       = config->lazy_connect;
+    conn_req.search_coordinator = config->search_coordinator;
     /* Map read_from configuration */
     if (config->read_from == VALKEY_GLIDE_READ_FROM_PRIMARY) {
         conn_req.read_from = CONNECTION_REQUEST__READ_FROM__Primary;
@@ -2860,6 +2861,15 @@ void execute_update_connection_password(zval*             object,
                                         zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
     zend_bool            is_cluster = (ce != NULL && ce == get_valkey_glide_cluster_ce());
+
+    /* The core takes the password as a NUL-terminated C string, so an embedded NUL would cut it
+     * short ("abc\0def" would become "abc") */
+    if (memchr(password, '\0', password_len)) {
+        const char* message = "Password must not contain NUL bytes.";
+        VALKEY_LOG_ERROR("update_connection_password", message);
+        zend_throw_exception(get_valkey_glide_exception_ce(), message, 0);
+        return;
+    }
 
     /* Get ValkeyGlide object */
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);

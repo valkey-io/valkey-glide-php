@@ -27,7 +27,6 @@ class FtVectorField
     private ?int $m = null;
     private ?int $efConstruction = null;
     private ?int $efRuntime = null;
-    private bool $sortable = false;
 
     private function __construct(
         string $name,
@@ -89,19 +88,6 @@ class FtVectorField
         return $this;
     }
 
-    /**
-     * Emit SORTABLE for this vector field. Accepted by the server for
-     * compatibility but has no effect on vector fields -- vector values
-     * are never used for sorting. UNF is not accepted after SORTABLE on a
-     * VECTOR field (the parser only recognises the pairing on TEXT/TAG/
-     * NUMERIC); there is no unf() method here for that reason.
-     */
-    public function sortable(bool $sortable = true): self
-    {
-        $this->sortable = $sortable;
-        return $this;
-    }
-
     public function initialCap(int $cap): self
     {
         $this->initialCap = $cap;
@@ -154,9 +140,6 @@ class FtVectorField
         }
         if ($this->efRuntime !== null) {
             $f['ef_runtime'] = $this->efRuntime;
-        }
-        if ($this->sortable) {
-            $f['sortable'] = true;
         }
         return $f;
     }

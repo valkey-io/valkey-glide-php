@@ -480,6 +480,45 @@ class ConnectionRequestTest extends \TestSuite
     }
 
     /**
+     * A credential containing a NUL byte is rejected. Credentials reach the core as NUL-terminated
+     * C strings, so "abc\0def" would otherwise authenticate as "abc" (#468).
+     */
+    public function testCredentialsRejectNulBytes()
+    {
+        $credentials = [
+            ["'username'", ['username' => "user\0x", 'password' => 'pass']],
+            ["'password'", ['username' => 'user', 'password' => "pass\0x"]],
+            ["'password'", ['password' => "\0"]],
+            ["'clusterName'", ['username' => 'user', 'iamConfig' => ['clusterName' => "test\0x", 'region' => 'us-east-1']]],
+            ["'region'", ['username' => 'user', 'iamConfig' => ['clusterName' => 'test', 'region' => "us-east-1\0x"]]],
+        ];
+        foreach ($credentials as [$key, $credential]) {
+            foreach (['simulate_standalone_constructor', 'simulate_cluster_constructor'] as $constructor) {
+                $this->assertThrowsMatch(
+                    null,
+                    fn () => ClientConstructorMock::$constructor(credentials: $credential),
+                    "/Credential $key must not contain NUL bytes/"
+                );
+            }
+        }
+
+        /* Every PHPRedis-style cluster $auth form maps to the same credentials */
+        $auths = [
+            ["'password'", "pass\0x"],
+            ["'password'", ["pass\0x"]],
+            ["'username'", ["user\0x", 'pass']],
+            ["'password'", ['user' => 'user', 'pass' => "pass\0x"]],
+        ];
+        foreach ($auths as [$key, $auth]) {
+            $this->assertThrowsMatch(
+                null,
+                fn () => ClientConstructorMock::simulate_cluster_phpredis_constructor(auth: $auth),
+                "/Credential $key must not contain NUL bytes/"
+            );
+        }
+    }
+
+    /**
      * A client_az with leading or trailing whitespace (e.g. "us-east-1a\n" from getenv or
      * file_get_contents) is rejected. It has content but would never match a node under the core's
      * exact-equality compare, silently falling back to reading across all nodes. Rejecting it
@@ -602,6 +641,15 @@ class ConnectionRequestTest extends \TestSuite
         $this->assertEquals('us-east-1', $request->getClientAz());
     }
 
+    /* Without a connection timeout, the default is 2 s, as in the core and the other
+     * GLIDE clients */
+    public function testDefaultConnectionTimeout()
+    {
+        $this->assertEquals(2000, ClientConstructorMock::simulate_standalone_constructor()->getConnectionTimeout());
+        $this->assertEquals(2000, ClientConstructorMock::simulate_cluster_constructor()->getConnectionTimeout());
+        $this->assertEquals(2000, ClientConstructorMock::simulate_cluster_phpredis_constructor(timeout: 0.0)->getConnectionTimeout());
+    }
+
     public function testStandaloneAdvancedConfig()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(advanced_config: ['connection_timeout' => 999]);
@@ -624,6 +672,36 @@ class ConnectionRequestTest extends \TestSuite
     {
         $request = ClientConstructorMock::simulate_cluster_constructor(lazy_connect: true);
         $this->assertEquals(true, $request->getLazyConnect());
+    }
+
+    public function testStandaloneSearchCoordinatorDefaultsToFalse()
+    {
+        $request = ClientConstructorMock::simulate_standalone_constructor();
+        $this->assertEquals(false, $request->getSearchCoordinator());
+    }
+
+    public function testStandaloneSearchCoordinator()
+    {
+        $request = ClientConstructorMock::simulate_standalone_constructor(search_coordinator: true);
+        $this->assertEquals(true, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinatorDefaultsToFalse()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor();
+        $this->assertEquals(false, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinator()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor(search_coordinator: true);
+        $this->assertEquals(true, $request->getSearchCoordinator());
+    }
+
+    public function testClusterSearchCoordinatorExplicitFalse()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor(search_coordinator: false);
+        $this->assertEquals(false, $request->getSearchCoordinator());
     }
 
     public function testStandaloneDatabaseId()

@@ -488,6 +488,33 @@ echo "PING result: " . $pingResult . "\n";
 $client->close();
 ```
 
+### Spreading Search Queries Across Shards (Cluster)
+
+By default `ftSearch()` and `ftAggregate()` go to the slot of the index name. With `search_coordinator: true`, a cluster client sends them (without `WITHCURSOR` or `LOCALONLY`) to a random slot, and to a random shard where `read_from` picks the node, so queries spread across shards. `rawcommand()` keeps the route the caller gives it, so `FT.SEARCH`, `FT.AGGREGATE` and `FT.PROFILE` sent through it are not spread. The valkey-search coordinator must be enabled on every shard; a shard without it fails the query with an `Index not found` error. The option has no effect on a standalone client.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    search_coordinator: true
+);
+```
+
+### Timeouts
+
+| Timeout | Default | Set with |
+|---|---|---|
+| Connection: how long to wait for a connection, including the TLS handshake | 2 s | `advanced_config: ['connection_timeout' => ms]`, or `ValkeyGlideCluster`'s PHPRedis-style `$timeout` in seconds |
+| Request: how long to wait for a command's response | 5 s | `request_timeout: ms`, `ValkeyGlideCluster`'s PHPRedis-style `$read_timeout` in seconds, or `ValkeyGlide::connect()`'s PHPRedis-style `$timeout` in seconds |
+
+A connection that takes longer fails with an error such as `connection attempt timed out`. Raise the connection timeout for a slow network or a busy host, or lower it to fail faster when a server is down:
+
+```php
+$cluster = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    advanced_config: ['connection_timeout' => 5000] // 5 s
+);
+```
+
 ### Persistent Clients (PHP-FPM)
 
 By default a client is closed at the end of the request. In PHP-FPM and other long-lived worker processes, a persistent client stays open and later requests in the same process reuse it, instead of connecting (and, for clusters, discovering the topology) on every request.
@@ -510,6 +537,7 @@ A kept client is reused only by a request that uses the same configuration (and,
 - `close()` closes it.
 - It is never reused or closed by a process other than the one that created it (`fork()`).
 - It is not kept when an `address_resolver` is configured.
+- Its read routing is fixed when it is created: on a persistent client, `setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ...)` fails (returns false, see `getLastError()`) unless the mode matches the routing it already has (with an AZ-affinity `read_from`, it always fails). Set read routing with the constructor's `read_from` instead, which is also part of the configuration that decides whether a kept client is reused.
 
 The ini setting `valkey_glide.max_persistent_clients` (default `32`) limits how many clients each process keeps (each thread, in a thread-safe (ZTS) build such as FrankenPHP: four threads can keep up to 4 × 32 clients). When it is reached, the least recently used client that no object is using is closed to make room (for example after a password rotation, the client with the old password); if all kept clients are in use, the new client is closed at the end of the request as usual. `0` disables persistent clients.
 

@@ -587,6 +587,37 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $valkey_glide->close();
     }
 
+    public function testConstructorWithSearchCoordinatorIgnoredOnStandalone()
+    {
+        $connectParams = [
+            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'search_coordinator' => true,
+        ];
+        $auth = $this->getAuth();
+        if ($auth) {
+            if (is_array($auth) && count($auth) > 1) {
+                $connectParams['credentials'] = ['username' => $auth[0], 'password' => $auth[1]];
+            } elseif (is_array($auth)) {
+                $connectParams['credentials'] = ['password' => $auth[0]];
+            } else {
+                $connectParams['credentials'] = ['password' => $auth];
+            }
+        }
+        if ($this->getTLS()) {
+            $connectParams['use_tls'] = true;
+            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+
+        $valkey_glide = new ValkeyGlide();
+        $this->assertTrue($valkey_glide->connect(...$connectParams));
+
+        try {
+            $this->assertTrue($valkey_glide->ping());
+        } finally {
+            $valkey_glide->close();
+        }
+    }
+
     public function testConstructorWithAzAffinityReadStrategy()
     {
         // Test constructor with AZ affinity read strategies
@@ -2816,6 +2847,30 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->assertFalse($result, 'DELIFEQ should return false when compression is enabled');
             $this->assertStringContains('incompatible with compression', (string) $client->getLastError());
             $this->assertEquals($data, $client->get($key), 'DELIFEQ should not delete the key when compression is enabled');
+        } finally {
+            $client->del($key);
+        }
+    }
+
+    public function testCompressionBlockedDelEx()
+    {
+        if (!$this->minVersionCheck('9.2.0')) {
+            $this->markTestSkipped('DELEX requires Valkey 9.2.0+ (current: ' . $this->version . ')');
+        }
+
+        $client = $this->getCompressedClient();
+        // Keep the value below the compression threshold so a regression that removes the
+        // compression guard would make DELEX match and delete the key.
+        $data = 'delex_data';
+        $key = 'compression_blocked_delex_' . uniqid();
+
+        try {
+            $client->set($key, $data);
+            $this->assertTrue($client->clearLastError());
+            $result = $client->delex($key, ['IFEQ' => $data]);
+            $this->assertFalse($result, 'DELEX should return false when compression is enabled');
+            $this->assertStringContains('incompatible with compression', (string) $client->getLastError());
+            $this->assertEquals($data, $client->get($key), 'DELEX should not delete the key when compression is enabled');
         } finally {
             $client->del($key);
         }
