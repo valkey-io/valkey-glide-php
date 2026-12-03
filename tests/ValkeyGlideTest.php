@@ -12594,6 +12594,9 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $search = fn (float $value) => $sent(fn () => $this->valkey_glide->ftSearch(
             (new \ValkeyGlide\Search\FtSearchBuilder())->index($index)->query('q')->params(['r' => $value])
         ));
+        $aggregate = fn (float $value) => $sent(fn () => $this->valkey_glide->ftAggregate(
+            (new \ValkeyGlide\Search\FtAggregateBuilder())->index($index)->query('q')->params(['p' => $value])
+        ));
 
         $error = $create(0.123456789, 1234567.0);
         $this->assertStringContains("'SCORE' '0.123456789'", $error);
@@ -12609,6 +12612,9 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $this->assertStringContains("'WEIGHT' '1.0e+20'", $error);
         $this->assertStringContains("'r' '0.9999999'", $search(0.9999999));
         $this->assertStringContains("'r' '1.0e+20'", $search(1e20));
+        /* (string) gives '0.3' at the default precision of 14, and '1.0E+20' */
+        $this->assertStringContains("'p' '0.30000000000000004'", $aggregate(0.1 + 0.2));
+        $this->assertStringContains("'p' '1.0e+20'", $aggregate(1e20));
 
         $locale = setlocale(LC_NUMERIC, 0);
         try {
@@ -12620,6 +12626,7 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             $this->assertStringContains("'SCORE' '0.5'", $error);
             $this->assertStringContains("'WEIGHT' '2.5'", $error);
             $this->assertStringContains("'r' '2.5'", $search(2.5));
+            $this->assertStringContains("'p' '2.5'", $aggregate(2.5));
         } finally {
             setlocale(LC_NUMERIC, $locale);
         }
