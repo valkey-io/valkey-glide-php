@@ -933,6 +933,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertTrue($set());
         $ttl     = $this->valkey_glide->ttl($key);
         $elapsed = microtime(true) - $start;
+        // assertBetween() would coerce a failed ttl() (false) to 0
+        if (!$this->assertIsInt($ttl)) {
+            return;
+        }
         $this->assertBetween($ttl, max(0, (int) floor($seconds + 0.5 - $elapsed)), $seconds);
     }
 
@@ -4199,14 +4203,23 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             }
             $this->fail('FAILOVER did not swap 6382 and 6383: ' . implode('; ', $attempts));
         } finally {
-            // REPLICAOF is refused while a failover is running, so retry
+            // REPLICAOF is refused while a failover is running, so retry, also
+            // when a call throws
             $this->waitFor(function () use ($nodes, $info) {
-                @$nodes[6382]->replicaof();
-                return ($info(6382)['role'] ?? '') === 'master';
+                try {
+                    @$nodes[6382]->replicaof();
+                    return ($info(6382)['role'] ?? '') === 'master';
+                } catch (Throwable) {
+                    return false;
+                }
             }, 30, 'Timed out promoting 6382 back to master');
             $this->waitFor(function () use ($nodes, $info) {
-                @$nodes[6383]->replicaof('127.0.0.1', 6382);
-                return ($info(6383)['role'] ?? '') === 'slave';
+                try {
+                    @$nodes[6383]->replicaof('127.0.0.1', 6382);
+                    return ($info(6383)['role'] ?? '') === 'slave';
+                } catch (Throwable) {
+                    return false;
+                }
             }, 30, 'Timed out restoring 6383 as replica of 6382');
             foreach ($nodes as $node) {
                 $node->close();
