@@ -29,7 +29,7 @@
 
 ### Fixes
 
-* Update the valkey-glide submodule to latest main, which moves the core build off the yanked `pin-project-lite` 0.2.17 to 0.2.19 ([#508](https://github.com/valkey-io/valkey-glide-php/pull/508))
+* Update the valkey-glide submodule in order to update `pin-project-lite` from 0.2.17 to 0.2.19 ([#508](https://github.com/valkey-io/valkey-glide-php/pull/508))
 * `FtAggregateBuilder::params()` now leaves float values as floats, so `ftAggregate()` sends them in the shortest form that reads back as the same double. It converted them with `(string)`, which rounds to the `precision` INI setting (14 significant digits by default), so `0.1 + 0.2` was sent as `0.3` ([#488](https://github.com/valkey-io/valkey-glide-php/issues/488))
 * `jsonNumIncrBy()` and `jsonNumMultBy()` now send the number in the shortest form that reads back as the same double, with a `.` as the decimal point under any locale. Trailing zeros were stripped from their `%.17g` form even when it had an exponent, so the exponent lost its last digit and the server applied a different number without reporting an error: `1.5e20` was sent as `1.5e+2` (150), `2.5e-10` as `2.5000000000000002e-1` (0.25) and `1e20` as `1.0e+2`. Under a locale with a decimal comma, `1.5` was sent as `1,5` ([#433](https://github.com/valkey-io/valkey-glide-php/issues/433))
 * `ftCreate()` and `ftSearch()` send float arguments in full precision, not rounded to six significant digits ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
