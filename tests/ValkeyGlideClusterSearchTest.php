@@ -2750,8 +2750,8 @@ class ValkeyGlideClusterSearchTest extends ValkeyGlideClusterBaseTest
         if (!$this->requiresSearch13()) {
             throw new TestSkippedException('valkey-search 1.3+ required.');
         }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
+        $prefix = '{' . uniqid('phptest_') . '}:';
+        $idx = $prefix . 'idx';
         try {
             $this->createHybridIndex($idx, $prefix);
             $result = $this->getClient()->ftHybrid(

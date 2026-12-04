@@ -111,23 +111,30 @@ class FtBuilderValidationTest extends TestSuite
      */
     public function testRediSearchOnlyBuilderMethodsAreDeprecated(): void
     {
+        // One object per case, so a notice emitted only once per object would fail
         $cases = [
-            'FtSearchBuilder::dialect()' => fn() => (new FtSearchBuilder())->index('i')->query('*')->dialect(2),
-            'FtAggregateBuilder::dialect()' => fn() => (new FtAggregateBuilder())->index('i')->query('*')->dialect(2),
-            'FtTextField::sortable()' => fn() => (new FtTextField('t'))->sortable(),
-            'FtTextField::weight()' => fn() => (new FtTextField('t'))->weight(1.0),
-            'FtTagField::sortable()' => fn() => (new FtTagField('t'))->sortable(),
-            'FtNumericField::sortable()' => fn() => (new FtNumericField('n'))->sortable(),
+            'FtSearchBuilder::dialect()' => [
+                (new FtSearchBuilder())->index('i')->query('*'),
+                fn($b) => $b->dialect(2),
+            ],
+            'FtAggregateBuilder::dialect()' => [
+                (new FtAggregateBuilder())->index('i')->query('*'),
+                fn($b) => $b->dialect(2),
+            ],
+            'FtTextField::sortable()' => [new FtTextField('t'), fn($f) => $f->sortable()],
+            'FtTextField::weight()' => [new FtTextField('t'), fn($f) => $f->weight(1.0)],
+            'FtTagField::sortable()' => [new FtTagField('t'), fn($f) => $f->sortable()],
+            'FtNumericField::sortable()' => [new FtNumericField('n'), fn($f) => $f->sortable()],
         ];
-        foreach ($cases as $label => $call) {
+        foreach ($cases as $label => [$object, $call]) {
             $deprecations = [];
             set_error_handler(function (int $errno, string $msg) use (&$deprecations) {
                 $deprecations[] = $msg;
                 return true;
             }, E_USER_DEPRECATED);
             try {
-                $call();
-                $call();
+                $call($object);
+                $call($object);
             } finally {
                 restore_error_handler();
             }
