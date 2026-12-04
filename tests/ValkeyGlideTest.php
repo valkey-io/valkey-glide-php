@@ -924,7 +924,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
      * Run $set, which must return true and give $key an expiry of $seconds, and
      * check the TTL. TTL rounds the remaining milliseconds to the nearest second,
      * so it may read one second low only when more than 500 ms have passed since
-     * the SET was sent; a quicker read must return $seconds exactly.
+     * the SET was sent; a quicker read must return $seconds exactly. The lower
+     * bound stops at 0, so -1 (no expiry) and -2 (no key) always fail.
      */
     protected function assertSetTtl(string $key, int $seconds, callable $set): void
     {
@@ -932,7 +933,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertTrue($set());
         $ttl     = $this->valkey_glide->ttl($key);
         $elapsed = microtime(true) - $start;
-        $this->assertBetween($ttl, (int) floor($seconds + 0.5 - $elapsed), $seconds);
+        $this->assertBetween($ttl, max(0, (int) floor($seconds + 0.5 - $elapsed)), $seconds);
     }
 
     /* SET options passed by reference are applied like the same options passed by value */
