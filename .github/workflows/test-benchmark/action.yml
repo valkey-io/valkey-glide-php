@@ -25,7 +25,7 @@ runs:
       if: ${{ runner.environment == 'self-hosted' }}
       shell: bash
       run: |
-        sudo apt-get update
+        "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
         sudo apt-get install -y npm
 
     - shell: bash

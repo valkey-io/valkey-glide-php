@@ -470,10 +470,18 @@ jobs:
           # The default extensions include iconv, which the pie phar needs
           tools: pie
 
+      # Only the apt-get update script: this job installs the extension from Packagist, not from
+      # the checkout, and non-cone mode leaves out the repository's top-level files
+      - name: Check out the apt-get update script
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/apt-get-update.sh
+          sparse-checkout-cone-mode: false
       - name: Install build dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
           sudo apt-get install -y --no-install-recommends autoconf automake libtool pkg-config libssl-dev \
             protobuf-compiler protobuf-c-compiler libprotobuf-c-dev
 

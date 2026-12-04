@@ -623,9 +623,13 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
                 $this->waitForSubscriberOutputFlushed($admin, 30),
                 'The server should finish sending the messages to the subscriber'
             );
-            // The server has written everything to the socket; give the client
-            // a moment to read it into the queue before releasing the callback
-            usleep(500000);
+            // The server has written everything to the socket, but the client
+            // still has to read and parse the 64 MiB reply and copy it into the
+            // queue. If the callback is released first, the oversized message
+            // leaves the queue before the small ones arrive and they are all
+            // delivered. Nothing the test can see reports when that copy is
+            // done, so this may still fail on a slow runner.
+            usleep(3000000);
             touch($result_file . '.release');
 
             // Publish the sentinel once the oversized message has left the queue

@@ -15,7 +15,7 @@ runs:
           exit 0
         fi
         # Same steps as https://packages.sury.org/php/README.txt
-        sudo apt-get update
+        "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
         sudo apt-get install -y lsb-release ca-certificates curl
         curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
         sudo dpkg -i /tmp/debsuryorg-archive-keyring.deb
@@ -28,4 +28,4 @@ runs:
         Components: main
         Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
         EOF
-        sudo apt-get update
+        "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"

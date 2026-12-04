@@ -86,7 +86,7 @@ runs:
         # Skip update if cache hit and recent
         if [ ! -f "$HOME/.apt-cache-updated" ] || [ $(find "$HOME/.apt-cache-updated" -mmin +60 2>/dev/null) ]; then
           echo "Updating APT cache..."
-          sudo apt-get update
+          "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
           touch "$HOME/.apt-cache-updated"
         else
           echo "Using cached APT packages"
@@ -145,7 +145,7 @@ runs:
       uses: ./valkey-glide/.github/actions/install-rust
 
     - name: Install protoc
-      uses: ./valkey-glide/.github/actions/install-protoc
+      uses: ./.github/actions/install-protoc
       with:
         github-token: ${{ inputs.github-token }}
 

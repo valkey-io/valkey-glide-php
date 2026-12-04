@@ -1,0 +1,30 @@
+name: Install protoc
+description: Install the protobuf compiler (protoc), retrying once if it fails
+inputs:
+  # GitHub token allows setup-protoc action to avoid rate limiting.
+  github-token:
+    description: "GitHub token for downloading protoc release"
+    required: true
+# Same as valkey-glide/.github/actions/install-protoc, with retries. setup-protoc lists the
+# protobuf releases through the GitHub API with a 5 s request timeout, and fails the job when
+# that request times out. A retry after a short wait usually gets through.
+runs:
+  using: composite
+  steps:
+    - name: Install protoc (protobuf)
+      id: setup-protoc
+      continue-on-error: true
+      uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+      with:
+        version: "25.1"
+        repo-token: ${{ inputs.github-token }}
+    - name: Wait before retrying
+      if: ${{ steps.setup-protoc.outcome == 'failure' }}
+      shell: bash
+      run: sleep 15
+    - name: Install protoc (protobuf, retry)
+      if: ${{ steps.setup-protoc.outcome == 'failure' }}
+      uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+      with:
+        version: "25.1"
+        repo-token: ${{ inputs.github-token }}

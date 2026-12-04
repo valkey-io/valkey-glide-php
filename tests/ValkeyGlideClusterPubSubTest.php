@@ -178,8 +178,12 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         }
 
         $this->assertTrue(file_exists($sync_file), 'Subscriber should signal ready');
-
-        // Publish message
+        // The sync file is written before subscribe() is issued
+        $this->assertEquals(
+            1,
+            $this->waitForNumSub('numsub', $channel, 1),
+            'Subscriber should be registered before publishing'
+        );
         $count = $this->valkey_glide->publish($channel, $message);
 
         $this->assertGTE(1, $count, 'Should have at least 1 subscriber');
@@ -255,7 +259,12 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
             $this->fail('Subscriber script error: ' . $error);
         }
 
-        // Publish to trigger callback
+        // The sync file is written before subscribe() is issued
+        $this->assertEquals(
+            1,
+            $this->waitForNumSub('numsub', $channel, 1),
+            'Subscriber should be registered before publishing'
+        );
         $this->valkey_glide->publish($channel, 'trigger');
 
         // Wait for unsubscribe signal
@@ -333,16 +342,19 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $this->assertTrue(file_exists($sync_file), 'PSubscriber should signal ready');
 
-        $this->valkey_glide->publish($channel, $message);
-
+        // The sync file is written before psubscribe() is issued, so a single
+        // publish can arrive before the pattern is subscribed and be lost.
+        // Publish until the subscriber reports the message. The publish count
+        // can't be used for this, since in cluster mode it only counts
+        // subscribers on the node that received the publish.
         $success = false;
-        $timeout = time() + 5;
+        $timeout = time() + 10;
         while (!$success && time() < $timeout) {
-            if (file_exists($result_file)) {
-                $success = true;
-                break;
+            $this->valkey_glide->publish($channel, $message);
+            for ($i = 0; $i < 5 && !$success; $i++) {
+                usleep(100000);
+                $success = file_exists($result_file);
             }
-            usleep(100000);
         }
 
         foreach ($pipes as $pipe) {
@@ -765,13 +777,20 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         return $count;
     }
 
+    /**
+     * Wait until $file has content. file_put_contents() creates the file before
+     * it writes to it, so waiting for the file alone can read it empty.
+     */
     private function waitForFile(string $file, int $timeout_sec = 5): bool
     {
         $deadline = time() + $timeout_sec;
-        while (!file_exists($file) && time() < $deadline) {
+        do {
+            if ((string) @file_get_contents($file) !== '') {
+                return true;
+            }
             usleep(100000);
-        }
-        return file_exists($file);
+        } while (time() < $deadline);
+        return false;
     }
 
     /**
@@ -1166,45 +1185,27 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         // Always stop the subscriber and remove its files, even if an assertion fails
         try {
-            // Wait for subscriber ready
-            $timeout = time() + 5;
-            while (!file_exists($sync_file) && time() < $timeout) {
-                usleep(100000);
-            }
-
+            $this->assertTrue($this->waitForFile($sync_file), 'Subscriber should signal ready');
             if (file_exists($error_file)) {
                 $this->fail('Subscriber script error: ' . file_get_contents($error_file));
                 return;
             }
-
-            $this->assertTrue(file_exists($sync_file), 'Subscriber should signal ready');
-
-            // The sync file is written just before ssubscribe() is issued, so retry
-            // until the slot owner reports the shard subscriber.
-            $count = 0;
-            $timeout = time() + 5;
-            while ($count < 1 && time() < $timeout) {
-                $count = $this->valkey_glide->spublish($channel, $message);
-                if ($count < 1) {
-                    usleep(100000);
-                }
-            }
-
-            // Wait for callback result
-            $success = false;
-            $timeout = time() + 5;
-            while (!$success && time() < $timeout) {
-                if (file_exists($result_file)) {
-                    $success = true;
-                    break;
-                }
-                usleep(100000);
-            }
-            $received_channel = $success ? file_get_contents($result_file) : null;
-
-            $this->assertGTE(1, $count, 'SPublish should reach at least 1 shard subscriber');
-            $this->assertTrue($success, 'Shard message should be delivered to ssubscribe callback');
-            $this->assertEquals($channel, $received_channel, 'Callback should receive the shard channel name');
+            // The sync file is written before ssubscribe() is issued
+            $this->assertEquals(
+                1,
+                $this->waitForShardNumSub($channel, 1),
+                'Subscriber should be registered before publishing'
+            );
+            $this->assertEquals(1, $this->valkey_glide->spublish($channel, $message));
+            $this->assertTrue(
+                $this->waitForFile($result_file),
+                'Shard message should be delivered to ssubscribe callback'
+            );
+            $this->assertEquals(
+                $channel,
+                file_get_contents($result_file),
+                'Callback should receive the shard channel name'
+            );
         } finally {
             foreach ($pipes as $pipe) {
                 @fclose($pipe);
