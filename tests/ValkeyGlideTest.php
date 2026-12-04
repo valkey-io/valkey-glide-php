@@ -4152,85 +4152,64 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     public function testFailoverSucceeds()
     {
-        // Use isolated server on port 6382 which has 6383 as its replica.
-        // This avoids disrupting the shared 6379 primary used by other tests.
-        $client = new ValkeyGlide();
-        $client->connect(
-            addresses: [['host' => '127.0.0.1', 'port' => 6382]]
-        );
-
-        // Verify 6382 is a master with an online replica. The REPLICAOF
-        // tests above promote 6382 back with REPLICAOF NO ONE, which
-        // disconnects its replicas, so 6383 can still be reconnecting when
-        // this test starts.
-        $this->assertRole($client, 'master');
-        $this->waitFor(function () use ($client) {
-            $info = $client->info('REPLICATION');
-            return is_array($info) && str_contains((string) ($info['slave0'] ?? ''), 'state=online');
-        }, 30, 'Timed out waiting for 6383 to connect as a replica of 6382');
-
+        // 6382 and its replica 6383 are isolated from the shared 6379 primary.
+        // STATIC clients skip role detection, so they keep working while the
+        // nodes swap roles.
+        $nodes = [];
+        foreach ([6382, 6383] as $port) {
+            $nodes[$port] = new ValkeyGlide();
+            $nodes[$port]->connect(
+                addresses: [['host' => '127.0.0.1', 'port' => $port]],
+                node_discovery_mode: ValkeyGlide::NODE_DISCOVERY_MODE_STATIC
+            );
+        }
+        $info = function (int $port) use ($nodes): array {
+            $info = @$nodes[$port]->info('REPLICATION');
+            return is_array($info) ? $info : [];
+        };
+        $attempts = [];
         try {
-            // FAILOVER returns true (command accepted, failover is async)
-            $result = $client->failover();
-            $this->assertTrue($result);
-
-            // Wait for 6382 to become slave (failover completed)
-            $this->waitForRole($client, 'slave', 30);
-        } finally {
-            // 6382 reports the slave role before the failover finishes, and
-            // REPLICAOF is rejected until it has. Defer any timeout so the
-            // restore below still runs.
-            $failoverError = null;
-            try {
-                $this->waitForFailoverState($client, 'no-failover', 30);
-            } catch (Throwable $e) {
-                $failoverError = $e;
+            for ($attempt = 1; $attempt <= 3; $attempt++) {
+                // 6382 reports a resyncing 6383 as online once the RDB is sent,
+                // but 6383 rejects the handover until it has loaded it and taken
+                // 6382's replication ID
+                $this->waitFor(function () use ($info) {
+                    $primary = $info(6382);
+                    $replica = $info(6383);
+                    return ($primary['role'] ?? '') === 'master'
+                        && ($replica['master_link_status'] ?? '') === 'up'
+                        && ($replica['master_replid'] ?? '') === $primary['master_replid'];
+                }, 30, 'Timed out waiting for 6383 to sync with 6382');
+                $this->assertTrue($nodes[6382]->failover(null, false, 10000));
+                // Check the end state: an aborted failover can turn 6382 back
+                // into a primary faster than polling would see it as a replica
+                $this->waitFor(
+                    fn () => ($info(6382)['master_failover_state'] ?? '') === 'no-failover',
+                    20,
+                    'Timed out waiting for the failover to finish'
+                );
+                $primary = $info(6382);
+                $replica = $info(6383);
+                if (($primary['role'] ?? '') === 'slave' && ($replica['role'] ?? '') === 'master') {
+                    return;
+                }
+                $keys = array_flip(['role', 'master_failover_state', 'master_link_status', 'master_replid', 'slave0']);
+                $attempts[] = "attempt $attempt: 6382 " . json_encode(array_intersect_key($primary, $keys))
+                    . ', 6383 ' . json_encode(array_intersect_key($replica, $keys));
             }
-            $client->close();
-
-            // Run valkey-cli as immediate fallback to trigger failback
-            @exec('valkey-cli -p 6382 REPLICAOF NO ONE 2>/dev/null');
-
-            // Restore: promote 6382 back to primary (retry replicaof with STATIC mode)
-            $this->waitFor(function () {
-                @exec('valkey-cli -p 6382 REPLICAOF NO ONE 2>/dev/null');
-                $restoreClient = new ValkeyGlide();
-                try {
-                    $restoreClient->connect(
-                        addresses: [['host' => '127.0.0.1', 'port' => 6382]],
-                        node_discovery_mode: ValkeyGlide::NODE_DISCOVERY_MODE_STATIC
-                    );
-                    @$restoreClient->replicaof();
-                    $info = @$restoreClient->info('REPLICATION');
-                    return is_array($info) && ($info['role'] ?? '') === 'master';
-                } catch (Throwable) {
-                    return false;
-                } finally {
-                    @$restoreClient->close();
-                }
-            }, 30, "Timed out promoting 6382 back to master");
-
-            // Restore 6383 as replica of 6382 (6383 became primary during failover)
-            $this->waitFor(function () {
-                @exec('valkey-cli -p 6383 REPLICAOF 127.0.0.1 6382 2>/dev/null');
-                $replica = new ValkeyGlide();
-                try {
-                    $replica->connect(
-                        addresses: [['host' => '127.0.0.1', 'port' => 6383]],
-                        node_discovery_mode: ValkeyGlide::NODE_DISCOVERY_MODE_STATIC
-                    );
-                    @$replica->replicaof('127.0.0.1', 6382);
-                    $info = @$replica->info('REPLICATION');
-                    return is_array($info) && ($info['role'] ?? '') === 'slave';
-                } catch (Throwable) {
-                    return false;
-                } finally {
-                    @$replica->close();
-                }
-            }, 30, "Timed out restoring 6383 as replica of 6382");
-
-            if ($failoverError !== null) {
-                throw $failoverError;
+            $this->fail('FAILOVER did not swap 6382 and 6383: ' . implode('; ', $attempts));
+        } finally {
+            // REPLICAOF is refused while a failover is running, so retry
+            $this->waitFor(function () use ($nodes, $info) {
+                @$nodes[6382]->replicaof();
+                return ($info(6382)['role'] ?? '') === 'master';
+            }, 30, 'Timed out promoting 6382 back to master');
+            $this->waitFor(function () use ($nodes, $info) {
+                @$nodes[6383]->replicaof('127.0.0.1', 6382);
+                return ($info(6383)['role'] ?? '') === 'slave';
+            }, 30, 'Timed out restoring 6383 as replica of 6382');
+            foreach ($nodes as $node) {
+                $node->close();
             }
         }
     }
@@ -4257,21 +4236,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             },
             $timeoutSeconds,
             "Timed out waiting for role to become '$expectedRole'"
-        );
-    }
-
-    /**
-     * Poll until a server's master_failover_state reaches the expected state, or fail after timeout.
-     */
-    protected function waitForFailoverState(ValkeyGlide $client, string $expectedState, int $timeoutSeconds = 5): void
-    {
-        $this->waitFor(
-            function () use ($client, $expectedState) {
-                $info = $client->info('REPLICATION');
-                return is_array($info) && ($info['master_failover_state'] ?? null) === $expectedState;
-            },
-            $timeoutSeconds,
-            "Timed out waiting for failover state to become '$expectedState'"
         );
     }
 
