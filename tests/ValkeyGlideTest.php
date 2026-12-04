@@ -840,17 +840,17 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $this->markTestSkipped();
         }
 
-        /* TTL rounds to the nearest second, so it reads one second low when
-           more than 500 ms pass between a SET and its TTL on a loaded runner */
         /* Legacy SETEX redirection */
         $this->valkey_glide->del('foo');
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', 20));
         $this->assertKeyEquals('bar', 'foo');
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 19, 20);
+        $this->assertTtlSince($start, 'foo', 20);
 
         /* Should coerce doubles into long */
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'bar-20.5', 20.5));
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 19, 20);
+        $this->assertTtlSince($start, 'foo', 20);
         $this->assertKeyEquals('bar-20.5', 'foo');
 
         /* Invalid third arguments */
@@ -870,29 +870,33 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertFalse($this->valkey_glide->set('foo', 'bar', ['xx']));
 
         /* Set with a TTL */
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['ex' => 100]));
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 99, 100);
+        $this->assertTtlSince($start, 'foo', 100);
 
         /* Set with a PTTL */
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['px' => 100000]));
         $this->assertBetween($this->valkey_glide->pttl('foo'), 99000, 100001);
 
         /* Set if exists, with a TTL */
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['xx', 'ex' => 105]));
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 104, 105);
+        $this->assertTtlSince($start, 'foo', 105);
         $this->assertKeyEquals('bar', 'foo');
 
         /* Set if not exists, with a TTL */
         $this->valkey_glide->del('foo');
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['nx', 'ex' => 110]));
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 109, 110);
+        $this->assertTtlSince($start, 'foo', 110);
         $this->assertKeyEquals('bar', 'foo');
         $this->assertFalse($this->valkey_glide->set('foo', 'bar', ['nx', 'ex' => 110]));
 
         /* Throw some nonsense into the array, and check that the TTL came through */
         $this->valkey_glide->del('foo');
+        $start = microtime(true);
         $this->assertTrue($this->valkey_glide->set('foo', 'barbaz', ['not-valid', 'nx', 'invalid', 'ex' => 200]));
-        $this->assertBetween($this->valkey_glide->ttl('foo'), 199, 200);
+        $this->assertTtlSince($start, 'foo', 200);
         $this->assertKeyEquals('barbaz', 'foo');
 
         /* Pass NULL as the optional arguments which should be ignored */
@@ -926,6 +930,20 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
 
         $this->assertEquals('bar', $this->valkey_glide->set('foo', 'baz', ['GET']));
+    }
+
+    /**
+     * Assert the TTL of a key set to expire in $seconds, allowing for the time
+     * elapsed since $start (taken just before the SET). TTL rounds the remaining
+     * milliseconds to the nearest second, so it reads one second low only when
+     * more than 500 ms have passed; a quicker read must return $seconds exactly.
+     */
+    protected function assertTtlSince(float $start, string $key, int $seconds): void
+    {
+        $ttl     = $this->valkey_glide->ttl($key);
+        $elapsed = microtime(true) - $start;
+        $min     = (int) floor($seconds + 0.5 - $elapsed);
+        $this->assertBetween($ttl, $min, $seconds);
     }
 
     /* SET options passed by reference are applied like the same options passed by value */

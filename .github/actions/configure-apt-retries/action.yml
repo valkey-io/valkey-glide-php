@@ -1,10 +1,15 @@
 name: Configure APT retries
-description: Configure APT to retry transient download failures
+description: Configure APT to retry transient download failures and time out stalled connections
 
 runs:
   using: composite
   steps:
     - name: Configure APT retries
       shell: bash
+      # The timeouts make a stalled connection fail, so it is retried, instead of waiting forever
       run: |
-        echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99-valkey-glide-retries >/dev/null
+        sudo tee /etc/apt/apt.conf.d/99-valkey-glide-retries >/dev/null <<'EOF'
+        Acquire::Retries "5";
+        Acquire::http::Timeout "30";
+        Acquire::https::Timeout "30";
+        EOF

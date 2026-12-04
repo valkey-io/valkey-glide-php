@@ -473,7 +473,14 @@ jobs:
       - name: Install build dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          # This job has no checkout, so .github/scripts/apt-get-update.sh is not available.
+          # Same as that script: kill a stalled update instead of waiting for the job timeout
+          for attempt in 1 2 3; do
+            sudo timeout --kill-after=30 300 apt-get update && break
+            [ "$attempt" -lt 3 ] || { echo "::error::apt-get update did not succeed in 3 attempts"; exit 1; }
+            echo "::warning::apt-get update failed or timed out (attempt $attempt of 3)"
+            sleep 10
+          done
           sudo apt-get install -y --no-install-recommends autoconf automake libtool pkg-config libssl-dev \
             protobuf-compiler protobuf-c-compiler libprotobuf-c-dev
 

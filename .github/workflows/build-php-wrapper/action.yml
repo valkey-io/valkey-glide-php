@@ -62,7 +62,7 @@ runs:
       env:
         PHP_VERSION: ${{ inputs.php-version }}
       run: |
-        sudo apt-get update
+        "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
         sudo apt-get install -y \
             "php${PHP_VERSION}-dev" \
             build-essential \

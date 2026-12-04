@@ -452,7 +452,7 @@ jobs:
 
       - name: Install system dependencies for PHP Valgrind build
         run: |
-          sudo apt-get update
+          "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
           sudo apt-get install -y \
               php${{ env.BASE_PHP_VERSION }}-dev \
               build-essential \
@@ -841,7 +841,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
+          "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
           sudo apt-get install -y \
               php${{ env.BASE_PHP_VERSION }}-dev \
               build-essential \
@@ -859,7 +859,7 @@ jobs:
           if ! apt-cache show clang-format-18 > /dev/null 2>&1; then
             wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
             echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-18 main" | sudo tee /etc/apt/sources.list.d/llvm-18.list
-            sudo apt-get update
+            "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
           fi
           sudo apt-get install -y clang-format-18
           sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100

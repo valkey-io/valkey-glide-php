@@ -34,7 +34,7 @@ runs:
       shell: bash
       if: "${{ inputs.os == 'ubuntu' && !contains(inputs.target, 'musl') }}"
       run: |
-        sudo apt update -y
+        "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
         sudo apt install -y git gcc pkg-config openssl libssl-dev
 
     - name: Install software dependencies for MUSL
