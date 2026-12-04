@@ -145,7 +145,7 @@ runs:
       uses: ./valkey-glide/.github/actions/install-rust
 
     - name: Install protoc
-      uses: ./valkey-glide/.github/actions/install-protoc
+      uses: ./.github/actions/install-protoc
       with:
         github-token: ${{ inputs.github-token }}
 

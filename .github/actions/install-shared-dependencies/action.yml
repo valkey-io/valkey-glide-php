@@ -63,7 +63,7 @@ runs:
 
     - name: Install protoc
       if: "${{ !contains(inputs.target, 'musl') }}"
-      uses: ./valkey-glide/.github/actions/install-protoc
+      uses: ./.github/actions/install-protoc
       with:
         github-token: ${{ inputs.github-token }}
 
