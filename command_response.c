@@ -334,6 +334,14 @@ CommandResult* execute_command_with_route(const void*          glide_client,
         args_len = prefixed.args_len;
     }
 
+    /* Renew the custom IAM credentials the core will sign with, if due */
+    if (!valkey_glide_credential_refresh_if_due(glide_client)) {
+        valkey_glide_run_deferred_closes();
+        valkey_glide_prefixed_args_free(&prefixed);
+        cleanup_route(route_bytes, &route);
+        return NULL;
+    }
+
     /* Create OTEL span for tracing */
     uint64_t span_ptr = valkey_glide_create_span(command_type);
 
@@ -389,6 +397,13 @@ CommandResult* execute_command(const void*          glide_client,
             glide_client, command_type, arg_count, args, args_len, &prefixed)) {
         args     = prefixed.args;
         args_len = prefixed.args_len;
+    }
+
+    /* Renew the custom IAM credentials the core will sign with, if due */
+    if (!valkey_glide_credential_refresh_if_due(glide_client)) {
+        valkey_glide_run_deferred_closes();
+        valkey_glide_prefixed_args_free(&prefixed);
+        return NULL;
     }
 
     /* Create OTEL span for tracing */

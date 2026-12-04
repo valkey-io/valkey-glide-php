@@ -74,6 +74,14 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
 
     const char* cmd     = ZSTR_VAL(subcommand);
     size_t      cmd_len = ZSTR_LEN(subcommand);
+    /* CHANNELS, SHARDCHANNELS and NUMPAT call the core directly: renew the custom IAM
+     * credentials it will sign with, if due (NUMSUB and SHARDNUMSUB renew in pubsub_command()) */
+    if ((strcasecmp(cmd, "channels") == 0 || strcasecmp(cmd, "shardchannels") == 0 ||
+         strcasecmp(cmd, "numpat") == 0) &&
+        !valkey_glide_credential_refresh_if_due(connection)) {
+        valkey_glide_run_deferred_closes();
+        RETURN_FALSE;
+    }
 
     if (strcasecmp(cmd, "channels") == 0) {
         // PUBSUB CHANNELS [pattern]

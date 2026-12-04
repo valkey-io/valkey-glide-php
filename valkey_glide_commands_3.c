@@ -898,6 +898,15 @@ static int initialize_batch_mode(valkey_glide_object* valkey_glide,
         return 1;
     }
 
+    /* A command waiting on the callable has already chosen to run rather than be queued, and
+     * would then read its result as queued */
+    if (valkey_glide_credential_in_callable()) {
+        valkey_glide_set_last_error(
+            valkey_glide,
+            "multi() and pipeline() cannot be called inside a credentialProvider call");
+        return 0;
+    }
+
     /* Initialize batch mode */
     valkey_glide->is_in_batch_mode = true;
     valkey_glide->batch_type       = batch_type;
@@ -1085,6 +1094,16 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
 
     if (!valkey_glide || !valkey_glide->glide_client) {
+        return 0;
+    }
+
+    /* Renew the custom IAM credentials the core will sign with, if due. The provider callable
+     * can run PHP code that re-enters this client and consumes or discards the batch, so this
+     * comes before any batch state is read */
+    bool proceed = valkey_glide_credential_refresh_if_due(valkey_glide->glide_client);
+    /* The provider callable may have closed clients: release them before any return */
+    valkey_glide_run_deferred_closes();
+    if (!proceed || !valkey_glide->glide_client) {
         return 0;
     }
 

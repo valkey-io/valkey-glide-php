@@ -26,6 +26,7 @@
 * Add `search_coordinator` connection option to spread cluster `ftSearch()`/`ftAggregate()` across shards ([#497](https://github.com/valkey-io/valkey-glide-php/pull/497))
 * Add `DELEX` command for standalone and cluster clients ([#500](https://github.com/valkey-io/valkey-glide-php/issues/500))
 * `hSetEx` accepts the PHPRedis signature `hSetEx(string $key, array $fields, ?array $expiry = null)`, with key `NX`/`XX` conditions (Valkey 9.1+), `EXAT`, `PXAT`, and `KEEPTTL` through the `$expiry` array, e.g. `['XX', 'FNX', 'EX' => 60]` ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
+* Add custom IAM credential providers: `iamConfig` takes a `credentialProvider` callable (`ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER`) that returns `accessKeyId`, `secretAccessKey` and optional `sessionToken` and `expiresAt` (Unix epoch milliseconds), used to sign IAM tokens instead of the default AWS credential chain. The provider runs in the PHP script only: on connect, before a command once half the refresh interval has passed or the credentials expire within one interval, while `subscribe()`, `psubscribe()` or `ssubscribe()` waits for messages, and in `refreshIamToken()`. A client with a credential provider is never persistent and cannot use `address_resolver` ([#462](https://github.com/valkey-io/valkey-glide-php/issues/462))
 
 ### Fixes
 
