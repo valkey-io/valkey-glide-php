@@ -840,15 +840,17 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $this->markTestSkipped();
         }
 
+        /* TTL rounds to the nearest second, so it reads one second low when
+           more than 500 ms pass between a SET and its TTL on a loaded runner */
         /* Legacy SETEX redirection */
         $this->valkey_glide->del('foo');
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', 20));
         $this->assertKeyEquals('bar', 'foo');
-        $this->assertEquals(20, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 19, 20);
 
         /* Should coerce doubles into long */
         $this->assertTrue($this->valkey_glide->set('foo', 'bar-20.5', 20.5));
-        $this->assertEquals(20, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 19, 20);
         $this->assertKeyEquals('bar-20.5', 'foo');
 
         /* Invalid third arguments */
@@ -869,7 +871,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
         /* Set with a TTL */
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['ex' => 100]));
-        $this->assertEquals(100, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 99, 100);
 
         /* Set with a PTTL */
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['px' => 100000]));
@@ -877,20 +879,20 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
         /* Set if exists, with a TTL */
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['xx', 'ex' => 105]));
-        $this->assertEquals(105, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 104, 105);
         $this->assertKeyEquals('bar', 'foo');
 
         /* Set if not exists, with a TTL */
         $this->valkey_glide->del('foo');
         $this->assertTrue($this->valkey_glide->set('foo', 'bar', ['nx', 'ex' => 110]));
-        $this->assertEquals(110, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 109, 110);
         $this->assertKeyEquals('bar', 'foo');
         $this->assertFalse($this->valkey_glide->set('foo', 'bar', ['nx', 'ex' => 110]));
 
         /* Throw some nonsense into the array, and check that the TTL came through */
         $this->valkey_glide->del('foo');
         $this->assertTrue($this->valkey_glide->set('foo', 'barbaz', ['not-valid', 'nx', 'invalid', 'ex' => 200]));
-        $this->assertEquals(200, $this->valkey_glide->ttl('foo'));
+        $this->assertBetween($this->valkey_glide->ttl('foo'), 199, 200);
         $this->assertKeyEquals('barbaz', 'foo');
 
         /* Pass NULL as the optional arguments which should be ignored */

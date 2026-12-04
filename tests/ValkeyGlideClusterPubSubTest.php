@@ -333,16 +333,19 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $this->assertTrue(file_exists($sync_file), 'PSubscriber should signal ready');
 
-        $this->valkey_glide->publish($channel, $message);
-
+        // The sync file is written before psubscribe() is issued, so a single
+        // publish can arrive before the pattern is subscribed and be lost.
+        // Publish until the subscriber reports the message. The publish count
+        // can't be used for this, since in cluster mode it only counts
+        // subscribers on the node that received the publish.
         $success = false;
-        $timeout = time() + 5;
+        $timeout = time() + 10;
         while (!$success && time() < $timeout) {
-            if (file_exists($result_file)) {
-                $success = true;
-                break;
+            $this->valkey_glide->publish($channel, $message);
+            for ($i = 0; $i < 5 && !$success; $i++) {
+                usleep(100000);
+                $success = file_exists($result_file);
             }
-            usleep(100000);
         }
 
         foreach ($pipes as $pipe) {
