@@ -486,7 +486,7 @@ $client->close();
 
 ### Spreading Search Queries Across Shards (Cluster)
 
-By default `ftSearch()` and `ftAggregate()` go to the slot of the index name. With `search_coordinator: true`, a cluster client sends them (without `WITHCURSOR` or `LOCALONLY`) to a random slot, and to a random shard where `read_from` picks the node, so queries spread across shards. `rawcommand()` keeps the route the caller gives it, so `FT.SEARCH`, `FT.AGGREGATE` and `FT.PROFILE` sent through it are not spread. The valkey-search coordinator must be enabled on every shard; a shard without it fails the query with an `Index not found` error. The option has no effect on a standalone client.
+By default `ftSearch()` and `ftAggregate()` go to the slot of the index name. With `search_coordinator: true`, a cluster client sends them (without `WITHCURSOR`) to a random slot, and to a random shard where `read_from` picks the node, so queries spread across shards. `rawcommand()` keeps the route the caller gives it, so `FT.SEARCH` and `FT.AGGREGATE` sent through it are not spread. The valkey-search coordinator must be enabled on every shard; a shard without it fails the query with an `Index not found` error. The option has no effect on a standalone client.
 
 ```php
 $client = new ValkeyGlideCluster(
@@ -498,7 +498,7 @@ $client = new ValkeyGlideCluster(
 ### Timeouts
 
 | Timeout | Default | Set with |
-|---|---|---|
+| --- | --- | --- |
 | Connection: how long to wait for a connection, including the TLS handshake | 2 s | `advanced_config: ['connection_timeout' => ms]`, or `ValkeyGlideCluster`'s PHPRedis-style `$timeout` in seconds |
 | Request: how long to wait for a command's response | 5 s | `request_timeout: ms`, `ValkeyGlideCluster`'s PHPRedis-style `$read_timeout` in seconds, or `ValkeyGlide::connect()`'s PHPRedis-style `$timeout` in seconds |
 
