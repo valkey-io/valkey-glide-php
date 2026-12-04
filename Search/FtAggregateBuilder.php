@@ -35,7 +35,6 @@ class FtAggregateBuilder
     private ?string $indexName = null;
     private ?string $queryStr = null;
     private bool $addScores = false;
-    private ?string $scorer = null;
     private ?array $withCursor = null;
 
     /**
@@ -95,9 +94,21 @@ class FtAggregateBuilder
         return $this;
     }
 
-    /** Set query dialect version. */
+    /**
+     * Set the query dialect version (RediSearch). valkey-search supports only dialect 2,
+     * which is also the default.
+     *
+     * FtAggregateBuilder::dialect() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtAggregateBuilder::dialect().
+     */
     public function dialect(int $dialect): self
     {
+        trigger_error(
+            'FtAggregateBuilder::dialect() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->tokens[] = 'DIALECT';
         $this->tokens[] = (string) $dialect;
         return $this;
@@ -183,17 +194,6 @@ class FtAggregateBuilder
     }
 
     /**
-     * Set the scoring function used to compute `__score` (valkey-search
-     * 1.3.0). `'BM25STD'` is the only value currently registered by the
-     * server. Has no visible effect unless combined with addScores().
-     */
-    public function scorer(string $scorer): self
-    {
-        $this->scorer = $scorer;
-        return $this;
-    }
-
-    /**
      * Request a paged reply instead of the whole result set at once
      * (valkey-search 1.3.0). Paged replies become `[rows, cursor_id]`;
      * pass `cursor_id` to `$client->ftCursorRead()`/`ftCursorDel()` to
@@ -237,10 +237,6 @@ class FtAggregateBuilder
         $tokens = $this->tokens;
         if ($this->addScores) {
             $tokens[] = 'ADDSCORES';
-        }
-        if ($this->scorer !== null) {
-            $tokens[] = 'SCORER';
-            $tokens[] = $this->scorer;
         }
         if ($this->withCursor !== null) {
             $tokens[] = 'WITHCURSOR';

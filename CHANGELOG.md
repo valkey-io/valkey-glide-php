@@ -20,6 +20,7 @@
 
 * `FtAggregateBuilder::load()` with an entry that is neither a string nor a `LoadField` is deprecated and emits `E_USER_DEPRECATED`; the entry is still sent as given ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * The `hSetEx($key, $seconds, $mode, $field, $value, ...$fields_and_vals)` form and `hPSetEx()` are deprecated and emit `E_DEPRECATED` on every call. They keep their behavior and gain no new options. Use the PHPRedis form `hSetEx($key, [$field => $value, ...], ['EX' => $seconds])`, or `['PX' => $ms]` instead of `hPSetEx`. A `$mode` of `'NX'`/`'XX'` (a field condition) becomes `'FNX'`/`'FXX'` in the new `$expiry` array; plain `'NX'`/`'XX'` there is the key condition ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
+* The RediSearch-only search options and commands that valkey-search ignores, accepts only at their default value, or does not implement are deprecated and will be removed in the next major release. Each call emits `E_USER_DEPRECATED` (builder methods) or `E_DEPRECATED` (client methods) and keeps its behavior: `FtSearchBuilder::dialect()` and `FtAggregateBuilder::dialect()` (only dialect 2 is supported), `FtTextField::sortable()`, `FtTagField::sortable()` and `FtNumericField::sortable()` (ignored, any field can be sorted), `FtTextField::weight()` (only 1.0 is accepted), and `ftAliasAdd()`, `ftAliasDel()`, `ftAliasUpdate()` and `ftAliasList()` (`FT.ALIAS*` is not a valkey-search command) ([#512](https://github.com/valkey-io/valkey-glide-php/issues/512))
 
 ### Features
 
@@ -78,7 +79,7 @@
 ### Changes
 
 * The default connection timeout is now 2 seconds, as in the Valkey GLIDE core and the other GLIDE clients. It was 250 ms, which a TLS connection to a remote server or a client on a busy host can exceed, failing with `connection attempt timed out`. Connecting to a server that is down or unreachable now takes up to about 2 s to fail (about 2.5 s for a cluster client), instead of about 0.25 s. Set `advanced_config['connection_timeout']` (or `ValkeyGlideCluster`'s PHPRedis-style `$timeout`) to keep a shorter timeout. The README has a new Timeouts section ([#474](https://github.com/valkey-io/valkey-glide-php/issues/474))
-* Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `SCORER`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD` and FLOAT16/BFLOAT16 vectors ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
+* Add valkey-search 1.3.0 support: `ftHybrid()`, `WITHCURSOR` paging with `ftCursorRead()`/`ftCursorDel()`, `LOAD ... AS` (`LoadField`), `INKEYS`, `WITHSCORES`, `ADDSCORES`, `FT.CREATE` `FILTER`/`SCORE_FIELD` and FLOAT16/BFLOAT16 vectors ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * Add the `FtReducer::toList()`, `firstValue()` and `randomSample()` reducers ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * On a standalone client, cursor paging needs `READ_FROM_PRIMARY` ([valkey-glide#7860](https://github.com/valkey-io/valkey-glide/issues/7860)) ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * `FT.*` methods called inside `multi()` or `pipeline()` run immediately and are not part of `exec()`'s result ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))

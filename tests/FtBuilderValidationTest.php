@@ -29,41 +29,27 @@ class FtBuilderValidationTest extends TestSuite
         return (new FtHybridBuilder())->index('idx')->search('hello');
     }
 
-    public function testVsimRequiresExactlyOneOfVectorAndParamRef(): void
+    public function testVsimRequiresParamRef(): void
     {
-        $this->assertThrowsMatch(null, fn() => $this->hybrid()->vsim('vec'), '/exactly one of/');
-        $this->assertThrowsMatch(
-            null,
-            fn() => $this->hybrid()->vsim('vec', vector: 'abc', paramRef: '$q'),
-            '/exactly one of/'
-        );
-        $viaVector = $this->hybrid()->vsim('vec', vector: 'abc')->toArray();
-        $viaParam = $this->hybrid()->vsim('vec', paramRef: '$q')->toArray();
-        $this->assertEquals(false, $viaVector['vsim']['isParamRef']);
-        $this->assertEquals(true, $viaParam['vsim']['isParamRef']);
+        $options = $this->hybrid()->vsim('vec', '$q')->toArray();
+        $this->assertEquals('$q', $options['vsim']['paramRef']);
+        $this->assertFalse(array_key_exists('vector', $options['vsim']));
+        $this->assertFalse(array_key_exists('isParamRef', $options['vsim']));
     }
 
     public function testVsimParamRefMustStartWithDollar(): void
     {
         $this->assertThrowsMatch(
             null,
-            fn() => $this->hybrid()->vsim('vec', paramRef: 'q'),
+            fn() => $this->hybrid()->vsim('vec', 'q'),
             "/paramRef must start with '\\$'/"
         );
-    }
-
-    public function testVsimVectorStartingWithDollarStaysRawBytes(): void
-    {
-        $bytes = "\x24\x00\x00\x00";
-        $options = $this->hybrid()->vsim('vec', vector: $bytes, k: 5)->toArray();
-        $this->assertFalse($options['vsim']['isParamRef']);
-        $this->assertEquals($bytes, $options['vsim']['vector']);
     }
 
     public function testHybridKeepsParamsOutOfClauseTokens(): void
     {
         $options = $this->hybrid()
-            ->vsim('vec', paramRef: '$q', k: 5)
+            ->vsim('vec', '$q', k: 5)
             ->params(['q' => 'abc', 'n' => 10])
             ->filter('@price > 10')
             ->toArray();
@@ -118,6 +104,49 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertTrue($options['options']['WITHSORTKEYS']);
     }
 
+    /**
+     * The RediSearch-only builder methods keep working but emit E_USER_DEPRECATED
+     * on every call.
+     * TODO(#512): remove with the deprecated methods.
+     */
+    public function testRediSearchOnlyBuilderMethodsAreDeprecated(): void
+    {
+        $cases = [
+            'FtSearchBuilder::dialect()' => fn() => (new FtSearchBuilder())->index('i')->query('*')->dialect(2),
+            'FtAggregateBuilder::dialect()' => fn() => (new FtAggregateBuilder())->index('i')->query('*')->dialect(2),
+            'FtTextField::sortable()' => fn() => (new FtTextField('t'))->sortable(),
+            'FtTextField::weight()' => fn() => (new FtTextField('t'))->weight(1.0),
+            'FtTagField::sortable()' => fn() => (new FtTagField('t'))->sortable(),
+            'FtNumericField::sortable()' => fn() => (new FtNumericField('n'))->sortable(),
+        ];
+        foreach ($cases as $label => $call) {
+            $deprecations = [];
+            set_error_handler(function (int $errno, string $msg) use (&$deprecations) {
+                $deprecations[] = $msg;
+                return true;
+            }, E_USER_DEPRECATED);
+            try {
+                $call();
+                $call();
+            } finally {
+                restore_error_handler();
+            }
+            $this->assertEquals(2, count($deprecations), $label);
+            $this->assertTrue(str_contains($deprecations[0], $label), $label);
+            $this->assertTrue(str_contains($deprecations[0], 'removed in the next major release'), $label);
+        }
+        $this->assertEquals(
+            ['name' => 't', 'type' => 'TEXT', 'weight' => 1.0, 'sortable' => true],
+            @(new FtTextField('t'))->weight(1.0)->sortable()->toArray()
+        );
+        $this->assertEquals(['DIALECT', '2'], array_slice(
+            @(new FtAggregateBuilder())->index('i')->query('*')->dialect(2)->toArray()['options'],
+            0,
+            2
+        ));
+        $this->assertEquals(2, @(new FtSearchBuilder())->index('i')->query('*')->dialect(2)->toArray()['options']['DIALECT']);
+    }
+
     public function testCombineLinearRequiresAlphaAndBetweenTogether(): void
     {
         $this->assertThrowsMatch(null, fn() => $this->hybrid()->combineLinear(alpha: 0.5), '/both be set/');
@@ -146,11 +175,11 @@ class FtBuilderValidationTest extends TestSuite
     public function testEfRuntimeIsRejectedWithAdhocFilterPolicy(): void
     {
         $adhoc = FtHybridBuilder::vsimFilter('@a:{x}', policy: 'ADHOC');
-        $builder = $this->hybrid()->vsim('vec', vector: 'abc', efRuntime: 50, filter: $adhoc);
+        $builder = $this->hybrid()->vsim('vec', '$q', efRuntime: 50, filter: $adhoc);
         $this->assertThrowsMatch($builder, fn($b) => $b->toArray(), '/efRuntime is not supported/');
 
         $batches = FtHybridBuilder::vsimFilter('@a:{x}', policy: 'BATCHES');
-        $ok = $this->hybrid()->vsim('vec', vector: 'abc', efRuntime: 50, filter: $batches)->toArray();
+        $ok = $this->hybrid()->vsim('vec', '$q', efRuntime: 50, filter: $batches)->toArray();
         $this->assertEquals(50, $ok['vsim']['efRuntime']);
     }
 
@@ -158,12 +187,12 @@ class FtBuilderValidationTest extends TestSuite
     {
         $this->assertThrowsMatch(
             null,
-            fn() => (new FtHybridBuilder())->search('x')->vsim('v', vector: 'a')->toArray(),
+            fn() => (new FtHybridBuilder())->search('x')->vsim('v', '$q')->toArray(),
             '/index name is required/'
         );
         $this->assertThrowsMatch(
             null,
-            fn() => (new FtHybridBuilder())->index('i')->vsim('v', vector: 'a')->toArray(),
+            fn() => (new FtHybridBuilder())->index('i')->vsim('v', '$q')->toArray(),
             '/search\(\) is required/'
         );
         $this->assertThrowsMatch(
@@ -201,7 +230,7 @@ class FtBuilderValidationTest extends TestSuite
         };
 
         $aggregate = $apply((new FtAggregateBuilder())->index('idx')->query('*'))->toArray();
-        $hybrid = $apply($this->hybrid()->vsim('vec', vector: 'abc'))->toArray();
+        $hybrid = $apply($this->hybrid()->vsim('vec', '$q'))->toArray();
 
         $this->assertEquals($aggregate['options'], $hybrid['clauseTokens']);
         $this->assertEquals(

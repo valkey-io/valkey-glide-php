@@ -5627,8 +5627,8 @@ class ValkeyGlide
      *         ->index('myindex')
      *         ->on('HASH')
      *         ->prefix(['product:'])
-     *         ->addField((new FtTextField('title'))->sortable())
-     *         ->addField((new FtNumericField('price'))->sortable())
+     *         ->addField(new FtTextField('title'))
+     *         ->addField(new FtNumericField('price'))
      *         ->addField(FtVectorField::hnsw('embedding', 1536, 'COSINE')->m(40))
      * );
      */
@@ -5733,44 +5733,60 @@ class ValkeyGlide
     /**
      * Add an alias to an existing index.
      *
+     * ftAliasAdd() is deprecated and will be removed in the next major release: valkey-search
+     * does not implement the FT.ALIAS* commands (RediSearch only), so the server rejects them.
+     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
      * @param string $alias The alias name to add.
      * @param string $index The index to associate the alias with.
      *
      * @return ValkeyGlide|string|false "OK" on success, false on failure.
      *
-     * @see https://valkey.io/commands/ft.aliasadd/
+     * TODO(#512): remove ftAliasAdd().
      */
     public function ftAliasAdd(string $alias, string $index): ValkeyGlide|string|false;
 
     /**
      * Remove an alias from an index.
      *
+     * ftAliasDel() is deprecated and will be removed in the next major release: valkey-search
+     * does not implement the FT.ALIAS* commands (RediSearch only), so the server rejects them.
+     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
      * @param string $alias The alias name to remove.
      *
      * @return ValkeyGlide|string|false "OK" on success, false on failure.
      *
-     * @see https://valkey.io/commands/ft.aliasdel/
+     * TODO(#512): remove ftAliasDel().
      */
     public function ftAliasDel(string $alias): ValkeyGlide|string|false;
 
     /**
      * Update an existing alias to point to a different index.
      *
+     * ftAliasUpdate() is deprecated and will be removed in the next major release: valkey-search
+     * does not implement the FT.ALIAS* commands (RediSearch only), so the server rejects them.
+     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
      * @param string $alias The alias name to update.
      * @param string $index The new index to associate the alias with.
      *
      * @return ValkeyGlide|string|false "OK" on success, false on failure.
      *
-     * @see https://valkey.io/commands/ft.aliasupdate/
+     * TODO(#512): remove ftAliasUpdate().
      */
     public function ftAliasUpdate(string $alias, string $index): ValkeyGlide|string|false;
 
     /**
      * Return a map of all aliases to their associated index names.
      *
+     * ftAliasList() is deprecated and will be removed in the next major release: valkey-search
+     * does not implement the FT.ALIAS* commands (RediSearch only), so the server rejects them.
+     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
      * @return ValkeyGlide|array|false Associative array of alias => index, or false on failure.
      *
-     * @see https://valkey.io/commands/ft._aliaslist/
+     * TODO(#512): remove ftAliasList().
      */
     public function ftAliasList(): ValkeyGlide|array|false;
 
@@ -5795,7 +5811,8 @@ class ValkeyGlide
      *     (new FtHybridBuilder())
      *         ->index('idx')
      *         ->search('@title:wireless')
-     *         ->vsim('vec', vector: $queryVectorBytes, k: 10)
+     *         ->vsim('vec', '$q', k: 10)
+     *         ->params(['q' => $queryVectorBytes])
      *         ->combineRrf(constant: 60.0)
      *         ->limit(0, 10)
      * );
