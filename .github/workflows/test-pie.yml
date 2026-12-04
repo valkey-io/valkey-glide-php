@@ -181,13 +181,14 @@ jobs:
           if [[ "${{ matrix.host.OS }}" == "macos" ]]; then
             CARGO_BUILD_JOBS=$(getconf _NPROCESSORS_ONLN) \
               pie install valkey-io/valkey-glide-php:1.0.0 --force --no-interaction -vvv 2>&1 | tee pie_install.log
+            PIE_EXIT_CODE=${PIPESTATUS[0]}
           else
             # Point root at the runner user's Rust toolchain in case sudo resets HOME
             sudo -E env "PATH=$PATH" "CARGO_BUILD_JOBS=$(getconf _NPROCESSORS_ONLN)" \
               "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
               pie install valkey-io/valkey-glide-php:1.0.0 --force --no-interaction -vvv 2>&1 | tee pie_install.log
+            PIE_EXIT_CODE=${PIPESTATUS[0]}
           fi
-          PIE_EXIT_CODE=$?
           set -e
 
           echo "=== PIE exit code: $PIE_EXIT_CODE ==="
