@@ -3681,7 +3681,7 @@ class ValkeyGlide
      * ['PX' => 6000]                 expire in 6000 milliseconds.
      * ['EXAT' => time() + 10]        expire in 10 seconds.
      * ['PXAT' => time()*1000 + 1000] expire in 1 second.
-     * ['KEEPTTL' => true]            ValkeyGlide will not update the key's current TTL.
+     * ['KEEPTTL']                    ValkeyGlide will not update the key's current TTL.
      * ['XX']                         Only set the key if it already exists.
      * ['NX']                         Only set the key if it doesn't exist.
      * ['GET']                        Instead of returning `+OK` return the previous value of the
@@ -3693,7 +3693,8 @@ class ValkeyGlide
      *                                Since Valkey 9.2.0. Sets a missing key. `value` must be a
      *                                string. Not supported when compression is enabled.
      *
-     * IFEQ and IFNE can't be combined; the server rejects the command.
+     * IFEQ and IFNE can't be combined; the server rejects the command. Unknown options are
+     * deprecated: they are ignored and emit `E_DEPRECATED`.
      *
      * @return ValkeyGlide|string|bool True if the key was set or false on failure.
      *
