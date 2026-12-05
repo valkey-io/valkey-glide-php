@@ -149,7 +149,7 @@ Use conventional commit format:
 
 **Example:** `feat(php): implement cluster scan with routing options`
 
-The PR title uses the same format with a lowercase type; it is checked and becomes the release notes entry. A backport keeps the original PR's type, e.g. `fix(php): ... (backport #123)`; porting already-released fixes to `main` is `chore:`.
+The PR title uses the same format with a lowercase type; it is checked and becomes the release notes entry. Do not update CHANGELOG.md; it is no longer maintained. See [PR titles and release notes](https://github.com/valkey-io/valkey-glide/blob/main/SUBMITTING_PRS.md#pr-titles-and-release-notes) for which types are listed and how to title backports.
 
 ### Code Quality Requirements
 
