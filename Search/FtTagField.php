@@ -31,8 +31,21 @@ class FtTagField
         return $this;
     }
 
+    /**
+     * Keep a sort copy of the field (RediSearch). valkey-search accepts SORTABLE but ignores it:
+     * any field can be used with SORTBY.
+     *
+     * FtTagField::sortable() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtTagField::sortable().
+     */
     public function sortable(bool $sortable = true): self
     {
+        trigger_error(
+            'FtTagField::sortable() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->sortable = $sortable;
         return $this;
     }

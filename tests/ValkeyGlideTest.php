@@ -6018,7 +6018,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * Call $fn collecting E_DEPRECATED messages; returns [result, messages].
+     * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
      * TODO(#491): remove with the legacy hSetEx/hPSetEx tests.
      */
     private function callCollectingDeprecations(callable $fn): array
@@ -6027,13 +6027,42 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         set_error_handler(function ($errno, $errstr) use (&$messages) {
             $messages[] = $errstr;
             return true;
-        }, E_DEPRECATED);
+        }, E_DEPRECATED | E_USER_DEPRECATED);
         try {
             $result = $fn();
         } finally {
             restore_error_handler();
         }
         return [$result, $messages];
+    }
+
+    /**
+     * FT.ALIAS* are not valkey-search commands: the ftAlias*() methods still
+     * send them but emit E_DEPRECATED on every call, before sending.
+     * TODO(#512): remove with the ftAlias*() methods.
+     */
+    public function testFtAliasMethodsDeprecated()
+    {
+        $calls = [
+            'ftAliasAdd' => fn() => $this->valkey_glide->ftAliasAdd('a', 'i'),
+            'ftAliasDel' => fn() => $this->valkey_glide->ftAliasDel('a'),
+            'ftAliasUpdate' => fn() => $this->valkey_glide->ftAliasUpdate('a', 'i'),
+            'ftAliasList' => fn() => $this->valkey_glide->ftAliasList(),
+        ];
+        foreach ($calls as $name => $call) {
+            for ($i = 0; $i < 2; $i++) {
+                [, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
+                    try {
+                        $call();
+                    } catch (ValkeyGlideException $e) {
+                        // the server rejects FT.ALIAS* (unknown command, or no such index/alias)
+                    }
+                });
+                $this->assertCount(1, $msgs, $name);
+                $this->assertStringContains($name . '(): This method is deprecated', $msgs[0]);
+                $this->assertStringContains('next major release', $msgs[0]);
+            }
+        }
     }
 
     /**
@@ -12765,7 +12794,9 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             fn () => $this->valkey_glide->ftList(),
             fn () => $this->valkey_glide->ftCreate(
                 (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
-                    ->addField((new \ValkeyGlide\Search\FtTextField('t'))->weight($value))
+                    ->addField($this->callCollectingDeprecations(
+                        fn () => (new \ValkeyGlide\Search\FtTextField('t'))->weight($value)
+                    )[0])
             ),
             fn () => $this->valkey_glide->ftSearch(
                 (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
