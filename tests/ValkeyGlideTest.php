@@ -6037,8 +6037,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * FT.ALIAS* are not valkey-search commands: the ftAlias*() methods still
-     * send them but emit E_DEPRECATED on every call, before sending.
+     * valkey-search 1.3 does not implement FT.ALIAS*: the ftAlias*() methods still
+     * send them, and emit E_DEPRECATED on every call.
      * TODO(#512): remove with the ftAlias*() methods.
      */
     public function testFtAliasMethodsDeprecated()
@@ -6051,18 +6051,61 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         ];
         foreach ($calls as $name => $call) {
             for ($i = 0; $i < 2; $i++) {
-                [, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
+                [$error, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
                     try {
                         $call();
                     } catch (ValkeyGlideException $e) {
-                        // the server rejects FT.ALIAS* (unknown command, or no such index/alias)
+                        return $e->getMessage();
                     }
+                    return null;
                 });
-                $this->assertCount(1, $msgs, $name);
+                $this->assertCount(1, $msgs);
                 $this->assertStringContains($name . '(): This method is deprecated', $msgs[0]);
-                $this->assertStringContains('next major release', $msgs[0]);
+                $this->assertStringContains('(see #512)', $msgs[0]);
+                if ($error === null) {
+                    throw new TestSkippedException('The server implements FT.ALIAS*');
+                }
+                // the command was still sent, not dropped after the notice
+                $this->assertStringContains('unknown command', strtolower($error));
             }
         }
+    }
+
+    /**
+     * ftHybrid() sends the VSIM vector as the caller's "$name" reference and
+     * writes PARAMS (even PARAMS 0) before a leading pipeline FILTER, so the
+     * server does not read that FILTER as the VSIM pre-filter. A server without
+     * the search module echoes the arguments it received in its error.
+     */
+    public function testFtHybridArgumentsSent()
+    {
+        foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
+            require_once $file;
+        }
+        try {
+            $this->valkey_glide->ftList();
+            throw new TestSkippedException('The server has the search module');
+        } catch (ValkeyGlideException $e) {
+            // no search module: expected
+        }
+        $sent = function (\ValkeyGlide\Search\FtHybridBuilder $builder): string {
+            try {
+                $this->valkey_glide->ftHybrid($builder);
+            } catch (ValkeyGlideException $e) {
+                return $e->getMessage();
+            }
+            return '';
+        };
+        $hybrid = fn () => (new \ValkeyGlide\Search\FtHybridBuilder())->index('i')->search('hello');
+        $message = $sent(
+            $hybrid()->vsim('vec', '$q', k: 5)->params(['q' => 'abc'])
+        );
+        $this->assertStringContains("'SEARCH' 'hello' 'VSIM' '@vec' '\$q' 'KNN' '2' 'K' '5' 'PARAMS' '2' 'q' 'abc'", $message);
+        foreach (['SCORER', 'LOCALONLY', 'DIALECT', '__glide_vsim_vector'] as $removed) {
+            $this->assertFalse(str_contains($message, $removed));
+        }
+        $message = $sent($hybrid()->vsim('vec', '$q')->filter('@x > 1'));
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '0' 'FILTER' '@x > 1'", $message);
     }
 
     /**

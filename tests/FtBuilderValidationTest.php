@@ -29,7 +29,7 @@ class FtBuilderValidationTest extends TestSuite
         return (new FtHybridBuilder())->index('idx')->search('hello');
     }
 
-    public function testVsimRequiresParamRef(): void
+    public function testVsimStoresParamRefInsteadOfVector(): void
     {
         $options = $this->hybrid()->vsim('vec', '$q')->toArray();
         $this->assertEquals('$q', $options['vsim']['paramRef']);
@@ -145,6 +145,14 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertEquals(
             ['name' => 't', 'type' => 'TEXT', 'weight' => 1.0, 'sortable' => true],
             @(new FtTextField('t'))->weight(1.0)->sortable()->toArray()
+        );
+        $this->assertEquals(
+            ['name' => 't', 'type' => 'TAG', 'sortable' => true],
+            @(new FtTagField('t'))->sortable()->toArray()
+        );
+        $this->assertEquals(
+            ['name' => 'n', 'type' => 'NUMERIC', 'sortable' => true],
+            @(new FtNumericField('n'))->sortable()->toArray()
         );
         $this->assertEquals(['DIALECT', '2'], array_slice(
             @(new FtAggregateBuilder())->index('i')->query('*')->dialect(2)->toArray()['options'],

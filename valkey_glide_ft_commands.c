@@ -384,14 +384,13 @@ int execute_ft_info_command(zval* object, int argc, zval* return_value, zend_cla
     return status;
 }
 
-/* FT.ALIAS* are RediSearch commands that valkey-search does not implement.
+/* valkey-search 1.3 does not implement the FT.ALIAS* commands.
  * TODO(#512): remove the ftAlias*() methods. */
-static int ft_alias_deprecated(void) {
+static void ft_alias_emit_deprecation(void) {
     php_error_docref(NULL,
                      E_DEPRECATED,
                      "This method is deprecated and will be removed in the next major release: "
-                     "valkey-search does not implement the FT.ALIAS* commands");
-    return !EG(exception); /* 0 if the error handler threw */
+                     "valkey-search 1.3 does not implement the FT.ALIAS* commands (see #512)");
 }
 
 /* ====================================================================
@@ -419,8 +418,9 @@ int execute_ft_aliasadd_command(zval* object, int argc, zval* return_value, zend
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
-    if (!ft_alias_deprecated()) {
-        return 0;
+    ft_alias_emit_deprecation();
+    if (EG(exception)) {
+        return 0; /* the error handler threw */
     }
 
     const char* args[] = {alias_name, index_name};
@@ -451,8 +451,9 @@ int execute_ft_aliasdel_command(zval* object, int argc, zval* return_value, zend
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
-    if (!ft_alias_deprecated()) {
-        return 0;
+    ft_alias_emit_deprecation();
+    if (EG(exception)) {
+        return 0; /* the error handler threw */
     }
 
     const char* args[] = {alias_name};
@@ -495,8 +496,9 @@ int execute_ft_aliasupdate_command(zval*             object,
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
-    if (!ft_alias_deprecated()) {
-        return 0;
+    ft_alias_emit_deprecation();
+    if (EG(exception)) {
+        return 0; /* the error handler threw */
     }
 
     const char* args[] = {alias_name, index_name};
@@ -524,8 +526,9 @@ int execute_ft_aliaslist_command(zval* object, int argc, zval* return_value, zen
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
-    if (!ft_alias_deprecated()) {
-        return 0;
+    ft_alias_emit_deprecation();
+    if (EG(exception)) {
+        return 0; /* the error handler threw */
     }
 
     return execute_ft_command_internal(valkey_glide->glide_client,
