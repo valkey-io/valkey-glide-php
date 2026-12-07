@@ -35,7 +35,8 @@ final class ClusterScanCursor
     /**
      * Get the cursor ID string.
      *
-     * @return string The next cursor ID, avaliable after a scan operation
+     * @return string The next cursor ID, available after a scan operation. After a failed scan,
+     *                the cursor of the failed page, so the page can be retried.
      */
     public function getNextCursor(): string
     {

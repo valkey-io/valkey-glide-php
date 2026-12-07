@@ -50,8 +50,12 @@ void free_cluster_scan_cursor_object(zend_object* object) {
     cluster_scan_cursor_object* cursor_obj = CLUSTER_SCAN_CURSOR_GET_OBJECT(object);
 
 
-    /* Call FFI function to clean up Rust-side cursor */
-    remove_cluster_scan_cursor(cursor_obj->cursor_id);
+    /* Clean up the Rust-side cursor, unless a failed scan handed it on as the next cursor
+     * for a retry */
+    if (!cursor_obj->next_cursor_id || !cursor_obj->cursor_id ||
+        strcmp(cursor_obj->next_cursor_id, cursor_obj->cursor_id) != 0) {
+        remove_cluster_scan_cursor(cursor_obj->cursor_id);
+    }
 
     /* Free cursor string */
     if (cursor_obj->cursor_id) {

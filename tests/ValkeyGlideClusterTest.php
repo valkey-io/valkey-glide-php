@@ -2393,6 +2393,54 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertTrue($this->valkey_glide->ping('{key}'));
     }
 
+    /* A page that fails (here on an ACL error, the same path as a request timeout) returns
+     * false, records the error and leaves the cursor of the failed page resumable */
+    public function testScanErrorKeepsCursorResumable()
+    {
+        $user = 'glide_scan_error';
+        $acl = fn (string ...$rules) => $this->valkey_glide->rawCommand('allNodes', 'ACL', 'SETUSER', $user, ...$rules);
+        $acl('reset', 'on', '>pw', '~*', '&*', '+@all');
+
+        $prefix = 'scan-error:' . uniqid() . ':';
+        $expected = [];
+        for ($i = 0; $i < 60; $i++) {
+            $expected[] = $prefix . $i;
+            $this->valkey_glide->set($prefix . $i, 'v');
+        }
+        sort($expected);
+
+        $client = new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: ['username' => $user, 'password' => 'pw'],
+        );
+        try {
+            $cursor = new ClusterScanCursor();
+            $keys = $client->scan($cursor, $prefix . '*', 10);
+            $failedId = $cursor->getNextCursor();
+            $cursor = new ClusterScanCursor($failedId);
+            $this->assertFalse($cursor->isFinished());
+
+            $acl('-scan');
+            $this->assertFalse($client->scan($cursor, $prefix . '*', 10));
+            $this->assertStringContains('no permissions', $client->getLastError());
+            $this->assertEquals($failedId, $cursor->getNextCursor());
+
+            /* Retry the failed page with a new cursor object, as a scan loop does */
+            $acl('+scan');
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            while (!$cursor->isFinished()) {
+                $keys = array_merge($keys, $client->scan($cursor, $prefix . '*', 10));
+                $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            }
+            sort($keys);
+            $this->assertEquals($expected, array_values(array_unique($keys)));
+        } finally {
+            $this->valkey_glide->rawCommand('allNodes', 'ACL', 'DELUSER', $user);
+            $this->valkey_glide->del($expected);
+        }
+    }
+
     protected function scanPages($client, string $pattern, int $count): array
     {
         $pages = [];
