@@ -2153,12 +2153,12 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
             page_cursor = estrdup(cursor_ptr);
         }
 
-        /* On failure cursor_ptr is still the cursor of the failed page, so getNextCursor()
-         * lets the caller retry it instead of reporting the scan as finished */
+        /* On failure cursor_ptr is still the cursor of the failed page, so getNextCursor() lets
+         * the caller retry it. A failed first page gets "", which restarts the scan without
+         * counting as finished like "0" */
         cluster_scan_cursor_object* cursor_obj = CLUSTER_SCAN_CURSOR_ZVAL_GET_OBJECT(z_iter);
-
-        efree(cursor_obj->next_cursor_id);
-        cursor_obj->next_cursor_id = estrdup(cursor_ptr);
+        cluster_scan_cursor_set_id(&cursor_obj->next_cursor_id,
+                                   success || strcmp(cursor_ptr, "0") != 0 ? cursor_ptr : "");
         efree(cursor_ptr);
         return success;
 

@@ -35,8 +35,9 @@ final class ClusterScanCursor
     /**
      * Get the cursor ID string.
      *
-     * @return string The next cursor ID, available after a scan operation. After a failed scan,
-     *                the cursor of the failed page, so the page can be retried.
+     * @return string The cursor for the next page after a scan operation, "0" once the scan is
+     *                complete. After a failed scan, the cursor that repeats the failed page, ""
+     *                if it was the first page.
      */
     public function getNextCursor(): string
     {
@@ -45,7 +46,7 @@ final class ClusterScanCursor
     /**
      * Check if the cursor indicates scan completion.
      *
-     * @return bool True if cursor equals "finished", false otherwise
+     * @return bool True if the cursor is "0" (also the default) or "finished", false otherwise
      */
     public function isFinished(): bool
     {

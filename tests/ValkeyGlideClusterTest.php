@@ -2393,52 +2393,153 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertTrue($this->valkey_glide->ping('{key}'));
     }
 
-    /* A page that fails (here on an ACL error, the same path as a request timeout) returns
-     * false, records the error and leaves the cursor of the failed page resumable */
+    /* A failed page (here on an ACL error) returns false, records the error and hands back a
+     * cursor that repeats the page */
     public function testScanErrorKeepsCursorResumable()
     {
         $user = 'glide_scan_error';
         $acl = fn (string ...$rules) => $this->valkey_glide->rawCommand('allNodes', 'ACL', 'SETUSER', $user, ...$rules);
         $acl('reset', 'on', '>pw', '~*', '&*', '+@all');
-
-        $prefix = 'scan-error:' . uniqid() . ':';
-        $expected = [];
-        for ($i = 0; $i < 60; $i++) {
-            $expected[] = $prefix . $i;
-            $this->valkey_glide->set($prefix . $i, 'v');
-        }
-        sort($expected);
-
+        [$pattern, $expected] = $this->createScanKeys();
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
             credentials: ['username' => $user, 'password' => 'pw'],
         );
+        $withoutScan = function (callable $scan) use ($acl) {
+            $acl('-scan');
+            try {
+                return $scan();
+            } finally {
+                $acl('+scan');
+            }
+        };
         try {
+            /* A failed first page hands back "", which is not finished */
             $cursor = new ClusterScanCursor();
-            $keys = $client->scan($cursor, $prefix . '*', 10);
-            $failedId = $cursor->getNextCursor();
-            $cursor = new ClusterScanCursor($failedId);
+            $this->assertFalse($withoutScan(fn () => $client->scan($cursor, $pattern, 10)));
+            $this->assertEquals('', $cursor->getNextCursor());
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
             $this->assertFalse($cursor->isFinished());
 
-            $acl('-scan');
-            $this->assertFalse($client->scan($cursor, $prefix . '*', 10));
-            $this->assertStringContains('no permissions', $client->getLastError());
-            $this->assertEquals($failedId, $cursor->getNextCursor());
+            $this->checkScanRetriesFailedPage($client, $cursor, $pattern, $expected, $withoutScan, 'no permissions');
 
-            /* Retry the failed page with a new cursor object, as a scan loop does */
-            $acl('+scan');
-            $cursor = new ClusterScanCursor($cursor->getNextCursor());
-            while (!$cursor->isFinished()) {
-                $keys = array_merge($keys, $client->scan($cursor, $prefix . '*', 10));
-                $cursor = new ClusterScanCursor($cursor->getNextCursor());
-            }
-            sort($keys);
-            $this->assertEquals($expected, array_values(array_unique($keys)));
+            /* Freeing a failed cursor without building a retry cursor from it removes its scan state */
+            $cursor = new ClusterScanCursor();
+            $client->scan($cursor, $pattern, 10);
+            $id = $cursor->getNextCursor();
+            $cursor = new ClusterScanCursor($id);
+            $this->assertFalse($withoutScan(fn () => $client->scan($cursor, $pattern, 10)));
+            unset($cursor);
+            $this->assertFalse($client->scan(new ClusterScanCursor($id), $pattern, 10));
+            $this->assertStringContains('does not exist', $client->getLastError());
         } finally {
             $this->valkey_glide->rawCommand('allNodes', 'ACL', 'DELUSER', $user);
             $this->valkey_glide->del($expected);
         }
+    }
+
+    /* A page that times out returns false, records the timeout and hands back a cursor that
+     * repeats the page */
+    public function testScanTimeoutKeepsCursorResumable()
+    {
+        $pids = $this->localPrimaryPids();
+        if ($pids === null) {
+            $this->markTestSkipped('Needs the cluster primaries to run on this host');
+            return;
+        }
+        [$pattern, $expected] = $this->createScanKeys();
+        $client = new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            request_timeout: 1000,
+        );
+        try {
+            /* Control: the same scan without a delay */
+            $this->assertEquals($expected, array_values(array_unique($this->scanAllKeys($client, $pattern))));
+            $this->assertNull($client->getLastError());
+
+            /* Stopped primaries can't reply, so the page times out. A signalled process stops
+             * asynchronously, so wait until ps reports each one as stopped. */
+            $stopped = function (callable $scan) use ($pids) {
+                exec('kill -STOP ' . implode(' ', $pids), $output, $status);
+                try {
+                    while ($status === 0 && array_filter($pids, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'))) {
+                        usleep(1000);
+                    }
+                    return $scan();
+                } finally {
+                    exec('kill -CONT ' . implode(' ', $pids));
+                }
+            };
+            $this->checkScanRetriesFailedPage($client, new ClusterScanCursor(), $pattern, $expected, $stopped, 'timed out');
+        } finally {
+            $this->valkey_glide->del($expected);
+        }
+    }
+
+    /* Create keys under a unique prefix, returning a pattern matching them and the sorted keys */
+    protected function createScanKeys(): array
+    {
+        $prefix = 'scan-failure:' . uniqid() . ':';
+        $keys = [];
+        for ($i = 0; $i < 60; $i++) {
+            $keys[] = $prefix . $i;
+            $this->valkey_glide->set($prefix . $i, 'v');
+        }
+        sort($keys);
+        return [$prefix . '*', $keys];
+    }
+
+    /* Scan a page from $cursor, make $failPage run the next one so it fails, then retry that
+     * page from getNextCursor() and check the scan returns every key */
+    protected function checkScanRetriesFailedPage(
+        ValkeyGlideCluster $client,
+        ClusterScanCursor $cursor,
+        string $pattern,
+        array $expected,
+        callable $failPage,
+        string $error
+    ): void {
+        $keys = $client->scan($cursor, $pattern, 10);
+        $failedId = $cursor->getNextCursor();
+        $cursor = new ClusterScanCursor($failedId);
+        $this->assertFalse($cursor->isFinished());
+
+        $client->clearLastError();
+        $this->assertFalse($failPage(fn () => $client->scan($cursor, $pattern, 10)));
+        $this->assertStringContains($error, $client->getLastError());
+        $this->assertEquals($failedId, $cursor->getNextCursor());
+
+        $cursor = new ClusterScanCursor($cursor->getNextCursor());
+        while (!$cursor->isFinished()) {
+            $keys = array_merge($keys, $client->scan($cursor, $pattern, 10));
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
+        }
+        sort($keys);
+        $this->assertEquals($expected, array_values(array_unique($keys)));
+    }
+
+    /* Process ids of the cluster primaries, or null unless ps shows each as a server process on
+     * this host listening on the primary's port */
+    protected function localPrimaryPids(): ?array
+    {
+        if (!function_exists('exec')) {
+            return null;
+        }
+        $pids = [];
+        foreach ($this->valkey_glide->info('allPrimaries', 'server') as $node) {
+            if (!isset($node['process_id'])) {
+                continue;
+            }
+            $command = (string) exec('ps -o command= -p ' . (int) $node['process_id']);
+            if (!str_contains($command, '-server') || !str_contains($command, ':' . $node['tcp_port'])) {
+                return null;
+            }
+            $pids[] = (int) $node['process_id'];
+        }
+        return $pids ?: null;
     }
 
     protected function scanPages($client, string $pattern, int $count): array

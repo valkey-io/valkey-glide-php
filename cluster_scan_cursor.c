@@ -26,6 +26,54 @@ zend_object_handlers cluster_scan_cursor_object_handlers;
 /* Constants */
 static const char* FINISHED_SCAN_CURSOR = "finished";
 
+/* Number of cursor fields (cursor_id or next_cursor_id of any ClusterScanCursor) holding each
+ * scan state id. The core keeps scan state in a process-wide table, so it is removed once no
+ * field holds its id. This keeps the state of a failed page for a retry cursor built from
+ * getNextCursor(), and removes it when the scan is abandoned. Persistent memory, as objects can
+ * be freed after the extension's request shutdown. */
+ZEND_TLS HashTable* scan_state_refs = NULL;
+
+/* The core stores no state for the start ("0" or "") or the end of a scan */
+static bool is_scan_state_id(const char* id) {
+    return id && *id && strcmp(id, "0") != 0 && strcmp(id, FINISHED_SCAN_CURSOR) != 0;
+}
+
+void cluster_scan_cursor_set_id(char** field, const char* id) {
+    char* new_id = id ? estrdup(id) : NULL;
+
+    if (is_scan_state_id(new_id)) {
+        if (!scan_state_refs) {
+            scan_state_refs = pemalloc(sizeof(HashTable), 1);
+            zend_hash_init(scan_state_refs, 8, NULL, NULL, 1);
+        }
+        zval* refs = zend_hash_str_find(scan_state_refs, new_id, strlen(new_id));
+        if (refs) {
+            Z_LVAL_P(refs)++;
+        } else {
+            zval one;
+            ZVAL_LONG(&one, 1);
+            zend_hash_str_add_new(scan_state_refs, new_id, strlen(new_id), &one);
+        }
+    }
+    /* Every state id in a field was counted when it was set, so its entry exists */
+    if (is_scan_state_id(*field)) {
+        zval* refs = zend_hash_str_find(scan_state_refs, *field, strlen(*field));
+        if (--Z_LVAL_P(refs) == 0) {
+            zend_hash_str_del(scan_state_refs, *field, strlen(*field));
+            remove_cluster_scan_cursor(*field);
+            if (zend_hash_num_elements(scan_state_refs) == 0) {
+                zend_hash_destroy(scan_state_refs);
+                pefree(scan_state_refs, 1);
+                scan_state_refs = NULL;
+            }
+        }
+    }
+    if (*field) {
+        efree(*field);
+    }
+    *field = new_id;
+}
+
 /* Object creation and destruction */
 zend_object* create_cluster_scan_cursor_object(zend_class_entry* ce) {
     cluster_scan_cursor_object* cursor_obj =
@@ -50,24 +98,8 @@ void free_cluster_scan_cursor_object(zend_object* object) {
     cluster_scan_cursor_object* cursor_obj = CLUSTER_SCAN_CURSOR_GET_OBJECT(object);
 
 
-    /* Clean up the Rust-side cursor, unless a failed scan handed it on as the next cursor
-     * for a retry */
-    if (!cursor_obj->next_cursor_id || !cursor_obj->cursor_id ||
-        strcmp(cursor_obj->next_cursor_id, cursor_obj->cursor_id) != 0) {
-        remove_cluster_scan_cursor(cursor_obj->cursor_id);
-    }
-
-    /* Free cursor string */
-    if (cursor_obj->cursor_id) {
-        efree(cursor_obj->cursor_id);
-        cursor_obj->cursor_id = NULL;
-    }
-
-    /* Free cursor string */
-    if (cursor_obj->next_cursor_id) {
-        efree(cursor_obj->next_cursor_id);
-        cursor_obj->next_cursor_id = NULL;
-    }
+    cluster_scan_cursor_set_id(&cursor_obj->cursor_id, NULL);
+    cluster_scan_cursor_set_id(&cursor_obj->next_cursor_id, NULL);
 
     /* Clean up the standard object */
     zend_object_std_dtor(&cursor_obj->std);
@@ -91,13 +123,10 @@ PHP_METHOD(ClusterScanCursor, __construct) {
 
     cursor_obj = CLUSTER_SCAN_CURSOR_ZVAL_GET_OBJECT(getThis());
 
-    /* Set cursor ID - default to "0" if not provided or NULL */
-    if (cursor_id && cursor_id_len > 0) {
-        cursor_obj->cursor_id = estrndup(cursor_id, cursor_id_len);
-    } else {
-        cursor_obj->cursor_id = estrdup("0");
-    }
-    cursor_obj->next_cursor_id = NULL; /* Initialize next_cursor_id to NULL */
+    /* Default to "0", a new scan. "" (a failed first page's next cursor) also starts a new scan,
+     * but does not count as finished. */
+    cluster_scan_cursor_set_id(&cursor_obj->cursor_id, cursor_id ? cursor_id : "0");
+    cluster_scan_cursor_set_id(&cursor_obj->next_cursor_id, NULL);
 }
 
 /**
