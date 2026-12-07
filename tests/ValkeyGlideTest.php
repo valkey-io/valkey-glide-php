@@ -6079,33 +6079,16 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
      */
     public function testFtHybridArgumentsSent()
     {
-        foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
-            require_once $file;
-        }
-        try {
-            $this->valkey_glide->ftList();
-            throw new TestSkippedException('The server has the search module');
-        } catch (ValkeyGlideException $e) {
-            // no search module: expected
-        }
-        $sent = function (\ValkeyGlide\Search\FtHybridBuilder $builder): string {
-            try {
-                $this->valkey_glide->ftHybrid($builder);
-            } catch (ValkeyGlideException $e) {
-                return $e->getMessage();
-            }
-            return '';
-        };
         $hybrid = fn () => (new \ValkeyGlide\Search\FtHybridBuilder())->index('i')->search('hello');
-        $message = $sent(
-            $hybrid()->vsim('vec', '$q', k: 5)->params(['q' => 'abc'])
-        );
-        $this->assertStringContains("'SEARCH' 'hello' 'VSIM' '@vec' '\$q' 'KNN' '2' 'K' '5' 'PARAMS' '2' 'q' 'abc'", $message);
+        $sent = $this->ftArgumentsSent([
+            fn () => $this->valkey_glide->ftHybrid($hybrid()->vsim('vec', '$q', k: 5)->params(['q' => 'abc'])),
+            fn () => $this->valkey_glide->ftHybrid($hybrid()->vsim('vec', '$q')->filter('@x > 1')),
+        ]);
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'KNN' '2' 'K' '5' 'PARAMS' '2' 'q' 'abc'", $sent);
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '0' 'FILTER' '@x > 1'", $sent);
         foreach (['SCORER', 'LOCALONLY', 'DIALECT', '__glide_vsim_vector'] as $removed) {
-            $this->assertFalse(str_contains($message, $removed));
+            $this->assertFalse(str_contains($sent, $removed));
         }
-        $message = $sent($hybrid()->vsim('vec', '$q')->filter('@x > 1'));
-        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '0' 'FILTER' '@x > 1'", $message);
     }
 
     /**
@@ -12822,32 +12805,19 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
     }
 
     /**
-     * Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float
-     * argument. Without the search module the server's "unknown command" error echoes the
-     * arguments it received, so this runs on plain servers; with the module the test is skipped.
+     * Run FT.* commands and return the arguments the server received. Without the search module
+     * the server's "unknown command" error echoes them, so this runs on plain servers; with the
+     * module the test is skipped. ftList() runs first: on a server with the module it succeeds, so
+     * the test is skipped before ftCreate() creates an index.
+     *
+     * @param callable[] $commands
      */
-    private function assertFtFloatSent(string $text, float $value): void
+    private function ftArgumentsSent(array $commands): string
     {
         foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
             require_once $file;
         }
-        /* ftList() first: on a server with the module it succeeds, so the test is skipped before
-         * ftCreate() creates an index */
-        $commands = [
-            fn () => $this->valkey_glide->ftList(),
-            fn () => $this->valkey_glide->ftCreate(
-                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
-                    ->addField($this->callCollectingDeprecations(
-                        fn () => (new \ValkeyGlide\Search\FtTextField('t'))->weight($value)
-                    )[0])
-            ),
-            fn () => $this->valkey_glide->ftSearch(
-                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
-            ),
-            fn () => $this->valkey_glide->ftAggregate(
-                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
-            ),
-        ];
+        array_unshift($commands, fn () => $this->valkey_glide->ftList());
         $sent = '';
         foreach ($commands as $command) {
             try {
@@ -12861,6 +12831,26 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             }
             throw new TestSkippedException('The server has the search module');
         }
+        return $sent;
+    }
+
+    /** Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float argument. */
+    private function assertFtFloatSent(string $text, float $value): void
+    {
+        $sent = $this->ftArgumentsSent([
+            fn () => $this->valkey_glide->ftCreate(
+                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
+                    ->addField($this->callCollectingDeprecations(
+                        fn () => (new \ValkeyGlide\Search\FtTextField('t'))->weight($value)
+                    )[0])
+            ),
+            fn () => $this->valkey_glide->ftSearch(
+                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
+            ),
+            fn () => $this->valkey_glide->ftAggregate(
+                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
+            ),
+        ]);
         foreach (['SCORE', 'WEIGHT', 'r', 'p'] as $name) {
             $this->assertStringContains("'$name' '$text'", $sent);
         }
