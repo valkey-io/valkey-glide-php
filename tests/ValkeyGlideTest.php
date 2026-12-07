@@ -6071,6 +6071,27 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
     }
 
+    /** The notice is emitted before argument and client validation, so these calls still get it. */
+    public function testFtAliasDeprecationNoticeBeforeValidation()
+    {
+        $cases = [
+            'invalid arguments' => fn() => $this->valkey_glide->ftAliasAdd(),
+            'unconnected client' => fn() => (new ValkeyGlide())->ftAliasList(),
+        ];
+        foreach ($cases as $case) {
+            [$failed, $msgs] = $this->callCollectingDeprecations(function () use ($case) {
+                try {
+                    return $case() === false; // an unconnected client returns false
+                } catch (Throwable $e) {
+                    return true; // invalid arguments throw
+                }
+            });
+            $this->assertTrue($failed);
+            $this->assertCount(1, $msgs);
+            $this->assertStringContains('This method is deprecated', $msgs[0]);
+        }
+    }
+
     /**
      * ftHybrid() sends the VSIM vector as the caller's "$name" reference and
      * writes PARAMS (even PARAMS 0) before a leading pipeline FILTER, so the
