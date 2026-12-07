@@ -547,7 +547,7 @@ class ValkeyGlideMonitorTest extends ValkeyGlideBaseTest
             $sync_file,
             $result_file,
             $marker,
-            10  // max_lines = 10 (short to ensure it exits quickly)
+            100  // MONITOR shows every client's commands; leave room for other traffic before the marker.
         );
 
         $proc = proc_open(

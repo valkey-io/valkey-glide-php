@@ -174,7 +174,7 @@ runs:
         echo "=== Validating package.xml ==="
         if ! command -v xmllint >/dev/null 2>&1; then
           echo "Installing xmllint..."
-          sudo apt-get update && sudo apt-get install -y libxml2-utils
+          "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh" && sudo apt-get install -y libxml2-utils
         fi
         xmllint --noout package.xml || exit 1
 
