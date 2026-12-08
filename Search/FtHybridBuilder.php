@@ -101,8 +101,6 @@ class FtHybridBuilder
      *                                   column name.
      * @param array|null   $filter      A pre-filter built with
      *                                   vsimFilter().
-     *
-     * @throws \ValkeyGlideException if `$vectorParam` does not start with `$`.
      */
     public function vsim(
         string $vectorField,
@@ -112,9 +110,6 @@ class FtHybridBuilder
         ?string $yieldScoreAs = null,
         ?array $filter = null
     ): self {
-        if (!str_starts_with($vectorParam, '$')) {
-            throw new \ValkeyGlideException("FtHybridBuilder::vsim: vectorParam must start with '$'");
-        }
         $this->vsimVectorField = $vectorField;
         $this->vsimVectorParam = $vectorParam;
         $this->vsimK = $k;

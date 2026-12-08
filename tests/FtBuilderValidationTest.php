@@ -36,15 +36,6 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertEquals('$q', $options['vsim']['vectorParam']);
     }
 
-    public function testVsimVectorParamMustStartWithDollar(): void
-    {
-        $this->assertThrowsMatch(
-            null,
-            fn() => $this->hybrid()->vsim('vec', 'q'),
-            "/vectorParam must start with '\\$'/"
-        );
-    }
-
     public function testHybridKeepsParamsOutOfClauseTokens(): void
     {
         $options = $this->hybrid()
