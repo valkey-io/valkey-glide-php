@@ -184,6 +184,33 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertTrue(FtReducer::firstValue('@x') instanceof FtReducer);
     }
 
+    public function testCountDistinctishAndQuantileTokens(): void
+    {
+        $this->assertEquals(
+            ['COUNT_DISTINCTISH', '1', '@x', 'AS', 'n'],
+            FtReducer::countDistinctish('@x')->as('n')->toTokens()
+        );
+        $this->assertEquals(['QUANTILE', '2', '@x', '0.5'], FtReducer::quantile('@x', 0.5)->toTokens());
+        $this->assertEquals(['QUANTILE', '2', '@x', '0'], FtReducer::quantile('@x', 0)->toTokens());
+        $this->assertEquals(['QUANTILE', '2', '@x', '1'], FtReducer::quantile('@x', 1)->toTokens());
+        $this->assertEquals(['QUANTILE', '2', '@x', '0.0000001'], FtReducer::quantile('@x', 1.0e-7)->toTokens());
+        $this->assertEquals(
+            ['QUANTILE', '2', '@x', '0.99', 'AS', 'p99'],
+            FtReducer::quantile('@x', 0.99)->as('p99')->toTokens()
+        );
+    }
+
+    public function testQuantileMustBeBetweenZeroAndOne(): void
+    {
+        foreach ([-0.1, 1.1, 2, NAN, INF] as $bad) {
+            $this->assertThrowsMatch(
+                null,
+                fn() => FtReducer::quantile('@x', $bad),
+                '/quantile must be between 0 and 1/'
+            );
+        }
+    }
+
     /**
      * FtAggregateBuilder and FtHybridBuilder share their pipeline clause
      * methods (FtPipelineClauses); both must emit the same tokens in the

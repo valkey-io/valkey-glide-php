@@ -16,6 +16,8 @@ namespace ValkeyGlide\Search;
  *   FtReducer::min('@price')->as('cheapest')
  *   FtReducer::max('@price')->as('priciest')
  *   FtReducer::countDistinct('@category')->as('num_categories')
+ *   FtReducer::countDistinctish('@category')->as('approx_categories')
+ *   FtReducer::quantile('@price', 0.5)->as('median_price')
  *
  * @see FtAggregateBuilder::groupBy()
  */
@@ -41,6 +43,30 @@ class FtReducer
     public static function countDistinct(string $property): self
     {
         return new self('COUNT_DISTINCT', [$property]);
+    }
+
+    /**
+     * COUNT_DISTINCTISH — approximate count of distinct values of a
+     * property, cheaper than COUNT_DISTINCT on high-cardinality input.
+     */
+    public static function countDistinctish(string $property): self
+    {
+        return new self('COUNT_DISTINCTISH', [$property]);
+    }
+
+    /**
+     * QUANTILE — value of `$property` at the given quantile of the group.
+     * `$quantile` must be between 0 and 1 inclusive (0.5 is the median).
+     *
+     * @throws \ValkeyGlideException if `$quantile` is outside 0 to 1.
+     */
+    public static function quantile(string $property, int|float $quantile): self
+    {
+        if (!($quantile >= 0 && $quantile <= 1)) {
+            throw new \ValkeyGlideException('FtReducer::quantile: quantile must be between 0 and 1');
+        }
+        $token = rtrim(rtrim(sprintf('%.15F', $quantile), '0'), '.');
+        return new self('QUANTILE', [$property, $token]);
     }
 
     /** SUM — sum values of a property. */
