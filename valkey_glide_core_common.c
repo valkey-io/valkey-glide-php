@@ -1395,6 +1395,50 @@ int parse_core_options(zval* options, core_options_t* opts) {
     return 1;
 }
 
+/* SET flags (numeric keys) and keyed options that parse_set_options() handles */
+static int is_set_flag(const char* name) {
+    return strcasecmp(name, "NX") == 0 || strcasecmp(name, "XX") == 0 ||
+           strcasecmp(name, "GET") == 0 || strcasecmp(name, "KEEPTTL") == 0;
+}
+
+static int is_set_keyed_option(const char* name) {
+    return strcasecmp(name, "EX") == 0 || strcasecmp(name, "PX") == 0 ||
+           strcasecmp(name, "EXAT") == 0 || strcasecmp(name, "PXAT") == 0 ||
+           strcasecmp(name, "IFEQ") == 0 || strcasecmp(name, "IFNE") == 0;
+}
+
+/**
+ * Warn that each unknown SET option is ignored. This runs user error handlers, so it must
+ * run before any option value is saved. Returns 0 if an error handler threw.
+ * TODO(#504): reject unknown options instead.
+ */
+static int deprecate_unknown_set_options(HashTable* options_ht) {
+    zend_string* option_key;
+    zval*        z_option;
+
+    ZEND_HASH_FOREACH_STR_KEY_VAL(options_ht, option_key, z_option) {
+        const char* name = NULL;
+
+        ZVAL_DEREF(z_option);
+        if (option_key) {
+            name = is_set_keyed_option(ZSTR_VAL(option_key)) ? NULL : ZSTR_VAL(option_key);
+        } else if (Z_TYPE_P(z_option) == IS_STRING && !is_set_flag(Z_STRVAL_P(z_option))) {
+            /* Non-string entries such as null are ignored without a notice */
+            name = Z_STRVAL_P(z_option);
+        }
+        if (name) {
+            php_error_docref(
+                NULL, E_DEPRECATED, "Unknown option '%s' is deprecated and ignored", name);
+            if (EG(exception)) {
+                return 0;
+            }
+        }
+    }
+    ZEND_HASH_FOREACH_END();
+
+    return 1;
+}
+
 /**
  * Parse SET command specific options
  */
@@ -1414,6 +1458,11 @@ int parse_set_options(zval* options, core_options_t* opts) {
     zval*        z_option;
     zend_string* option_key;
     zend_ulong   num_key;
+
+    /* Notices first: no PHP code runs after this, so the values saved below stay valid */
+    if (!deprecate_unknown_set_options(options_ht)) {
+        return 0;
+    }
 
     /* Iterate through all options */
     ZEND_HASH_FOREACH_KEY_VAL(options_ht, num_key, option_key, z_option) {
@@ -1443,7 +1492,9 @@ int parse_set_options(zval* options, core_options_t* opts) {
                 else if (strcasecmp(opt, "KEEPTTL") == 0) {
                     opts->keep_ttl = 1;
                 }
+                /* Unknown flags are ignored (see deprecate_unknown_set_options()) */
             }
+            /* Non-string entries such as null are ignored */
         } else {
             /* Handle string keys - these are options with values */
             char* opt = ZSTR_VAL(option_key);
@@ -1521,7 +1572,7 @@ int parse_set_options(zval* options, core_options_t* opts) {
                     return 0;
                 }
             }
-            /* IFEQ / IFNE options */
+            /* IFEQ / IFNE options; unknown keys are ignored */
             else if (parse_value_condition_option(opt, strlen(opt), z_option, opts) == 0) {
                 return 0;
             }

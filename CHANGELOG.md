@@ -21,6 +21,7 @@ Release notes are published on [GitHub Releases](https://github.com/valkey-io/va
 
 ### Deprecated
 
+* Option keys and flags that `set()` doesn't recognize are deprecated and emit `E_DEPRECATED`; they are still ignored. A typo such as `['NXX']` writes the key without the intended condition, and `['KEEPTTL' => true]` clears the TTL: pass `KEEPTTL` as a flag, `['KEEPTTL']`. Non-string entries such as `null` are ignored without a notice ([#504](https://github.com/valkey-io/valkey-glide-php/issues/504))
 * `FtAggregateBuilder::load()` with an entry that is neither a string nor a `LoadField` is deprecated and emits `E_USER_DEPRECATED`; the entry is still sent as given ([#423](https://github.com/valkey-io/valkey-glide-php/pull/423))
 * The `hSetEx($key, $seconds, $mode, $field, $value, ...$fields_and_vals)` form and `hPSetEx()` are deprecated and emit `E_DEPRECATED` on every call. They keep their behavior and gain no new options. Use the PHPRedis form `hSetEx($key, [$field => $value, ...], ['EX' => $seconds])`, or `['PX' => $ms]` instead of `hPSetEx`. A `$mode` of `'NX'`/`'XX'` (a field condition) becomes `'FNX'`/`'FXX'` in the new `$expiry` array; plain `'NX'`/`'XX'` there is the key condition ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
 
