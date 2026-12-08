@@ -2449,33 +2449,56 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             return;
         }
         [$pattern, $expected] = $this->createScanKeys();
-        $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
-            use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
-            request_timeout: 1000,
-        );
+        $client = $this->newClientForStoppedPrimaries();
         try {
             /* Control: the same scan without a delay */
             $this->assertEquals($expected, array_values(array_unique($this->scanAllKeys($client, $pattern))));
             $this->assertNull($client->getLastError());
 
-            /* Stopped primaries can't reply, so the page times out. A signalled process stops
-             * asynchronously, so wait until ps reports each one as stopped. */
-            $stopped = function (callable $scan) use ($pids) {
-                exec('kill -STOP ' . implode(' ', $pids), $output, $status);
-                try {
-                    while ($status === 0 && array_filter($pids, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'))) {
-                        usleep(1000);
-                    }
-                    return $scan();
-                } finally {
-                    exec('kill -CONT ' . implode(' ', $pids));
-                }
-            };
+            /* Stopped primaries can't reply, so the page times out */
+            $stopped = fn (callable $scan) => $this->whileStopped($pids, $scan);
             $this->checkScanRetriesFailedPage($client, new ClusterScanCursor(), $pattern, $expected, $stopped, 'timed out');
         } finally {
             $this->valkey_glide->del($expected);
+        }
+    }
+
+    /* With SCAN_RETRY, a failed round after an empty one hands back the cursor of the failed round */
+    public function testScanRetryFailureKeepsCursorResumable()
+    {
+        $pids = $this->localPrimaryPids();
+        if ($pids === null) {
+            $this->markTestSkipped('Needs the cluster primaries to run on this host');
+            return;
+        }
+        $client = $this->newClientForStoppedPrimaries();
+        $client->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_RETRY);
+
+        /* A scan starts on the owner of slot 0 ({06S} hashes to it). Its keys need several SCAN
+         * calls, so with a pattern matching none of them the first rounds are empty, and with every
+         * other primary stopped, the round that moves on to the next primary times out. */
+        $keys = [];
+        for ($i = 0; $i < 100; $i++) {
+            $keys[] = '{06S}' . uniqid() . ":$i";
+        }
+        $this->valkey_glide->mset(array_fill_keys($keys, 'v'));
+        foreach ($this->valkey_glide->rawCommand('randomNode', 'CLUSTER', 'SLOTS') as $range) {
+            if ($range[0] === 0) {
+                unset($pids[$range[2][1]]);
+            }
+        }
+        $pattern = uniqid('scan-retry-none:') . '*';
+        try {
+            $cursor = new ClusterScanCursor();
+            $this->assertFalse($this->whileStopped($pids, fn () => $client->scan($cursor, $pattern, 10)));
+            $this->assertStringContains('timed out', $client->getLastError());
+            $next = $cursor->getNextCursor();
+            $this->assertFalse(in_array($next, ['0', ''], true));
+
+            /* The scan state of the failed round is kept, so the scan resumes from it */
+            $this->assertEquals([], $client->scan(new ClusterScanCursor($next), $pattern, 10));
+        } finally {
+            $this->valkey_glide->del($keys);
         }
     }
 
@@ -2521,8 +2544,8 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertEquals($expected, array_values(array_unique($keys)));
     }
 
-    /* Process ids of the cluster primaries, or null unless ps shows each as a server process on
-     * this host listening on the primary's port */
+    /* Process ids of the cluster primaries by port, or null unless ps shows each as a server
+     * process on this host listening on that port */
     protected function localPrimaryPids(): ?array
     {
         if (!function_exists('exec')) {
@@ -2537,9 +2560,42 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             if (!str_contains($command, '-server') || !str_contains($command, ':' . $node['tcp_port'])) {
                 return null;
             }
-            $pids[] = (int) $node['process_id'];
+            $pids[(int) $node['tcp_port']] = (int) $node['process_id'];
         }
         return $pids ?: null;
+    }
+
+    /* A client whose requests to a stopped primary time out after a second. Periodic topology
+     * checks are off, so no background request reaches the stopped primaries. */
+    protected function newClientForStoppedPrimaries(): ValkeyGlideCluster
+    {
+        return new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            request_timeout: 1000,
+            periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        );
+    }
+
+    /* Run $fn while the processes are stopped with SIGSTOP, then resume them. A signalled process
+     * stops asynchronously, so wait until ps reports each one as stopped. If one is not stopped
+     * within a second, fail without running $fn and return null. */
+    protected function whileStopped(array $pids, callable $fn): mixed
+    {
+        $list = implode(' ', $pids);
+        exec("kill -STOP $list", $output, $status);
+        try {
+            $deadline = hrtime(true) + 1_000_000_000;
+            $running = $pids;
+            while ($status === 0 && $running && hrtime(true) < $deadline) {
+                usleep(1000);
+                $running = array_filter($running, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'));
+            }
+            return $this->assertEquals([], $running) ? $fn() : null;
+        } finally {
+            exec("kill -CONT $list");
+        }
     }
 
     protected function scanPages($client, string $pattern, int $count): array
