@@ -194,6 +194,8 @@ class FtBuilderValidationTest extends TestSuite
         $this->assertEquals(['QUANTILE', '2', '@x', '0'], FtReducer::quantile('@x', 0)->toTokens());
         $this->assertEquals(['QUANTILE', '2', '@x', '1'], FtReducer::quantile('@x', 1)->toTokens());
         $this->assertEquals(['QUANTILE', '2', '@x', '0.0000001'], FtReducer::quantile('@x', 1.0e-7)->toTokens());
+        $this->assertEquals(['QUANTILE', '2', '@x', '0.0000000000000001'], FtReducer::quantile('@x', 1.0e-16)->toTokens());
+        $this->assertEquals(['QUANTILE', '2', '@x', '0.9999999999999999'], FtReducer::quantile('@x', 0.9999999999999999)->toTokens());
         $this->assertEquals(
             ['QUANTILE', '2', '@x', '0.99', 'AS', 'p99'],
             FtReducer::quantile('@x', 0.99)->as('p99')->toTokens()

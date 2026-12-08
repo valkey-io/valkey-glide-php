@@ -65,8 +65,32 @@ class FtReducer
         if (!($quantile >= 0 && $quantile <= 1)) {
             throw new \ValkeyGlideException('FtReducer::quantile: quantile must be between 0 and 1');
         }
-        $token = rtrim(rtrim(sprintf('%.15F', $quantile), '0'), '.');
-        return new self('QUANTILE', [$property, $token]);
+        return new self('QUANTILE', [$property, self::plainDecimal((float) $quantile)]);
+    }
+
+    /**
+     * Shortest plain-decimal string (no exponent) that parses back to `$value`.
+     * `$value` must be finite and in 0 to 1.
+     */
+    private static function plainDecimal(float $value): string
+    {
+        if ($value === 0.0) {
+            return '0';
+        }
+        for ($digits = 0; $digits <= 16; $digits++) {
+            $sci = sprintf('%.' . $digits . 'e', $value);
+            if ((float) $sci === $value) {
+                break;
+            }
+        }
+        [$mantissa, $exponent] = explode('e', $sci);
+        $exponent = (int) $exponent;
+        $digitString = str_replace('.', '', $mantissa);
+        // The first digit sits at 10^$exponent; $exponent is 0 only for 1.
+        if ($exponent >= 0) {
+            return str_pad($digitString, $exponent + 1, '0');
+        }
+        return '0.' . str_repeat('0', -$exponent - 1) . $digitString;
     }
 
     /** SUM — sum values of a property. */
