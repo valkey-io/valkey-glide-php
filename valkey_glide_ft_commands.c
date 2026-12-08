@@ -388,16 +388,15 @@ int execute_ft_info_command(zval* object, int argc, zval* return_value, zend_cla
  * ftAlias*() entry point, so every call gets the notice, even one with invalid arguments or a
  * closed client. Returns 0 from the caller if the error handler threw.
  * TODO(#512): remove the ftAlias*() methods. */
-#define FT_ALIAS_DEPRECATION_NOTICE()                                                       \
-    do {                                                                                    \
-        php_error_docref(NULL,                                                              \
-                         E_DEPRECATED,                                                      \
-                         "This method is deprecated and will be removed in the next major " \
-                         "release: valkey-search 1.3 does not implement the FT.ALIAS* "     \
-                         "commands (see #512)");                                            \
-        if (EG(exception)) {                                                                \
-            return 0;                                                                       \
-        }                                                                                   \
+#define FT_ALIAS_DEPRECATION_NOTICE()                                             \
+    do {                                                                          \
+        php_error_docref(NULL,                                                    \
+                         E_DEPRECATED,                                            \
+                         "This method is deprecated: valkey-search 1.3 does not " \
+                         "implement the FT.ALIAS* commands");                     \
+        if (EG(exception)) {                                                      \
+            return 0;                                                             \
+        }                                                                         \
     } while (0)
 
 /* ====================================================================

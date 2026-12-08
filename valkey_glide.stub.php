@@ -5733,9 +5733,8 @@ class ValkeyGlide
     /**
      * Add an alias to an existing index.
      *
-     * ftAliasAdd() is deprecated and will be removed in the next major release: valkey-search 1.3
-     * does not implement the FT.ALIAS* commands, so the server rejects them.
-     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasAdd() is deprecated: valkey-search 1.3 does not implement the FT.ALIAS* commands, so the
+     * server rejects them. The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * @param string $alias The alias name to add.
      * @param string $index The index to associate the alias with.
@@ -5749,9 +5748,8 @@ class ValkeyGlide
     /**
      * Remove an alias from an index.
      *
-     * ftAliasDel() is deprecated and will be removed in the next major release: valkey-search 1.3
-     * does not implement the FT.ALIAS* commands, so the server rejects them.
-     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasDel() is deprecated: valkey-search 1.3 does not implement the FT.ALIAS* commands, so the
+     * server rejects them. The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * @param string $alias The alias name to remove.
      *
@@ -5764,9 +5762,8 @@ class ValkeyGlide
     /**
      * Update an existing alias to point to a different index.
      *
-     * ftAliasUpdate() is deprecated and will be removed in the next major release: valkey-search 1.3
-     * does not implement the FT.ALIAS* commands, so the server rejects them.
-     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasUpdate() is deprecated: valkey-search 1.3 does not implement the FT.ALIAS* commands, so the
+     * server rejects them. The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * @param string $alias The alias name to update.
      * @param string $index The new index to associate the alias with.
@@ -5780,9 +5777,8 @@ class ValkeyGlide
     /**
      * Return a map of all aliases to their associated index names.
      *
-     * ftAliasList() is deprecated and will be removed in the next major release: valkey-search 1.3
-     * does not implement the FT.ALIAS* commands, so the server rejects them.
-     * The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasList() is deprecated: valkey-search 1.3 does not implement the FT.ALIAS* commands, so the
+     * server rejects them. The call emits E_DEPRECATED. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * @return ValkeyGlide|array|false Associative array of alias => index, or false on failure.
      *

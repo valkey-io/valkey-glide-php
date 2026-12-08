@@ -6019,6 +6019,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     /**
      * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
+     * The extension's C code raises E_DEPRECATED (php_error_docref); PHP code such as the Search
+     * builders can only raise the E_USER_* levels (trigger_error), so both are collected.
      * TODO(#491): remove with the legacy hSetEx/hPSetEx tests.
      */
     private function callCollectingDeprecations(callable $fn): array
@@ -6061,7 +6063,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 });
                 $this->assertCount(1, $msgs);
                 $this->assertStringContains($name . '(): This method is deprecated', $msgs[0]);
-                $this->assertStringContains('(see #512)', $msgs[0]);
+                $this->assertStringContains('valkey-search 1.3 does not implement', $msgs[0]);
                 if ($error === null) {
                     throw new TestSkippedException('The server implements FT.ALIAS*');
                 }
@@ -6093,20 +6095,21 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * ftHybrid() sends the VSIM vector as the caller's "$name" reference and
-     * writes PARAMS (even PARAMS 0) before a leading pipeline FILTER, so the
-     * server does not read that FILTER as the VSIM pre-filter. A server without
-     * the search module echoes the arguments it received in its error.
+     * ftHybrid() sends the VSIM vector as the caller's "$name" reference, with PARAMS ahead of a
+     * pipeline FILTER. A server without the search module echoes the arguments it received in
+     * its error.
      */
     public function testFtHybridArgumentsSent()
     {
         $hybrid = fn () => (new \ValkeyGlide\Search\FtHybridBuilder())->index('i')->search('hello');
         $sent = $this->ftArgumentsSent([
             fn () => $this->valkey_glide->ftHybrid($hybrid()->vsim('vec', '$q', k: 5)->params(['q' => 'abc'])),
-            fn () => $this->valkey_glide->ftHybrid($hybrid()->vsim('vec', '$q')->filter('@x > 1')),
+            fn () => $this->valkey_glide->ftHybrid(
+                $hybrid()->vsim('vec', '$q')->params(['q' => 'abc'])->filter('@x > 1')
+            ),
         ]);
         $this->assertStringContains("'VSIM' '@vec' '\$q' 'KNN' '2' 'K' '5' 'PARAMS' '2' 'q' 'abc'", $sent);
-        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '0' 'FILTER' '@x > 1'", $sent);
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '2' 'q' 'abc' 'FILTER' '@x > 1'", $sent);
         foreach (['SCORER', 'LOCALONLY', 'DIALECT', '__glide_vsim_vector'] as $removed) {
             $this->assertFalse(str_contains($sent, $removed));
         }

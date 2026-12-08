@@ -39,8 +39,8 @@ class FtHybridBuilder
     private ?string $searchYieldScoreAs = null;
 
     /* VSIM arm */
-    private ?string $vsimField = null;
-    private ?string $vsimParamRef = null;
+    private ?string $vsimVectorField = null;
+    private ?string $vsimVectorParam = null;
     private ?int $vsimK = null;
     private ?int $vsimEfRuntime = null;
     private ?string $vsimYieldScoreAs = null;
@@ -84,12 +84,9 @@ class FtHybridBuilder
      * Set the VSIM arm: a vector similarity search against a vector
      * field.
      *
-     * The query vector is passed as a `$name` reference to an entry in
-     * params(), as valkey-search requires; it cannot be written inline.
-     *
-     * @param string       $field       Vector field identifier, without
+     * @param string       $vectorField Vector field identifier, without
      *                                   the leading `@`.
-     * @param string       $paramRef    A `$name` string (including the
+     * @param string       $vectorParam A `$name` string (including the
      *                                   leading `$`) naming the params()
      *                                   entry that holds the query vector
      *                                   bytes.
@@ -105,21 +102,21 @@ class FtHybridBuilder
      * @param array|null   $filter      A pre-filter built with
      *                                   vsimFilter().
      *
-     * @throws \ValkeyGlideException if `$paramRef` does not start with `$`.
+     * @throws \ValkeyGlideException if `$vectorParam` does not start with `$`.
      */
     public function vsim(
-        string $field,
-        string $paramRef,
+        string $vectorField,
+        string $vectorParam,
         ?int $k = null,
         ?int $efRuntime = null,
         ?string $yieldScoreAs = null,
         ?array $filter = null
     ): self {
-        if (!str_starts_with($paramRef, '$')) {
-            throw new \ValkeyGlideException("FtHybridBuilder::vsim: paramRef must start with '$'");
+        if (!str_starts_with($vectorParam, '$')) {
+            throw new \ValkeyGlideException("FtHybridBuilder::vsim: vectorParam must start with '$'");
         }
-        $this->vsimField = $field;
-        $this->vsimParamRef = $paramRef;
+        $this->vsimVectorField = $vectorField;
+        $this->vsimVectorParam = $vectorParam;
         $this->vsimK = $k;
         $this->vsimEfRuntime = $efRuntime;
         $this->vsimYieldScoreAs = $yieldScoreAs;
@@ -318,7 +315,7 @@ class FtHybridBuilder
         if ($this->searchQuery === null) {
             throw new \ValkeyGlideException('FtHybridBuilder: search() is required');
         }
-        if ($this->vsimField === null) {
+        if ($this->vsimVectorField === null) {
             throw new \ValkeyGlideException('FtHybridBuilder: vsim() is required');
         }
         if (
@@ -338,8 +335,8 @@ class FtHybridBuilder
                 'yieldScoreAs' => $this->searchYieldScoreAs,
             ],
             'vsim' => [
-                'field' => $this->vsimField,
-                'paramRef' => $this->vsimParamRef,
+                'vectorField' => $this->vsimVectorField,
+                'vectorParam' => $this->vsimVectorParam,
                 'k' => $this->vsimK,
                 'efRuntime' => $this->vsimEfRuntime,
                 'yieldScoreAs' => $this->vsimYieldScoreAs,

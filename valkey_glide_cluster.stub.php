@@ -2210,7 +2210,7 @@ class ValkeyGlideCluster
     /**
      * @see ValkeyGlide::ftAliasAdd
      *
-     * ftAliasAdd() is deprecated and will be removed in the next major release. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasAdd() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * TODO(#512): remove ftAliasAdd().
      */
@@ -2219,7 +2219,7 @@ class ValkeyGlideCluster
     /**
      * @see ValkeyGlide::ftAliasDel
      *
-     * ftAliasDel() is deprecated and will be removed in the next major release. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasDel() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * TODO(#512): remove ftAliasDel().
      */
@@ -2228,7 +2228,7 @@ class ValkeyGlideCluster
     /**
      * @see ValkeyGlide::ftAliasUpdate
      *
-     * ftAliasUpdate() is deprecated and will be removed in the next major release. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasUpdate() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * TODO(#512): remove ftAliasUpdate().
      */
@@ -2237,7 +2237,7 @@ class ValkeyGlideCluster
     /**
      * @see ValkeyGlide::ftAliasList
      *
-     * ftAliasList() is deprecated and will be removed in the next major release. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     * ftAliasList() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
      *
      * TODO(#512): remove ftAliasList().
      */

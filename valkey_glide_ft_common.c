@@ -797,7 +797,7 @@ int build_ft_info_args(const char*   index_name,
  *   [
  *     'search' => ['query' => string, 'yieldScoreAs' => ?string],
  *     'vsim'   => [
- *         'field' => string, 'paramRef' => string,  // "$name" of a PARAMS entry
+ *         'vectorField' => string, 'vectorParam' => string,  // "$name" of a PARAMS entry
  *         'k' => ?int, 'efRuntime' => ?int,
  *         'yieldScoreAs' => ?string,
  *         'filter' => ?['expression' => string, 'policy' => ?string],
@@ -863,14 +863,14 @@ static void ft_hybrid_build_search_arm(ft_arg_buf_t* buf, HashTable* search_ht) 
  *
  * The query vector is always a "$name" reference to a PARAMS entry (the
  * server does not accept an inline vector). Returns 0 after throwing if
- * 'paramRef' is not a string.
+ * 'vectorParam' is not a string.
  */
 static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf, HashTable* vsim_ht) {
-    zval* z_field     = ft_find(vsim_ht, "field");
-    zval* z_param_ref = ft_find(vsim_ht, "paramRef");
-    if (!z_param_ref || Z_TYPE_P(z_param_ref) != IS_STRING) {
+    zval* z_field = ft_find(vsim_ht, "vectorField");
+    zval* z_param = ft_find(vsim_ht, "vectorParam");
+    if (!z_param || Z_TYPE_P(z_param) != IS_STRING) {
         zend_throw_exception(get_valkey_glide_exception_ce(),
-                             "ftHybrid: 'vsim' array must include a 'paramRef' string",
+                             "ftHybrid: 'vsim' array must include a 'vectorParam' string",
                              0);
         return 0;
     }
@@ -887,7 +887,7 @@ static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf, HashTable* vsim_ht) {
         efree(at_field);
     }
 
-    ft_buf_add(buf, Z_STRVAL_P(z_param_ref), Z_STRLEN_P(z_param_ref));
+    ft_buf_add(buf, Z_STRVAL_P(z_param), Z_STRLEN_P(z_param));
     zval* z_k          = ft_find(vsim_ht, "k");
     zval* z_ef_runtime = ft_find(vsim_ht, "efRuntime");
     int   has_knn =
@@ -1042,13 +1042,8 @@ static void ft_hybrid_build_load(ft_arg_buf_t* buf, zval* z_load_all, HashTable*
  * PUBLIC: build_ft_hybrid_args
  *
  * Wire order (as parsed by valkey-search's ft_hybrid_parser.cc):
- *   index, SEARCH arm, VSIM arm, [COMBINE],
- *   [LOAD], [TIMEOUT], PARAMS (always present, as the VSIM vector is a
- *   reference to an entry), <clauseTokens>, [WITHCURSOR].
- *
- * clauseTokens must come AFTER PARAMS -- a leading FILTER clause emitted right after the VSIM
- * arm would otherwise be claimed by the server's VSIM parser as a VSIM
- * pre-filter instead of an aggregate-pipeline FILTER.
+ *   index, SEARCH arm, VSIM arm, [COMBINE], [LOAD], [TIMEOUT], [PARAMS],
+ *   <clauseTokens>, [WITHCURSOR].
  */
 int build_ft_hybrid_args(const char*   index_name,
                          size_t        index_name_len,
@@ -1108,17 +1103,13 @@ int build_ft_hybrid_args(const char*   index_name,
         ft_buf_add_zval(&buf, z_timeout);
     }
 
-    /* PARAMS: the caller-supplied entries, including the one the VSIM
-     * arm's "$name" reference points at. */
     zval*      z_params = ft_find(options_ht, "params");
     HashTable* params_ht =
         (z_params && Z_TYPE_P(z_params) == IS_ARRAY) ? Z_ARRVAL_P(z_params) : NULL;
     int nparams = params_ht ? zend_hash_num_elements(params_ht) : 0;
-    /* PARAMS is always written, even as PARAMS 0, so that a leading FILTER
-     * stage in clauseTokens is never read as the VSIM pre-filter. */
-    FT_BUF_LIT(&buf, "PARAMS");
-    ft_buf_add_long(&buf, nparams * 2);
-    if (params_ht) {
+    if (nparams > 0) {
+        FT_BUF_LIT(&buf, "PARAMS");
+        ft_buf_add_long(&buf, nparams * 2);
         zend_ulong   num_key;
         zend_string* key;
         zval*        val;
@@ -1133,7 +1124,7 @@ int build_ft_hybrid_args(const char*   index_name,
         ZEND_HASH_FOREACH_END();
     }
     /* Aggregate-suffix clause tokens (FILTER/LIMIT/GROUPBY/SORTBY/APPLY),
-     * pre-flattened by the PHP builder. Must come after PARAMS. */
+     * pre-flattened by the PHP builder. */
     zval* z_clause_tokens = ft_find(options_ht, "clauseTokens");
     if (z_clause_tokens && Z_TYPE_P(z_clause_tokens) == IS_ARRAY) {
         zval* token;

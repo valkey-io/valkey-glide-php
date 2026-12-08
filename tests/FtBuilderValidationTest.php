@@ -29,20 +29,19 @@ class FtBuilderValidationTest extends TestSuite
         return (new FtHybridBuilder())->index('idx')->search('hello');
     }
 
-    public function testVsimStoresParamRefInsteadOfVector(): void
+    public function testVsimStoresVectorFieldAndParam(): void
     {
         $options = $this->hybrid()->vsim('vec', '$q')->toArray();
-        $this->assertEquals('$q', $options['vsim']['paramRef']);
-        $this->assertFalse(array_key_exists('vector', $options['vsim']));
-        $this->assertFalse(array_key_exists('isParamRef', $options['vsim']));
+        $this->assertEquals('vec', $options['vsim']['vectorField']);
+        $this->assertEquals('$q', $options['vsim']['vectorParam']);
     }
 
-    public function testVsimParamRefMustStartWithDollar(): void
+    public function testVsimVectorParamMustStartWithDollar(): void
     {
         $this->assertThrowsMatch(
             null,
             fn() => $this->hybrid()->vsim('vec', 'q'),
-            "/paramRef must start with '\\$'/"
+            "/vectorParam must start with '\\$'/"
         );
     }
 
@@ -111,7 +110,8 @@ class FtBuilderValidationTest extends TestSuite
      */
     public function testRediSearchOnlyBuilderMethodsAreDeprecated(): void
     {
-        // One object per case, so a notice emitted only once per object would fail
+        // Each case reuses one object and calls the method twice: every call must warn, not
+        // only the first call on an object
         $cases = [
             'FtSearchBuilder::dialect()' => [
                 (new FtSearchBuilder())->index('i')->query('*'),
@@ -139,8 +139,10 @@ class FtBuilderValidationTest extends TestSuite
                 restore_error_handler();
             }
             $this->assertEquals(2, count($deprecations), $label);
-            $this->assertTrue(str_contains($deprecations[0], $label), $label);
-            $this->assertTrue(str_contains($deprecations[0], 'removed in the next major release'), $label);
+            foreach ($deprecations as $message) {
+                $this->assertTrue(str_contains($message, $label), $label);
+                $this->assertTrue(str_contains($message, 'removed in the next major release'), $label);
+            }
         }
         $this->assertEquals(
             ['name' => 't', 'type' => 'TEXT', 'weight' => 1.0, 'sortable' => true],
