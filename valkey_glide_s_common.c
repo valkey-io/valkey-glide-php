@@ -1961,7 +1961,10 @@ int execute_cluster_scan_command(const void* glide_client,
 
     int success = 0;
 
-    if (result) {
+    if (result && result->command_error) {
+        /* Leave *cursor untouched so the caller can retry the failed page */
+        valkey_glide_record_command_error(valkey_glide, result);
+    } else if (result) {
         /* Create temporary args structure for response processing */
         scan_data_t scan_args;
         scan_args.cursor    = *cursor;
@@ -1977,9 +1980,8 @@ int execute_cluster_scan_command(const void* glide_client,
             efree(*cursor);
             *cursor = estrdup("0");
         }
-
-        free_command_result(result);
     }
+    free_command_result(result);
 
     /* Cleanup */
     if (count_str) {
@@ -2136,8 +2138,11 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
                                                    has_type,
                                                    return_value);
             if (page_cursor) {
-                /* No ClusterScanCursor holds an intermediate cursor, so release it here */
-                remove_cluster_scan_cursor(page_cursor);
+                /* No ClusterScanCursor holds an intermediate cursor, so release it here.
+                 * After a failure it is the cursor handed back for retry, so keep it valid. */
+                if (success) {
+                    remove_cluster_scan_cursor(page_cursor);
+                }
                 efree(page_cursor);
                 page_cursor = NULL;
             }
@@ -2148,19 +2153,14 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
             page_cursor = estrdup(cursor_ptr);
         }
 
-        if (success) {
-            /* Update ClusterScanCursor object with new cursor value directly */
-            cluster_scan_cursor_object* cursor_obj = CLUSTER_SCAN_CURSOR_ZVAL_GET_OBJECT(z_iter);
-
-
-            cursor_obj->next_cursor_id = estrdup(cursor_ptr);
-
-            efree(cursor_ptr);
-            return 1;
-        }
-
+        /* On failure cursor_ptr is still the cursor of the failed page, so getNextCursor() lets
+         * the caller retry it. A failed first page gets "", which restarts the scan without
+         * counting as finished like "0" */
+        cluster_scan_cursor_object* cursor_obj = CLUSTER_SCAN_CURSOR_ZVAL_GET_OBJECT(z_iter);
+        cluster_scan_cursor_set_id(&cursor_obj->next_cursor_id,
+                                   success || strcmp(cursor_ptr, "0") != 0 ? cursor_ptr : "");
         efree(cursor_ptr);
-        return 0;
+        return success;
 
     } else {
         /* For non-cluster mode, use string reference as before */

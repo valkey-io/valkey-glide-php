@@ -18,6 +18,9 @@ extern zend_object_handlers cluster_scan_cursor_object_handlers;
 /* Object creation and destruction */
 zend_object* create_cluster_scan_cursor_object(zend_class_entry* ce);
 void         free_cluster_scan_cursor_object(zend_object* object);
+/* Set a cursor field to a copy of id (or NULL), removing the core scan state of the old id
+ * once no cursor field holds it */
+void cluster_scan_cursor_set_id(char** field, const char* id);
 
 /* Class methods */
 PHP_METHOD(ClusterScanCursor, __construct);
