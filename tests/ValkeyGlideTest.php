@@ -6018,7 +6018,9 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * Call $fn collecting E_DEPRECATED messages; returns [result, messages].
+     * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
+     * The extension's C code raises E_DEPRECATED (php_error_docref); PHP code such as the Search
+     * builders can only raise the E_USER_* levels (trigger_error), so both are collected.
      * TODO(#491): remove with the legacy hSetEx/hPSetEx tests.
      */
     private function callCollectingDeprecations(callable $fn): array
@@ -6027,13 +6029,90 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         set_error_handler(function ($errno, $errstr) use (&$messages) {
             $messages[] = $errstr;
             return true;
-        }, E_DEPRECATED);
+        }, E_DEPRECATED | E_USER_DEPRECATED);
         try {
             $result = $fn();
         } finally {
             restore_error_handler();
         }
         return [$result, $messages];
+    }
+
+    /**
+     * valkey-search 1.3 does not implement FT.ALIAS*: the ftAlias*() methods still
+     * send them, and emit E_DEPRECATED on every call.
+     * TODO(#512): remove with the ftAlias*() methods.
+     */
+    public function testFtAliasMethodsDeprecated()
+    {
+        $calls = [
+            'ftAliasAdd' => fn() => $this->valkey_glide->ftAliasAdd('a', 'i'),
+            'ftAliasDel' => fn() => $this->valkey_glide->ftAliasDel('a'),
+            'ftAliasUpdate' => fn() => $this->valkey_glide->ftAliasUpdate('a', 'i'),
+            'ftAliasList' => fn() => $this->valkey_glide->ftAliasList(),
+        ];
+        foreach ($calls as $name => $call) {
+            for ($i = 0; $i < 2; $i++) {
+                [$error, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
+                    try {
+                        $call();
+                    } catch (ValkeyGlideException $e) {
+                        return $e->getMessage();
+                    }
+                    return null;
+                });
+                $this->assertCount(1, $msgs);
+                $this->assertStringContains($name . '(): This method is deprecated', $msgs[0]);
+                $this->assertStringContains('valkey-search 1.3 does not implement', $msgs[0]);
+                if ($error === null) {
+                    throw new TestSkippedException('The server implements FT.ALIAS*');
+                }
+                // the command was still sent, not dropped after the notice
+                $this->assertStringContains('unknown command', strtolower($error));
+            }
+        }
+    }
+
+    /** The notice is emitted before argument and client validation, so these calls still get it. */
+    public function testFtAliasDeprecationNoticeBeforeValidation()
+    {
+        $cases = [
+            'invalid arguments' => fn() => $this->valkey_glide->ftAliasAdd(),
+            'unconnected client' => fn() => (new ValkeyGlide())->ftAliasList(),
+        ];
+        foreach ($cases as $case) {
+            [$failed, $msgs] = $this->callCollectingDeprecations(function () use ($case) {
+                try {
+                    return $case() === false; // an unconnected client returns false
+                } catch (Throwable $e) {
+                    return true; // invalid arguments throw
+                }
+            });
+            $this->assertTrue($failed);
+            $this->assertCount(1, $msgs);
+            $this->assertStringContains('This method is deprecated', $msgs[0]);
+        }
+    }
+
+    /**
+     * ftHybrid() sends the VSIM vector as the caller's "$name" reference, with PARAMS ahead of a
+     * pipeline FILTER. A server without the search module echoes the arguments it received in
+     * its error.
+     */
+    public function testFtHybridArgumentsSent()
+    {
+        $hybrid = fn () => (new \ValkeyGlide\Search\FtHybridBuilder())->index('i')->search('hello');
+        $sent = $this->ftArgumentsSent([
+            fn () => $this->valkey_glide->ftHybrid($hybrid()->vsim('vec', '$q', k: 5)->params(['q' => 'abc'])),
+            fn () => $this->valkey_glide->ftHybrid(
+                $hybrid()->vsim('vec', '$q')->params(['q' => 'abc'])->filter('@x > 1')
+            ),
+        ]);
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'KNN' '2' 'K' '5' 'PARAMS' '2' 'q' 'abc'", $sent);
+        $this->assertStringContains("'VSIM' '@vec' '\$q' 'PARAMS' '2' 'q' 'abc' 'FILTER' '@x > 1'", $sent);
+        foreach (['SCORER', 'LOCALONLY', 'DIALECT', '__glide_vsim_vector'] as $removed) {
+            $this->assertFalse(str_contains($sent, $removed));
+        }
     }
 
     /**
@@ -12750,30 +12829,19 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
     }
 
     /**
-     * Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float
-     * argument. Without the search module the server's "unknown command" error echoes the
-     * arguments it received, so this runs on plain servers; with the module the test is skipped.
+     * Run FT.* commands and return the arguments the server received. Without the search module
+     * the server's "unknown command" error echoes them, so this runs on plain servers; with the
+     * module the test is skipped. ftList() runs first: on a server with the module it succeeds, so
+     * the test is skipped before ftCreate() creates an index.
+     *
+     * @param callable[] $commands
      */
-    private function assertFtFloatSent(string $text, float $value): void
+    private function ftArgumentsSent(array $commands): string
     {
         foreach (glob(__DIR__ . '/../Search/*.php') as $file) {
             require_once $file;
         }
-        /* ftList() first: on a server with the module it succeeds, so the test is skipped before
-         * ftCreate() creates an index */
-        $commands = [
-            fn () => $this->valkey_glide->ftList(),
-            fn () => $this->valkey_glide->ftCreate(
-                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
-                    ->addField((new \ValkeyGlide\Search\FtTextField('t'))->weight($value))
-            ),
-            fn () => $this->valkey_glide->ftSearch(
-                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
-            ),
-            fn () => $this->valkey_glide->ftAggregate(
-                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
-            ),
-        ];
+        array_unshift($commands, fn () => $this->valkey_glide->ftList());
         $sent = '';
         foreach ($commands as $command) {
             try {
@@ -12787,6 +12855,26 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             }
             throw new TestSkippedException('The server has the search module');
         }
+        return $sent;
+    }
+
+    /** Assert that FT.CREATE, FT.SEARCH and FT.AGGREGATE send $value as $text in every float argument. */
+    private function assertFtFloatSent(string $text, float $value): void
+    {
+        $sent = $this->ftArgumentsSent([
+            fn () => $this->valkey_glide->ftCreate(
+                (new \ValkeyGlide\Search\FtCreateBuilder())->index('i')->on('HASH')->score($value)
+                    ->addField($this->callCollectingDeprecations(
+                        fn () => (new \ValkeyGlide\Search\FtTextField('t'))->weight($value)
+                    )[0])
+            ),
+            fn () => $this->valkey_glide->ftSearch(
+                (new \ValkeyGlide\Search\FtSearchBuilder())->index('i')->query('q')->params(['r' => $value])
+            ),
+            fn () => $this->valkey_glide->ftAggregate(
+                (new \ValkeyGlide\Search\FtAggregateBuilder())->index('i')->query('q')->params(['p' => $value])
+            ),
+        ]);
         foreach (['SCORE', 'WEIGHT', 'r', 'p'] as $name) {
             $this->assertStringContains("'$name' '$text'", $sent);
         }

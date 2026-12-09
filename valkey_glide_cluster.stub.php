@@ -446,10 +446,10 @@ class ValkeyGlideCluster
      *                                          value must contain only printable ASCII, excluding space, '('
      *                                          and ')' (^[\x21-\x27\x2A-\x7E]+$).
      * @param bool|null $search_coordinator     Spread ftSearch() and ftAggregate() across shards (default:
-     *                                          false). When true, they (other than with WITHCURSOR or
-     *                                          LOCALONLY) go to a random slot, and $read_from picks the node
+     *                                          false). When true, they (other than with WITHCURSOR)
+     *                                          go to a random slot, and $read_from picks the node
      *                                          within that shard. rawcommand() keeps the route the caller gives
-     *                                          it, so FT.SEARCH, FT.AGGREGATE and FT.PROFILE sent through it are
+     *                                          it, so FT.SEARCH and FT.AGGREGATE sent through it are
      *                                          not spread. Requires the valkey-search coordinator to be enabled
      *                                          on every shard; a shard without it fails the query with an
      *                                          "Index not found" error.
@@ -2209,21 +2209,37 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::ftAliasAdd
+     *
+     * ftAliasAdd() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove ftAliasAdd().
      */
     public function ftAliasAdd(string $alias, string $index): ValkeyGlideCluster|string|false;
 
     /**
      * @see ValkeyGlide::ftAliasDel
+     *
+     * ftAliasDel() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove ftAliasDel().
      */
     public function ftAliasDel(string $alias): ValkeyGlideCluster|string|false;
 
     /**
      * @see ValkeyGlide::ftAliasUpdate
+     *
+     * ftAliasUpdate() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove ftAliasUpdate().
      */
     public function ftAliasUpdate(string $alias, string $index): ValkeyGlideCluster|string|false;
 
     /**
      * @see ValkeyGlide::ftAliasList
+     *
+     * ftAliasList() is deprecated. See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove ftAliasList().
      */
     public function ftAliasList(): ValkeyGlideCluster|array|false;
 

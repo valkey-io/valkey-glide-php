@@ -237,6 +237,7 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
         if ((z = ft_find(field, "nostem")) && zend_is_true(z)) {
             FT_BUF_LIT(buf, "NOSTEM");
         }
+        /* TODO(#512): remove WEIGHT (valkey-search accepts only 1.0). */
         if ((z = ft_find(field, "weight"))) {
             FT_BUF_LIT(buf, "WEIGHT");
             ft_buf_add_zval(buf, z);
@@ -329,6 +330,7 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
         ft_buf_destroy(&attrs);
     }
 
+    /* TODO(#512): remove SORTABLE (valkey-search ignores it). */
     if ((z = ft_find(field, "sortable")) && zend_is_true(z)) {
         FT_BUF_LIT(buf, "SORTABLE");
     }
@@ -346,7 +348,6 @@ static int ft_build_field(ft_arg_buf_t* buf, HashTable* field) {
  *     'LANGUAGE'        => 'english',
  *     'SKIPINITIALSCAN' => true,
  *     'MINSTEMSIZE'     => 6,
- *     'WITHOFFSETS'     => true (default),
  *     'NOOFFSETS'       => true,
  *     'NOSTOPWORDS'     => true,
  *     'STOPWORDS'       => ['the', 'a'],
@@ -394,10 +395,8 @@ static void ft_build_create_options(ft_arg_buf_t* buf, HashTable* opts) {
         ft_buf_add_zval(buf, z);
     }
 
-    // Mutually exclusive
-    if ((z = ft_find(opts, "WITHOFFSETS")) && zend_is_true(z)) {
-        FT_BUF_LIT(buf, "WITHOFFSETS");
-    } else if ((z = ft_find(opts, "NOOFFSETS")) && zend_is_true(z)) {
+    // WITHOFFSETS is the server default; only NOOFFSETS is sent.
+    if ((z = ft_find(opts, "NOOFFSETS")) && zend_is_true(z)) {
         FT_BUF_LIT(buf, "NOOFFSETS");
     }
 
@@ -453,12 +452,11 @@ static void ft_build_create_options(ft_arg_buf_t* buf, HashTable* opts) {
  *     'CONSISTENT'   => true,       // or 'INCONSISTENT' => true
  *     'INKEYS'       => ['key1', 'key2'],   // valkey-search 1.3.0
  *     'WITHSCORES'   => true,               // valkey-search 1.3.0
- *     'SCORER'       => 'BM25STD',          // valkey-search 1.3.0
  * ];
  * ==================================================================== */
 
 /* Serialize the FT.SEARCH options array (NOCONTENT, VERBATIM, INORDER,
- * SLOP, INKEYS, WITHSCORES, SCORER, and the other FT.SEARCH flags) into
+ * SLOP, INKEYS, WITHSCORES, and the other FT.SEARCH flags) into
  * buf. */
 static void ft_build_search_options(ft_arg_buf_t* buf, HashTable* opts) {
     zval* z;
@@ -584,11 +582,6 @@ static void ft_build_search_options(ft_arg_buf_t* buf, HashTable* opts) {
         FT_BUF_LIT(buf, "WITHSCORES");
     }
 
-    if ((z = ft_find(opts, "SCORER")) && Z_TYPE_P(z) == IS_STRING) {
-        FT_BUF_LIT(buf, "SCORER");
-        ft_buf_add(buf, Z_STRVAL_P(z), Z_STRLEN_P(z));
-    }
-
     if ((z = ft_find(opts, "ALLSHARDS")) && zend_is_true(z)) {
         FT_BUF_LIT(buf, "ALLSHARDS");
     } else if ((z = ft_find(opts, "SOMESHARDS")) && zend_is_true(z)) {
@@ -601,6 +594,7 @@ static void ft_build_search_options(ft_arg_buf_t* buf, HashTable* opts) {
         FT_BUF_LIT(buf, "INCONSISTENT");
     }
 
+    /* TODO(#512): remove DIALECT (valkey-search supports only 2). */
     if ((z = ft_find(opts, "DIALECT"))) {
         FT_BUF_LIT(buf, "DIALECT");
         ft_buf_add_zval(buf, z);
@@ -801,9 +795,9 @@ int build_ft_info_args(const char*   index_name,
  *
  * $options (from FtHybridBuilder::toArray()) shape:
  *   [
- *     'search' => ['query' => string, 'scorer' => ?string, 'yieldScoreAs' => ?string],
+ *     'search' => ['query' => string, 'yieldScoreAs' => ?string],
  *     'vsim'   => [
- *         'field' => string, 'vector' => mixed, 'isParamRef' => bool,
+ *         'vectorField' => string, 'vectorParam' => string,  // "$name" of a PARAMS entry
  *         'k' => ?int, 'efRuntime' => ?int,
  *         'yieldScoreAs' => ?string,
  *         'filter' => ?['expression' => string, 'policy' => ?string],
@@ -813,17 +807,10 @@ int build_ft_info_args(const char*   index_name,
  *     'loadFields'   => ?array,   // each entry: string, or ['field'=>..,'as'=>..]
  *     'clauseTokens' => array<string>,  // FILTER/LIMIT/GROUPBY/SORTBY/APPLY, pre-flattened
  *     'withCursor'   => ?['count' => ?int, 'maxidle' => ?int],
- *     'localOnly'    => bool,
  *     'timeout'      => ?int,
  *     'params'       => ?array,   // name => value
- *     'dialect'      => ?int,
  *   ]
- *
- * 'vector' is sent as raw bytes in a generated PARAMS entry unless
- * 'isParamRef' is true.
  * ==================================================================== */
-
-#define FT_HYBRID_GENERATED_VSIM_PARAM_NAME "__glide_vsim_vector"
 
 /* Serialize the FILTER sub-clause of a VSIM arm into `buf`. */
 static void ft_hybrid_build_vsim_filter(ft_arg_buf_t* buf, HashTable* filter_ht) {
@@ -857,17 +844,13 @@ static void ft_hybrid_build_vsim_filter(ft_arg_buf_t* buf, HashTable* filter_ht)
     ft_buf_destroy(&sub);
 }
 
-/* Serialize the SEARCH arm: SEARCH <query> [SCORER s] [YIELD_SCORE_AS alias] */
+/* Serialize the SEARCH arm: SEARCH <query> [YIELD_SCORE_AS alias] */
 static void ft_hybrid_build_search_arm(ft_arg_buf_t* buf, HashTable* search_ht) {
     FT_BUF_LIT(buf, "SEARCH");
     zval* z_query = ft_find(search_ht, "query");
     ft_buf_add_zval(buf, z_query);
 
     zval* z;
-    if ((z = ft_find(search_ht, "scorer")) && Z_TYPE_P(z) == IS_STRING) {
-        FT_BUF_LIT(buf, "SCORER");
-        ft_buf_add(buf, Z_STRVAL_P(z), Z_STRLEN_P(z));
-    }
     if ((z = ft_find(search_ht, "yieldScoreAs")) && Z_TYPE_P(z) == IS_STRING) {
         FT_BUF_LIT(buf, "YIELD_SCORE_AS");
         ft_buf_add(buf, Z_STRVAL_P(z), Z_STRLEN_P(z));
@@ -878,19 +861,19 @@ static void ft_hybrid_build_search_arm(ft_arg_buf_t* buf, HashTable* search_ht) 
  * Serialize the VSIM arm: VSIM @field <$param> [KNN n [K k] [EF_RUNTIME e]]
  * [YIELD_SCORE_AS alias] [FILTER ...]
  *
- * Returns 1 if a PARAMS entry must be synthesized for the vector (i.e.
- * 'isParamRef' was false), 0 if the caller already supplied a "$name"
- * reference. The generated param's raw value is written to
- * *out_generated_value (borrowed from the input zval; not copied).
+ * The query vector is always a "$name" reference to a PARAMS entry (the
+ * server does not accept an inline vector). Returns 0 after throwing if
+ * 'vectorParam' is not a string.
  */
-static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf,
-                                    HashTable*    vsim_ht,
-                                    zval**        out_generated_value) {
-    zval* z_field        = ft_find(vsim_ht, "field");
-    zval* z_vector       = ft_find(vsim_ht, "vector");
-    zval* z_is_param_ref = ft_find(vsim_ht, "isParamRef");
-    int   is_param_ref   = z_is_param_ref && zend_is_true(z_is_param_ref);
-
+static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf, HashTable* vsim_ht) {
+    zval* z_field = ft_find(vsim_ht, "vectorField");
+    zval* z_param = ft_find(vsim_ht, "vectorParam");
+    if (!z_param || Z_TYPE_P(z_param) != IS_STRING) {
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             "ftHybrid: 'vsim' array must include a 'vectorParam' string",
+                             0);
+        return 0;
+    }
     FT_BUF_LIT(buf, "VSIM");
 
     /* @field, with the leading @ always added here (builder stores the
@@ -904,21 +887,7 @@ static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf,
         efree(at_field);
     }
 
-    int generated = 0;
-    if (is_param_ref && z_vector && Z_TYPE_P(z_vector) == IS_STRING) {
-        /* Caller already wrote an explicit "$name" string -- never
-         * re-derive this from byte content. */
-        ft_buf_add(buf, Z_STRVAL_P(z_vector), Z_STRLEN_P(z_vector));
-    } else {
-        /* Raw vector data (bytes), regardless of its first byte --
-         * synthesize the internal PARAMS reference. */
-        FT_BUF_LIT(buf, "$" FT_HYBRID_GENERATED_VSIM_PARAM_NAME);
-        generated = 1;
-        if (out_generated_value) {
-            *out_generated_value = z_vector;
-        }
-    }
-
+    ft_buf_add(buf, Z_STRVAL_P(z_param), Z_STRLEN_P(z_param));
     zval* z_k          = ft_find(vsim_ht, "k");
     zval* z_ef_runtime = ft_find(vsim_ht, "efRuntime");
     int   has_knn =
@@ -952,7 +921,7 @@ static int ft_hybrid_build_vsim_arm(ft_arg_buf_t* buf,
         ft_hybrid_build_vsim_filter(buf, Z_ARRVAL_P(z));
     }
 
-    return generated;
+    return 1;
 }
 
 /* Serialize the optional COMBINE clause. */
@@ -1073,16 +1042,8 @@ static void ft_hybrid_build_load(ft_arg_buf_t* buf, zval* z_load_all, HashTable*
  * PUBLIC: build_ft_hybrid_args
  *
  * Wire order (as parsed by valkey-search's ft_hybrid_parser.cc):
- *   index, SEARCH arm, VSIM arm, [COMBINE], [LOCALONLY],
- *   [LOAD], [TIMEOUT], PARAMS (always present -- the VSIM vector always
- *   needs either a generated or caller-supplied entry), <clauseTokens>,
- *   [WITHCURSOR], [DIALECT].
- *
- * LOCALONLY must come before PARAMS (the server rejects it once PARAMS
- * has been parsed, regardless of what follows). clauseTokens must come
- * AFTER PARAMS -- a leading FILTER clause emitted right after the VSIM
- * arm would otherwise be claimed by the server's VSIM parser as a VSIM
- * pre-filter instead of an aggregate-pipeline FILTER.
+ *   index, SEARCH arm, VSIM arm, [COMBINE], [LOAD], [TIMEOUT], [PARAMS],
+ *   <clauseTokens>, [WITHCURSOR].
  */
 int build_ft_hybrid_args(const char*   index_name,
                          size_t        index_name_len,
@@ -1120,18 +1081,13 @@ int build_ft_hybrid_args(const char*   index_name,
         ft_buf_destroy(&buf);
         return 0;
     }
-    zval* generated_vsim_value = NULL;
-    int   needs_generated_param =
-        ft_hybrid_build_vsim_arm(&buf, Z_ARRVAL_P(z_vsim), &generated_vsim_value);
-
+    if (!ft_hybrid_build_vsim_arm(&buf, Z_ARRVAL_P(z_vsim))) {
+        ft_buf_destroy(&buf);
+        return 0;
+    }
     zval* z_combine = ft_find(options_ht, "combine");
     if (z_combine && Z_TYPE_P(z_combine) == IS_ARRAY) {
         ft_hybrid_build_combine(&buf, Z_ARRVAL_P(z_combine));
-    }
-
-    zval* z_local_only = ft_find(options_ht, "localOnly");
-    if (z_local_only && zend_is_true(z_local_only)) {
-        FT_BUF_LIT(&buf, "LOCALONLY");
     }
 
     zval* z_load_all    = ft_find(options_ht, "loadAll");
@@ -1147,33 +1103,13 @@ int build_ft_hybrid_args(const char*   index_name,
         ft_buf_add_zval(&buf, z_timeout);
     }
 
-    /* PARAMS: merge caller-supplied params with the generated VSIM entry
-     * (if needed). A name collision between the generated name and a
-     * caller-supplied entry is an error, mirroring Python's
-     * _merge_params(). */
     zval*      z_params = ft_find(options_ht, "params");
     HashTable* params_ht =
         (z_params && Z_TYPE_P(z_params) == IS_ARRAY) ? Z_ARRVAL_P(z_params) : NULL;
-    int nparams     = params_ht ? zend_hash_num_elements(params_ht) : 0;
-    int total_pairs = nparams + (needs_generated_param ? 1 : 0);
-
-    if (needs_generated_param && params_ht &&
-        zend_hash_str_exists(params_ht,
-                             FT_HYBRID_GENERATED_VSIM_PARAM_NAME,
-                             sizeof(FT_HYBRID_GENERATED_VSIM_PARAM_NAME) - 1)) {
-        zend_throw_exception(get_valkey_glide_exception_ce(),
-                             "ftHybrid: params contains a name that collides with "
-                             "the internally generated VSIM parameter name; rename it",
-                             0);
-        ft_buf_destroy(&buf);
-        return 0;
-    }
-
-    /* PARAMS is always present for FT.HYBRID -- the VSIM arm always
-     * references one entry, generated or caller-supplied. */
-    FT_BUF_LIT(&buf, "PARAMS");
-    ft_buf_add_long(&buf, total_pairs * 2);
-    if (params_ht) {
+    int nparams = params_ht ? zend_hash_num_elements(params_ht) : 0;
+    if (nparams > 0) {
+        FT_BUF_LIT(&buf, "PARAMS");
+        ft_buf_add_long(&buf, nparams * 2);
         zend_ulong   num_key;
         zend_string* key;
         zval*        val;
@@ -1187,17 +1123,8 @@ int build_ft_hybrid_args(const char*   index_name,
         }
         ZEND_HASH_FOREACH_END();
     }
-    if (needs_generated_param) {
-        FT_BUF_LIT(&buf, FT_HYBRID_GENERATED_VSIM_PARAM_NAME);
-        if (generated_vsim_value) {
-            ft_buf_add_zval(&buf, generated_vsim_value);
-        } else {
-            FT_BUF_LIT(&buf, "");
-        }
-    }
-
     /* Aggregate-suffix clause tokens (FILTER/LIMIT/GROUPBY/SORTBY/APPLY),
-     * pre-flattened by the PHP builder. Must come after PARAMS. */
+     * pre-flattened by the PHP builder. */
     zval* z_clause_tokens = ft_find(options_ht, "clauseTokens");
     if (z_clause_tokens && Z_TYPE_P(z_clause_tokens) == IS_ARRAY) {
         zval* token;
@@ -1220,12 +1147,6 @@ int build_ft_hybrid_args(const char*   index_name,
             FT_BUF_LIT(&buf, "MAXIDLE");
             ft_buf_add_zval(&buf, z);
         }
-    }
-
-    zval* z_dialect = ft_find(options_ht, "dialect");
-    if (z_dialect && Z_TYPE_P(z_dialect) != IS_NULL) {
-        FT_BUF_LIT(&buf, "DIALECT");
-        ft_buf_add_zval(&buf, z_dialect);
     }
 
     *out_strings     = buf.strings;

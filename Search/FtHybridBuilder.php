@@ -19,7 +19,8 @@ namespace ValkeyGlide\Search;
  *       (new FtHybridBuilder())
  *           ->index('idx')
  *           ->search('@title:wireless')
- *           ->vsim('vec', vector: $queryVectorBytes, k: 10)
+ *           ->vsim('vec', '$q', k: 10)
+ *           ->params(['q' => $queryVectorBytes])
  *           ->combineRrf(constant: 60.0)
  *           ->limit(0, 10)
  *   );
@@ -35,13 +36,11 @@ class FtHybridBuilder
 
     /* SEARCH arm */
     private ?string $searchQuery = null;
-    private ?string $searchScorer = null;
     private ?string $searchYieldScoreAs = null;
 
     /* VSIM arm */
-    private ?string $vsimField = null;
-    private $vsimVector = null;
-    private bool $vsimVectorIsParamRef = false;
+    private ?string $vsimVectorField = null;
+    private ?string $vsimVectorParam = null;
     private ?int $vsimK = null;
     private ?int $vsimEfRuntime = null;
     private ?string $vsimYieldScoreAs = null;
@@ -55,10 +54,8 @@ class FtHybridBuilder
     private ?array $loadFields = null;
     private array $clauseTokens = [];
     private ?array $withCursor = null;
-    private bool $localOnly = false;
     private ?int $timeout = null;
     private ?array $params = null;
-    private ?int $dialect = null;
 
     /** Set the index name. */
     public function index(string $name): self
@@ -73,15 +70,12 @@ class FtHybridBuilder
      * clause) is rejected by the server here; use vsim() for the
      * vector half.
      *
-     * @param string|null $scorer       Scoring function for this arm
-     *                                   (e.g. 'BM25STD').
      * @param string|null $yieldScoreAs Expose this arm's score under
      *                                   this column name.
      */
-    public function search(string $query, ?string $scorer = null, ?string $yieldScoreAs = null): self
+    public function search(string $query, ?string $yieldScoreAs = null): self
     {
         $this->searchQuery = $query;
-        $this->searchScorer = $scorer;
         $this->searchYieldScoreAs = $yieldScoreAs;
         return $this;
     }
@@ -90,17 +84,12 @@ class FtHybridBuilder
      * Set the VSIM arm: a vector similarity search against a vector
      * field.
      *
-     * `$vector` is always sent as raw bytes; use `$paramRef` to reference
-     * an entry in params(). Exactly one of the two must be given.
-     *
-     * @param string       $field       Vector field identifier, without
+     * @param string       $vectorField Vector field identifier, without
      *                                   the leading `@`.
-     * @param string|null  $vector      Raw vector bytes.
-     * @param string|null  $paramRef    A `$name` string (including the
-     *                                   leading `$`) naming an entry
-     *                                   already present in params().
-     *                                   Mutually exclusive with
-     *                                   `$vector`.
+     * @param string       $vectorParam A `$name` string (including the
+     *                                   leading `$`) naming the params()
+     *                                   entry that holds the query vector
+     *                                   bytes.
      * @param int|null     $k           Nearest-neighbour count.
      *                                   Omitting the whole KNN block (k
      *                                   and efRuntime both null) defaults
@@ -112,35 +101,17 @@ class FtHybridBuilder
      *                                   column name.
      * @param array|null   $filter      A pre-filter built with
      *                                   vsimFilter().
-     *
-     * @throws \ValkeyGlideException if neither or both of `$vector` and
-     *         `$paramRef` are given, or `$paramRef` does not start with `$`.
      */
     public function vsim(
-        string $field,
-        ?string $vector = null,
-        ?string $paramRef = null,
+        string $vectorField,
+        string $vectorParam,
         ?int $k = null,
         ?int $efRuntime = null,
         ?string $yieldScoreAs = null,
         ?array $filter = null
     ): self {
-        if (($vector === null) === ($paramRef === null)) {
-            throw new \ValkeyGlideException(
-                'FtHybridBuilder::vsim: exactly one of $vector or $paramRef must be given'
-            );
-        }
-        if ($paramRef !== null && !str_starts_with($paramRef, '$')) {
-            throw new \ValkeyGlideException("FtHybridBuilder::vsim: paramRef must start with '$'");
-        }
-        $this->vsimField = $field;
-        if ($paramRef !== null) {
-            $this->vsimVector = $paramRef;
-            $this->vsimVectorIsParamRef = true;
-        } else {
-            $this->vsimVector = $vector;
-            $this->vsimVectorIsParamRef = false;
-        }
+        $this->vsimVectorField = $vectorField;
+        $this->vsimVectorParam = $vectorParam;
         $this->vsimK = $k;
         $this->vsimEfRuntime = $efRuntime;
         $this->vsimYieldScoreAs = $yieldScoreAs;
@@ -301,16 +272,6 @@ class FtHybridBuilder
         return $this;
     }
 
-    /**
-     * Restrict the query to the local shard rather than fanning out
-     * across the cluster (a valkey-search extension).
-     */
-    public function localOnly(bool $localOnly = true): self
-    {
-        $this->localOnly = $localOnly;
-        return $this;
-    }
-
     /** Override module timeout in milliseconds. */
     public function timeout(int $ms): self
     {
@@ -319,8 +280,8 @@ class FtHybridBuilder
     }
 
     /**
-     * Set query parameters (key => value pairs), referenced as a `$name`
-     * VSIM vector reference or from an aggregate-clause expression (FILTER,
+     * Set query parameters (key => value pairs), referenced as the `$name`
+     * VSIM vector reference (see vsim()) or from an aggregate-clause expression (FILTER,
      * APPLY). Not substituted in the SEARCH arm's query text: that arm goes
      * through the same query pipeline as FT.SEARCH, where `$name`
      * substitutes only inside a KNN vector clause, which the SEARCH arm
@@ -331,16 +292,6 @@ class FtHybridBuilder
     public function params(array $params): self
     {
         $this->params = $params;
-        return $this;
-    }
-
-    /**
-     * Set query dialect version. FT.HYBRID is fixed at dialect 2
-     * server-side; passing any other value is rejected by the server.
-     */
-    public function dialect(int $dialect): self
-    {
-        $this->dialect = $dialect;
         return $this;
     }
 
@@ -359,7 +310,7 @@ class FtHybridBuilder
         if ($this->searchQuery === null) {
             throw new \ValkeyGlideException('FtHybridBuilder: search() is required');
         }
-        if ($this->vsimField === null) {
+        if ($this->vsimVectorField === null) {
             throw new \ValkeyGlideException('FtHybridBuilder: vsim() is required');
         }
         if (
@@ -376,13 +327,11 @@ class FtHybridBuilder
             'index' => $this->indexName,
             'search' => [
                 'query' => $this->searchQuery,
-                'scorer' => $this->searchScorer,
                 'yieldScoreAs' => $this->searchYieldScoreAs,
             ],
             'vsim' => [
-                'field' => $this->vsimField,
-                'vector' => $this->vsimVector,
-                'isParamRef' => $this->vsimVectorIsParamRef,
+                'vectorField' => $this->vsimVectorField,
+                'vectorParam' => $this->vsimVectorParam,
                 'k' => $this->vsimK,
                 'efRuntime' => $this->vsimEfRuntime,
                 'yieldScoreAs' => $this->vsimYieldScoreAs,
@@ -393,10 +342,8 @@ class FtHybridBuilder
             'loadFields' => $this->loadFields,
             'clauseTokens' => $this->clauseTokens,
             'withCursor' => $this->withCursor,
-            'localOnly' => $this->localOnly,
             'timeout' => $this->timeout,
             'params' => $this->params,
-            'dialect' => $this->dialect,
         ];
     }
 

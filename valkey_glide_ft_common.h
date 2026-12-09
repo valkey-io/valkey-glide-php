@@ -111,8 +111,8 @@ int build_ft_info_args(const char*   index_name,
  *
  * $options is an associative array with (at minimum) 'search' and 'vsim'
  * sub-arrays describing the two mandatory arms, plus any of the optional
- * FT.HYBRID keys (COMBINE, LOAD, clauses, WITHCURSOR, LOCALONLY, TIMEOUT,
- * PARAMS, DIALECT). See valkey_glide_ft_common.c's ft_hybrid_build_vsim_arm()
+ * FT.HYBRID keys (COMBINE, LOAD, clauses, WITHCURSOR, TIMEOUT, PARAMS).
+ * See valkey_glide_ft_common.c's ft_hybrid_build_vsim_arm()
  * for the full shape FtHybridBuilder::toArray() produces.
  */
 int build_ft_hybrid_args(const char*   index_name,
