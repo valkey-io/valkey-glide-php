@@ -33,8 +33,21 @@ class FtTextField
         return $this;
     }
 
+    /**
+     * Keep a sort copy of the field (RediSearch). valkey-search accepts SORTABLE but ignores it:
+     * any field can be used with SORTBY.
+     *
+     * FtTextField::sortable() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtTextField::sortable().
+     */
     public function sortable(bool $sortable = true): self
     {
+        trigger_error(
+            'FtTextField::sortable() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->sortable = $sortable;
         return $this;
     }
@@ -45,8 +58,20 @@ class FtTextField
         return $this;
     }
 
+    /**
+     * Set the field weight (RediSearch). valkey-search accepts only 1.0.
+     *
+     * FtTextField::weight() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtTextField::weight().
+     */
     public function weight(float $weight): self
     {
+        trigger_error(
+            'FtTextField::weight() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->weight = $weight;
         return $this;
     }

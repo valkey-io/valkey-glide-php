@@ -43,7 +43,6 @@ class FtSearchBuilder
     private ?array $inKeys = null;
     private bool $count = false;
     private bool $withScores = false;
-    private ?string $scorer = null;
 
     /** Set the index name. */
     public function index(string $name): self
@@ -151,9 +150,21 @@ class FtSearchBuilder
         return $this;
     }
 
-    /** Set query dialect version. */
+    /**
+     * Set the query dialect version (RediSearch). valkey-search supports only dialect 2,
+     * which is also the default.
+     *
+     * FtSearchBuilder::dialect() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtSearchBuilder::dialect().
+     */
     public function dialect(int $dialect): self
     {
+        trigger_error(
+            'FtSearchBuilder::dialect() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->dialect = $dialect;
         return $this;
     }
@@ -223,18 +234,6 @@ class FtSearchBuilder
     public function withScores(bool $withScores = true): self
     {
         $this->withScores = $withScores;
-        return $this;
-    }
-
-    /**
-     * Set the scoring function used to rank results (valkey-search 1.3.0).
-     *
-     * `'BM25STD'` is the only value currently registered by the server.
-     * Has no visible effect unless combined with withScores() or sortBy().
-     */
-    public function scorer(string $scorer): self
-    {
-        $this->scorer = $scorer;
         return $this;
     }
 
@@ -345,9 +344,6 @@ class FtSearchBuilder
         }
         if ($this->withScores) {
             $options['WITHSCORES'] = true;
-        }
-        if ($this->scorer !== null) {
-            $options['SCORER'] = $this->scorer;
         }
         return $options;
     }

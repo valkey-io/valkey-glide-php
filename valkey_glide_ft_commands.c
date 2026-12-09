@@ -384,6 +384,21 @@ int execute_ft_info_command(zval* object, int argc, zval* return_value, zend_cla
     return status;
 }
 
+/* valkey-search 1.3 does not implement the FT.ALIAS* commands. Emit this first in each
+ * ftAlias*() entry point, so every call gets the notice, even one with invalid arguments or a
+ * closed client. Returns 0 from the caller if the error handler threw.
+ * TODO(#512): remove the ftAlias*() methods. */
+#define FT_ALIAS_DEPRECATION_NOTICE()                                             \
+    do {                                                                          \
+        php_error_docref(NULL,                                                    \
+                         E_DEPRECATED,                                            \
+                         "This method is deprecated: valkey-search 1.3 does not " \
+                         "implement the FT.ALIAS* commands");                     \
+        if (EG(exception)) {                                                      \
+            return 0;                                                             \
+        }                                                                         \
+    } while (0)
+
 /* ====================================================================
  * FT.ALIASADD
  * Usage: $client->ftAliasAdd(string $alias, string $index)
@@ -394,6 +409,7 @@ int execute_ft_aliasadd_command(zval* object, int argc, zval* return_value, zend
     size_t               alias_name_len = 0;
     char*                index_name     = NULL;
     size_t               index_name_len = 0;
+    FT_ALIAS_DEPRECATION_NOTICE();
 
     if (zend_parse_method_parameters(argc,
                                      object,
@@ -430,6 +446,7 @@ int execute_ft_aliasdel_command(zval* object, int argc, zval* return_value, zend
     valkey_glide_object* valkey_glide;
     char*                alias_name     = NULL;
     size_t               alias_name_len = 0;
+    FT_ALIAS_DEPRECATION_NOTICE();
 
     if (zend_parse_method_parameters(
             argc, object, "Os", &object, ce, &alias_name, &alias_name_len) == FAILURE) {
@@ -464,6 +481,7 @@ int execute_ft_aliasupdate_command(zval*             object,
     size_t               alias_name_len = 0;
     char*                index_name     = NULL;
     size_t               index_name_len = 0;
+    FT_ALIAS_DEPRECATION_NOTICE();
 
     if (zend_parse_method_parameters(argc,
                                      object,
@@ -498,6 +516,7 @@ int execute_ft_aliasupdate_command(zval*             object,
  * ==================================================================== */
 int execute_ft_aliaslist_command(zval* object, int argc, zval* return_value, zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
+    FT_ALIAS_DEPRECATION_NOTICE();
 
     if (zend_parse_method_parameters(argc, object, "O", &object, ce) == FAILURE) {
         return 0;

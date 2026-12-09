@@ -29,8 +29,21 @@ class FtNumericField
         return $this;
     }
 
+    /**
+     * Keep a sort copy of the field (RediSearch). valkey-search accepts SORTABLE but ignores it:
+     * any field can be used with SORTBY.
+     *
+     * FtNumericField::sortable() is deprecated and will be removed in the next major release.
+     * See https://github.com/valkey-io/valkey-glide-php/issues/512
+     *
+     * TODO(#512): remove FtNumericField::sortable().
+     */
     public function sortable(bool $sortable = true): self
     {
+        trigger_error(
+            'FtNumericField::sortable() is deprecated and will be removed in the next major release',
+            E_USER_DEPRECATED
+        );
         $this->sortable = $sortable;
         return $this;
     }

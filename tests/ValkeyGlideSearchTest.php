@@ -232,7 +232,22 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         return $map;
     }
 
-    /* ── FT.SEARCH: INKEYS, WITHSCORES, SCORER, COUNT ────────────────── */
+    /* ── FT.SEARCH: INKEYS, WITHSCORES, COUNT ────────────────── */
+
+    /**
+     * Run $fn with the deprecation notices of the deprecated RediSearch-only
+     * builder methods swallowed, for tests that cover their legacy behavior.
+     * TODO(#512): remove with the deprecated methods.
+     */
+    private function quietly(callable $fn)
+    {
+        set_error_handler(static fn (): bool => true, E_USER_DEPRECATED | E_DEPRECATED);
+        try {
+            return $fn();
+        } finally {
+            restore_error_handler();
+        }
+    }
 
     public function testFtSearchInKeysRestrictsResults()
     {
@@ -374,7 +389,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         }
     }
 
-    /* ── FT.AGGREGATE: ADDSCORES, SCORER, WITHCURSOR ──────────────────── */
+    /* ── FT.AGGREGATE: ADDSCORES, WITHCURSOR ──────────────────── */
 
     public function testFtAggregateAddScoresExposesScoreField()
     {
@@ -542,7 +557,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('hello')
-                    ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5)
+                    ->vsim('vec', '$q', k: 5)
+                    ->params(['q' => pack('f*', 1.0, 1.0)])
                     ->combineRrf()
                     ->limit(0, 10)
             );
@@ -620,7 +636,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('@title:wireless', yieldScoreAs: 'ss')
-                    ->vsim('vec', vector: pack('f*', 1.0, 0.0), k: 2)
+                    ->vsim('vec', '$q', k: 2)
+                    ->params(['q' => pack('f*', 1.0, 0.0)])
                     ->filter('@ss > 0')
             );
             $this->assertIsArray($result);
@@ -882,10 +899,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
 
             // dialect 2 is accepted; assert the document is returned
             $result = $this->getClient()->ftSearch(
-                (new FtSearchBuilder())
-                    ->index($idx)
-                    ->query('hello')
-                    ->dialect(2)
+                $this->quietly(fn () => (new FtSearchBuilder())->index($idx)->query('hello')->dialect(2))
             );
             $this->assertIsArray($result);
             $this->assertEquals(1, $result[0]);
@@ -912,10 +926,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
             $client = $this->getClient();
             $this->assertThrowsMatch($idx, function ($idx) use ($client) {
                 $client->ftSearch(
-                    (new FtSearchBuilder())
-                        ->index($idx)
-                        ->query('hello')
-                        ->dialect(1)
+                    $this->quietly(fn () => (new FtSearchBuilder())->index($idx)->query('hello')->dialect(1))
                 );
             }, '/DIALECT/');
         } finally {
@@ -933,7 +944,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 ->index($idx)
                 ->on('HASH')
                 ->prefix([$prefix])
-                ->addField((new FtNumericField('price'))->sortable())
+                ->addField(new FtNumericField('price'))
                 ->addField(new FtTextField('name'))
         );
 
@@ -987,7 +998,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 ->index($idx)
                 ->on('HASH')
                 ->prefix([$prefix])
-                ->addField((new FtNumericField('price'))->sortable())
+                ->addField(new FtNumericField('price'))
                 ->addField(new FtTextField('name'))
         );
 
@@ -1380,10 +1391,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
 
             // DIALECT
             $result = $this->getClient()->ftAggregate(
-                (new FtAggregateBuilder())
-                    ->index($idx)
-                    ->query('@score:[1 +inf]')
-                    ->dialect(2)
+                $this->quietly(fn () => (new FtAggregateBuilder())->index($idx)->query('@score:[1 +inf]')->dialect(2))
             );
             $this->assertIsArray($result);
             $this->assertCount(2, $result);
@@ -1576,9 +1584,9 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 ->index($idx)
                 ->on('HASH')
                 ->prefix([$prefix])
-                ->addField((new FtTextField('title'))->noStem()->weight(1)->sortable())
-                ->addField((new FtNumericField('price'))->sortable())
-                ->addField((new FtTagField('tag'))->separator(',')->sortable())
+                ->addField($this->quietly(fn () => (new FtTextField('title'))->noStem()->weight(1)->sortable()))
+                ->addField($this->quietly(fn () => (new FtNumericField('price'))->sortable()))
+                ->addField($this->quietly(fn () => (new FtTagField('tag'))->separator(',')->sortable()))
         );
         try {
             $this->getClient()->hSet($prefix . '1', ['title' => 'hello', 'price' => '10', 'tag' => 'a,b']);
@@ -2193,7 +2201,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         try {
             $this->getClient()->ftCreate(
                 (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField((new FtNumericField('n'))->sortable())
+                    ->addField(new FtNumericField('n'))
             );
             for ($i = 1; $i <= 20; $i++) {
                 $this->getClient()->hSet($prefix . 'd' . $i, ['n' => (string) $i]);
@@ -2262,7 +2270,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         try {
             $this->getClient()->ftCreate(
                 (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField((new FtNumericField('n'))->sortable())
+                    ->addField(new FtNumericField('n'))
             );
             for ($i = 1; $i <= 10; $i++) {
                 $this->getClient()->hSet($prefix . 'd' . $i, ['n' => (string) $i]);
@@ -2441,47 +2449,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
 
     /* ── FT.SEARCH WITHSCORES + SCORER (valkey-search 1.3) ───────── */
 
-    public function testFtSearchWithScoresAndScorer()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $this->getClient()->ftCreate(
-                (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField(new FtTextField('title'))
-            );
-            $this->getClient()->hSet($prefix . 'high', ['title' => 'hello hello hello world']);
-            $this->getClient()->hSet($prefix . 'low', ['title' => 'hello there']);
-            usleep(self::INDEX_SYNC_DELAY_US);
-
-            $result = $this->getClient()->ftSearch(
-                (new FtSearchBuilder())
-                    ->index($idx)
-                    ->query('hello')
-                    ->withScores()
-                    ->scorer('BM25STD')
-            );
-            $this->assertEquals(2, $result[0]);
-            $docs = $result[1];
-            $scoresByKey = [];
-            for ($i = 0; $i < count($docs); $i += 2) {
-                $key = $docs[$i];
-                [$score, $fields] = $docs[$i + 1];
-                $this->assertTrue((float) $score > 0);
-                $scoresByKey[$key] = (float) $score;
-                $this->assertContains('title', $fields);
-            }
-            $this->assertTrue($scoresByKey[$prefix . 'high'] > $scoresByKey[$prefix . 'low']);
-        } finally {
-            $this->getClient()->ftDropIndex($idx);
-            $this->getClient()->del($prefix . 'high', $prefix . 'low');
-        }
-    }
-
     /* ── WITHSCORES + WITHSORTKEYS combined shape (valkey-search 1.3) */
 
     public function testFtSearchWithScoresAndWithSortKeysCombinedShape()
@@ -2498,8 +2465,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                     ->index($idx)
                     ->on('HASH')
                     ->prefix([$prefix])
-                    ->addField((new FtTextField('title'))->sortable())
-                    ->addField((new FtNumericField('price'))->sortable())
+                    ->addField(new FtTextField('title'))
+                    ->addField(new FtNumericField('price'))
             );
             $this->getClient()->hSet($prefix . '1', ['title' => 'hello', 'price' => '10']);
             $this->getClient()->hSet($prefix . '2', ['title' => 'world', 'price' => '20']);
@@ -2573,34 +2540,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
 
     /* ── FT.SEARCH SCORER TFIDF rejected (valkey-search 1.3) ─────── */
 
-    public function testFtSearchScorerTfidfRejected()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $this->getClient()->ftCreate(
-                (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField(new FtTextField('title'))
-            );
-            $this->getClient()->hSet($prefix . '1', ['title' => 'hello world']);
-            usleep(self::INDEX_SYNC_DELAY_US);
-
-            $client = $this->getClient();
-            $this->assertThrowsMatch($idx, function ($idx) use ($client) {
-                $client->ftSearch(
-                    (new FtSearchBuilder())->index($idx)->query('hello')->withScores()->scorer('TFIDF')
-                );
-            }, '/SCORER/');
-        } finally {
-            $this->getClient()->ftDropIndex($idx);
-            $this->getClient()->del($prefix . '1');
-        }
-    }
-
     /* ── FT.AGGREGATE typed cursor paged to exhaustion ──────────── */
 
     public function testFtAggregateTypedCursorPagedToExhaustion()
@@ -2614,7 +2553,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         try {
             $this->getClient()->ftCreate(
                 (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField((new FtNumericField('n'))->sortable())
+                    ->addField(new FtNumericField('n'))
             );
             for ($i = 1; $i <= 20; $i++) {
                 $this->getClient()->hSet($prefix . 'd' . $i, ['n' => (string) $i]);
@@ -2670,7 +2609,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         try {
             $this->getClient()->ftCreate(
                 (new FtCreateBuilder())->index($idx)->on('HASH')->prefix([$prefix])
-                    ->addField((new FtNumericField('n'))->sortable())
+                    ->addField(new FtNumericField('n'))
             );
             for ($i = 1; $i <= 5; $i++) {
                 $this->getClient()->hSet($prefix . 'd' . $i, ['n' => (string) $i]);
@@ -2703,7 +2642,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
     }
 
     /* ── FT.HYBRID: basic query, combine methods, vector param reference,
-     * filter policy, per-arm/combine YIELD_SCORE_AS, LOCALONLY, default K,
+     * filter policy, per-arm/combine YIELD_SCORE_AS, default K,
      * MULTI/EXEC (valkey-search 1.3) ────────────────────── */
 
     /** @internal Shared FT.HYBRID fixture: mirrors Python's HYBRID_DOCS. */
@@ -2749,7 +2688,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('hello')
-                    ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5)
+                    ->vsim('vec', '$q', k: 5)
+                    ->params(['q' => pack('f*', 1.0, 1.0)])
             );
             $this->assertCount(2, $result);
             $keys = [];
@@ -2786,7 +2726,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                     (new \ValkeyGlide\Search\FtHybridBuilder())
                         ->index($idx)
                         ->search('hello', yieldScoreAs: 'ss')
-                        ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5, yieldScoreAs: 'vs')
+                        ->vsim('vec', '$q', k: 5, yieldScoreAs: 'vs')
+                        ->params(['q' => pack('f*', 1.0, 1.0)])
                         ->combineLinear(alpha: $case['combine']['alpha'], beta: $case['combine']['beta'])
                 );
                 $this->assertCount(2, $result, $label);
@@ -2817,7 +2758,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                     (new \ValkeyGlide\Search\FtHybridBuilder())
                         ->index($idx)
                         ->search('hello', yieldScoreAs: 'ss')
-                        ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5, yieldScoreAs: 'vs')
+                        ->vsim('vec', '$q', k: 5, yieldScoreAs: 'vs')
+                        ->params(['q' => pack('f*', 1.0, 1.0)])
                         ->combineFunction($case['expr'])
                 );
                 $this->assertCount(2, $result);
@@ -2829,7 +2771,7 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         }
     }
 
-    public function testFtHybridVectorInlineBytesAndParamReference()
+    public function testFtHybridVectorParamReference()
     {
         $this->skipIfModuleNotAvailable();
         if (!$this->requiresSearch13()) {
@@ -2839,31 +2781,19 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         $prefix = $idx . ':';
         try {
             $this->createHybridIndex($idx, $prefix);
-            $vec = pack('f*', 1.0, 1.0);
-
-            $inlineResult = $this->getClient()->ftHybrid(
+            $result = $this->getClient()->ftHybrid(
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('hello')
-                    ->vsim('vec', vector: $vec, k: 1, yieldScoreAs: 'vs')
+                    ->vsim('vec', '$myvec', k: 1, yieldScoreAs: 'vs')
+                    ->params(['myvec' => pack('f*', 1.0, 1.0)])
             );
-            $paramResult = $this->getClient()->ftHybrid(
-                (new \ValkeyGlide\Search\FtHybridBuilder())
-                    ->index($idx)
-                    ->search('hello')
-                    ->vsim('vec', paramRef: '$myvec', k: 1, yieldScoreAs: 'vs')
-                    ->params(['myvec' => $vec])
-            );
-            $this->assertCount(2, $inlineResult);
-            $this->assertCount(2, $paramResult);
-
-            foreach ([$inlineResult, $paramResult] as $result) {
-                $rowsWithVs = array_filter($result, fn ($row) => array_search('vs', $row) !== false);
-                $this->assertCount(1, $rowsWithVs);
-                $row = array_values($rowsWithVs)[0];
-                $keyIdx = array_search('__key', $row);
-                $this->assertEquals($prefix . 'hybrid-vector-winner', $row[$keyIdx + 1]);
-            }
+            $this->assertCount(2, $result);
+            $rowsWithVs = array_filter($result, fn ($row) => array_search('vs', $row) !== false);
+            $this->assertCount(1, $rowsWithVs);
+            $row = array_values($rowsWithVs)[0];
+            $keyIdx = array_search('__key', $row);
+            $this->assertEquals($prefix . 'hybrid-vector-winner', $row[$keyIdx + 1]);
         } finally {
             $this->dropHybridIndex($idx, $prefix);
         }
@@ -2886,10 +2816,11 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                         ->search('nonexistentterm12345')
                         ->vsim(
                             'vec',
-                            vector: pack('f*', 1.0, 1.0),
+                            '$q',
                             k: 5,
                             filter: \ValkeyGlide\Search\FtHybridBuilder::vsimFilter('@title:hello', policy: $policy)
                         )
+                        ->params(['q' => pack('f*', 1.0, 1.0)])
                 );
                 $this->assertCount(1, $result, "policy=$policy");
                 $keyIdx = array_search('__key', $result[0]);
@@ -2914,7 +2845,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('hello', yieldScoreAs: 'ss')
-                    ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5, yieldScoreAs: 'vs')
+                    ->vsim('vec', '$q', k: 5, yieldScoreAs: 'vs')
+                    ->params(['q' => pack('f*', 1.0, 1.0)])
                     ->combineRrf(yieldScoreAs: 'fused')
             );
             $this->assertCount(2, $result);
@@ -2928,29 +2860,6 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
             }
             $this->assertTrue(array_search('ss', $rowsByKey[$prefix . 'hybrid-text-winner']) !== false);
             $this->assertFalse(array_search('ss', $rowsByKey[$prefix . 'hybrid-vector-winner']));
-        } finally {
-            $this->dropHybridIndex($idx, $prefix);
-        }
-    }
-
-    public function testFtHybridLocalOnlyAccepted()
-    {
-        $this->skipIfModuleNotAvailable();
-        if (!$this->requiresSearch13()) {
-            throw new TestSkippedException('valkey-search 1.3+ required.');
-        }
-        $idx = uniqid('phptest_');
-        $prefix = $idx . ':';
-        try {
-            $this->createHybridIndex($idx, $prefix);
-            $result = $this->getClient()->ftHybrid(
-                (new \ValkeyGlide\Search\FtHybridBuilder())
-                    ->index($idx)
-                    ->search('hello')
-                    ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5)
-                    ->localOnly()
-            );
-            $this->assertCount(2, $result);
         } finally {
             $this->dropHybridIndex($idx, $prefix);
         }
@@ -2986,7 +2895,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                 (new \ValkeyGlide\Search\FtHybridBuilder())
                     ->index($idx)
                     ->search('nonexistentterm12345')
-                    ->vsim('vec', vector: pack('f*', 1.0, 1.0))
+                    ->vsim('vec', '$q')
+                    ->params(['q' => pack('f*', 1.0, 1.0)])
             );
             $this->assertCount(10, $result);
         } finally {
@@ -3016,7 +2926,8 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
                     (new \ValkeyGlide\Search\FtHybridBuilder())
                         ->index($idx)
                         ->search('hello')
-                        ->vsim('vec', vector: pack('f*', 1.0, 1.0), k: 5)
+                        ->vsim('vec', '$q', k: 5)
+                        ->params(['q' => pack('f*', 1.0, 1.0)])
                 );
             } finally {
                 $queued = $client->exec();

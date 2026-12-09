@@ -18,8 +18,8 @@ namespace ValkeyGlide\Search;
  *           ->index('myindex')
  *           ->on('HASH')
  *           ->prefix(['product:'])
- *           ->addField((new FtTextField('title'))->sortable())
- *           ->addField((new FtNumericField('price'))->sortable())
+ *           ->addField(new FtTextField('title'))
+ *           ->addField(new FtNumericField('price'))
  *           ->addField(FtVectorField::hnsw('embedding', 1536, 'COSINE')->m(40))
  *   );
  *
