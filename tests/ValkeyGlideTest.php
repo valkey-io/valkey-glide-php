@@ -6046,12 +6046,12 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     public function testFtAliasMethodsDeprecated()
     {
         $calls = [
-            'ftAliasAdd' => fn() => $this->valkey_glide->ftAliasAdd('a', 'i'),
-            'ftAliasDel' => fn() => $this->valkey_glide->ftAliasDel('a'),
-            'ftAliasUpdate' => fn() => $this->valkey_glide->ftAliasUpdate('a', 'i'),
-            'ftAliasList' => fn() => $this->valkey_glide->ftAliasList(),
+            'ftAliasAdd' => [fn() => $this->valkey_glide->ftAliasAdd('a', 'i'), "'FT.ALIASADD', with args beginning with: 'a' 'i'"],
+            'ftAliasDel' => [fn() => $this->valkey_glide->ftAliasDel('a'), "'FT.ALIASDEL', with args beginning with: 'a'"],
+            'ftAliasUpdate' => [fn() => $this->valkey_glide->ftAliasUpdate('a', 'i'), "'FT.ALIASUPDATE', with args beginning with: 'a' 'i'"],
+            'ftAliasList' => [fn() => $this->valkey_glide->ftAliasList(), "'FT._ALIASLIST', with args beginning with:"],
         ];
-        foreach ($calls as $name => $call) {
+        foreach ($calls as $name => [$call, $sent]) {
             for ($i = 0; $i < 2; $i++) {
                 [$error, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
                     try {
@@ -6069,6 +6069,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 }
                 // the command was still sent, not dropped after the notice
                 $this->assertStringContains('unknown command', strtolower($error));
+                $this->assertStringContains($sent, $error);
             }
         }
     }

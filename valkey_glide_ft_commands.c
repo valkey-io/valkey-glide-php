@@ -426,14 +426,14 @@ int execute_ft_aliasadd_command(zval* object, int argc, zval* return_value, zend
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
 
-    const char* args[] = {alias_name, index_name};
-    size_t      lens[] = {alias_name_len, index_name_len};
+    const char* args[] = {"FT.ALIASADD", alias_name, index_name};
+    size_t      lens[] = {sizeof("FT.ALIASADD") - 1, alias_name_len, index_name_len};
 
     return execute_ft_command_internal(valkey_glide->glide_client,
-                                       FtAliasAdd,
+                                       CustomCommand,
                                        args,
                                        lens,
-                                       2,
+                                       3,
                                        return_value,
                                        COMMAND_RESPONSE_NOT_ASSOSIATIVE);
 }
@@ -456,14 +456,14 @@ int execute_ft_aliasdel_command(zval* object, int argc, zval* return_value, zend
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
 
-    const char* args[] = {alias_name};
-    size_t      lens[] = {alias_name_len};
+    const char* args[] = {"FT.ALIASDEL", alias_name};
+    size_t      lens[] = {sizeof("FT.ALIASDEL") - 1, alias_name_len};
 
     return execute_ft_command_internal(valkey_glide->glide_client,
-                                       FtAliasDel,
+                                       CustomCommand,
                                        args,
                                        lens,
-                                       1,
+                                       2,
                                        return_value,
                                        COMMAND_RESPONSE_NOT_ASSOSIATIVE);
 }
@@ -498,14 +498,14 @@ int execute_ft_aliasupdate_command(zval*             object,
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
 
-    const char* args[] = {alias_name, index_name};
-    size_t      lens[] = {alias_name_len, index_name_len};
+    const char* args[] = {"FT.ALIASUPDATE", alias_name, index_name};
+    size_t      lens[] = {sizeof("FT.ALIASUPDATE") - 1, alias_name_len, index_name_len};
 
     return execute_ft_command_internal(valkey_glide->glide_client,
-                                       FtAliasUpdate,
+                                       CustomCommand,
                                        args,
                                        lens,
-                                       2,
+                                       3,
                                        return_value,
                                        COMMAND_RESPONSE_NOT_ASSOSIATIVE);
 }
@@ -525,11 +525,14 @@ int execute_ft_aliaslist_command(zval* object, int argc, zval* return_value, zen
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
     VALIDATE_FT_CLIENT(valkey_glide && valkey_glide->glide_client);
 
+    const char* args[] = {"FT._ALIASLIST"};
+    size_t      lens[] = {sizeof("FT._ALIASLIST") - 1};
+
     return execute_ft_command_internal(valkey_glide->glide_client,
-                                       FtAliasList,
-                                       NULL,
-                                       NULL,
-                                       0,
+                                       CustomCommand,
+                                       args,
+                                       lens,
+                                       1,
                                        return_value,
                                        COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP);
 }
