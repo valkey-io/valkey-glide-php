@@ -36,6 +36,14 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     /* Invalid eviction policy value for validation test */
     private const INVALID_EVICTION_POLICY = 99;
 
+    /* Databases the server-assisted tests write to, unused by other tests */
+    private const CACHE_DB = 12;
+    private const FLUSH_DB = 11;
+
+    /* How long to wait for a server invalidation push to arrive */
+    private const INVALIDATION_WAIT_US = 2000000;
+    private const INVALIDATION_POLL_US = 10000;
+
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);
@@ -44,7 +52,7 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     /**
      * Helper to create a connected client with client-side cache enabled.
      */
-    protected function newCachedInstance(array $cacheConfig): ValkeyGlide
+    protected function newCachedInstance(array $cacheConfig, ?int $databaseId = null): ValkeyGlide
     {
         $client = new ValkeyGlide();
         $addresses = [[
@@ -57,11 +65,13 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
                 addresses: $addresses,
                 use_tls: true,
                 advanced_config: ['tls_config' => ['use_insecure_tls' => true]],
+                database_id: $databaseId,
                 client_side_cache: $cacheConfig
             );
         } else {
             $client->connect(
                 addresses: $addresses,
+                database_id: $databaseId,
                 client_side_cache: $cacheConfig
             );
         }
@@ -86,12 +96,14 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         int $maxCacheKb = self::DEFAULT_MAX_CACHE_KB,
         int $entryTtlMs = self::DEFAULT_ENTRY_TTL_MS,
         bool $enableMetrics = true,
-        ?int $evictionPolicy = null
+        ?int $evictionPolicy = null,
+        bool $serverAssisted = false
     ): ClientSideCache {
         $builder = ClientSideCache::builder()
             ->maxCacheKb($maxCacheKb)
             ->entryTtlMs($entryTtlMs)
-            ->enableMetrics($enableMetrics);
+            ->enableMetrics($enableMetrics)
+            ->serverAssisted($serverAssisted);
 
         if ($evictionPolicy !== null) {
             $builder->evictionPolicy($evictionPolicy);
@@ -406,5 +418,195 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $this->assertEquals(self::DEFAULT_ENTRY_TTL_MS, $arr['entry_ttl_ms']);
         $this->assertEquals(ClientSideCache::EVICTION_LFU, $arr['eviction_policy']);
         $this->assertTrue($arr['enable_metrics']);
+        $this->assertFalse($arr['server_assisted']);
+
+        $this->assertTrue($this->buildCache(serverAssisted: true)->toArray()['server_assisted']);
+    }
+
+    /**
+     * Wait until $client's cache holds $expected entries, or the wait runs out.
+     */
+    protected function waitForCacheEntryCount(ValkeyGlide $client, int $expected): int
+    {
+        $waited = 0;
+        while (($count = $client->getCacheEntryCount()) !== $expected && $waited < self::INVALIDATION_WAIT_US) {
+            usleep(self::INVALIDATION_POLL_US);
+            $waited += self::INVALIDATION_POLL_US;
+        }
+        return $count;
+    }
+
+    /**
+     * GET each key until all of them are cached, or the wait runs out, and
+     * return the number of cached entries. With BCAST tracking the SET that
+     * stored a key also invalidates it, and when that push arrives after the
+     * GET it cancels the GET's cache fill, so a single GET may not cache.
+     *
+     * @param array<string, string> $values Expected value for each key.
+     */
+    protected function fillCache(ValkeyGlide $client, array $values): int
+    {
+        $waited = 0;
+        do {
+            foreach ($values as $key => $value) {
+                $this->assertEquals($value, $client->get($key));
+            }
+            $count = $client->getCacheEntryCount();
+            if ($count === count($values)) {
+                break;
+            }
+            usleep(self::INVALIDATION_POLL_US);
+            $waited += self::INVALIDATION_POLL_US;
+        } while ($waited < self::INVALIDATION_WAIT_US);
+        return $count;
+    }
+
+    /**
+     * Test that a write from another client evicts the cached entry when the
+     * cache is server-assisted, so the next GET returns the new value.
+     */
+    public function testServerAssistedInvalidation()
+    {
+        $key = 'csc_server_assisted_' . uniqid();
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
+        $client = $this->newCachedInstance($cache->toArray());
+        $writer = $this->newInstance();
+
+        $this->assertTrue($writer->set($key, 'old'));
+        $this->assertEquals(1, $this->fillCache($client, [$key => 'old']));
+
+        $this->assertTrue($writer->set($key, 'new'));
+        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
+        $this->assertEquals('new', $client->get($key));
+
+        $writer->del($key);
+        $writer->close();
+        $client->close();
+    }
+
+    /**
+     * Test that without server assistance a write from another client leaves
+     * the stale entry in the cache until its TTL runs out.
+     */
+    public function testTtlOnlyCacheKeepsStaleEntry()
+    {
+        $key = 'csc_ttl_only_' . uniqid();
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB);
+        $client = $this->newCachedInstance($cache->toArray());
+        $writer = $this->newInstance();
+
+        $this->assertTrue($writer->set($key, 'old'));
+        $this->assertEquals('old', $client->get($key));
+        $this->assertTrue($writer->set($key, 'new'));
+
+        $this->assertEquals('old', $client->get($key));
+
+        $writer->del($key);
+        $writer->close();
+        $client->close();
+    }
+
+    /**
+     * Test that a write to the same key name in another database evicts the
+     * cached entry: the server's tracking keyspace is not split by database.
+     */
+    public function testServerAssistedInvalidationIgnoresDatabase()
+    {
+        $key = 'csc_cross_db_' . uniqid();
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
+        $client = $this->newCachedInstance($cache->toArray(), self::CACHE_DB);
+        $writer = $this->newInstance();
+
+        $this->assertTrue($client->set($key, 'cached'));
+        $this->assertEquals(1, $this->fillCache($client, [$key => 'cached']));
+
+        $this->assertTrue($writer->select(0));
+        $this->assertTrue($writer->set($key, 'other database'));
+        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
+        $this->assertEquals('cached', $client->get($key));
+
+        $writer->del($key);
+        $client->del($key);
+        $writer->close();
+        $client->close();
+    }
+
+    /**
+     * Test that flushing any database empties the whole cache.
+     */
+    public function testServerAssistedFlushEmptiesCache()
+    {
+        $prefix = 'csc_flush_' . uniqid();
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
+        $client = $this->newCachedInstance($cache->toArray(), self::CACHE_DB);
+        $writer = $this->newInstance();
+
+        $values = [];
+        for ($i = 0; $i < self::MULTI_KEY_COUNT; $i++) {
+            $this->assertTrue($client->set("$prefix:$i", "value$i"));
+            $values["$prefix:$i"] = "value$i";
+        }
+        $this->assertEquals(self::MULTI_KEY_COUNT, $this->fillCache($client, $values));
+
+        $this->assertTrue($writer->select(self::FLUSH_DB));
+        $this->assertTrue($writer->flushDB());
+        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
+
+        for ($i = 0; $i < self::MULTI_KEY_COUNT; $i++) {
+            $client->del("$prefix:$i");
+        }
+        $writer->close();
+        $client->close();
+    }
+
+    /**
+     * Test that RESET, HELLO 2 and CLIENT TRACKING are refused on a
+     * server-assisted client, and that invalidation keeps working after them.
+     */
+    public function testServerAssistedRefusesTrackingChanges()
+    {
+        $key = 'csc_refuse_' . uniqid();
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
+        $client = $this->newCachedInstance($cache->toArray());
+        $writer = $this->newInstance();
+
+        $refused = [
+            'reset()' => fn () => $client->reset(),
+            'HELLO 2' => fn () => $client->rawcommand('HELLO', '2'),
+            'HELLO 2 as an int' => fn () => $client->rawcommand('HELLO', 2),
+            'CLIENT TRACKING OFF' => fn () => $client->rawcommand('CLIENT', 'TRACKING', 'OFF'),
+            'client tracking off' => fn () => $client->rawcommand('client', 'tracking', 'off'),
+        ];
+        foreach ($refused as $call) {
+            $client->clearLastError();
+            $this->assertFalse($call());
+            $this->assertStringContains('server-assisted', (string) $client->getLastError());
+        }
+
+        /* HELLO 3 keeps RESP3 and tracking, so it is allowed */
+        $this->assertIsArray($client->rawcommand('HELLO', '3'));
+
+        $this->assertTrue($writer->set($key, 'old'));
+        $this->assertEquals(1, $this->fillCache($client, [$key => 'old']));
+        $this->assertTrue($writer->set($key, 'new'));
+        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
+        $this->assertEquals('new', $client->get($key));
+
+        $writer->del($key);
+        $writer->close();
+        $client->close();
+    }
+
+    /**
+     * Test that a client without server assistance can still run RESET.
+     */
+    public function testTtlOnlyCacheAllowsReset()
+    {
+        $cache = $this->buildCache();
+        $client = $this->newCachedInstance($cache->toArray());
+
+        $this->assertTrue($client->reset());
+
+        $client->close();
     }
 }
