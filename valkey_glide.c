@@ -1414,6 +1414,7 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         }
         return FAILURE;
     }
+    valkey_glide->has_client_side_cache = client_config.client_side_cache != NULL;
 
     /* With persistent_id, reuse a client this worker kept from an earlier request */
     zend_string* persistent_key = NULL;

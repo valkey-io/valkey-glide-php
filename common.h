@@ -484,6 +484,7 @@ typedef struct {
     bool         scan_retry;         /* OPT_SCAN SCAN_RETRY: skip empty SCAN pages */
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
+    bool has_client_side_cache; /* created with client_side_cache */
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */
