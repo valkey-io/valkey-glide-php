@@ -1042,6 +1042,13 @@ int execute_reset_command(zval* object, int argc, zval* return_value, zend_class
         return 0;
     }
 
+    zend_string* reset_name = zend_string_init("RESET", sizeof("RESET") - 1, 0);
+    bool         refused    = valkey_glide_refuse_tracking_change(valkey_glide, reset_name, NULL);
+    zend_string_release(reset_name);
+    if (refused) {
+        return 0;
+    }
+
     /* RESET drops authentication, the database and the protocol version */
     valkey_glide_mark_connection_state_changed(valkey_glide);
 

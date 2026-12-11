@@ -93,6 +93,8 @@ static int valkey_glide_cluster_create_connection(
         FAILURE) {
         return FAILURE;
     }
+    valkey_glide->server_assisted_cache = client_config.base.client_side_cache &&
+                                          client_config.base.client_side_cache->server_assisted;
 
     /* Parse cluster-specific advanced config options */
     client_config.refresh_topology_from_initial_nodes = false; /* Default value */

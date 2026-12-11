@@ -2712,6 +2712,22 @@
    fun:*glide_core*scope*register_client*
 }
 
+# redis-rs client-side cache registry (CACHE_REGISTRY, a process-lifetime
+# global map of cache ID to weak cache reference) grows when a client with a
+# new client_side_cache ID is created; see redis::cache::get_or_create_cache.
+# The map is never dropped, and hashbrown holds only an interior pointer into
+# its backing table, so valgrind reports the live table as possibly lost.
+{
+   redis_cache_registry_rehash
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   ...
+   fun:*hashbrown*raw*RawTable*reserve_rehash*
+   ...
+   fun:*redis*cache*get_or_create_cache*
+}
+
 # glide-core LIB_NAME_PATTERN (client_info_tag / lib_name validation, see
 # validate_effective_lib_name) is a process-lifetime LazyLock<Regex>. Its
 # regex-automata lazy DFA cache grows its internal hashbrown table on first

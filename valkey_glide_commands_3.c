@@ -2374,6 +2374,10 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
             }
         }
     }
+    if (valkey_glide_refuse_tracking_change(
+            valkey_glide, Z_STR(z_args[0]), arg_count > 1 ? Z_STR(z_args[1]) : NULL)) {
+        return 0;
+    }
     {
         const char* sub     = arg_count > 1 ? Z_STRVAL(z_args[1]) : NULL;
         size_t      sub_len = arg_count > 1 ? Z_STRLEN(z_args[1]) : 0;

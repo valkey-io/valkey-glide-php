@@ -748,6 +748,12 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
         zval* metrics_zv =
             zend_hash_str_find(cache_ht, "enable_metrics", sizeof("enable_metrics") - 1);
         config->client_side_cache->enable_metrics = metrics_zv ? zend_is_true(metrics_zv) : false;
+
+        /* Parse server_assisted (optional, default false) */
+        zval* server_assisted_zv =
+            zend_hash_str_find(cache_ht, "server_assisted", sizeof("server_assisted") - 1);
+        config->client_side_cache->server_assisted =
+            server_assisted_zv ? zend_is_true(server_assisted_zv) : false;
     } else {
         config->client_side_cache = NULL;
     }
@@ -1414,6 +1420,8 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         }
         return FAILURE;
     }
+    valkey_glide->server_assisted_cache =
+        client_config.client_side_cache && client_config.client_side_cache->server_assisted;
 
     /* With persistent_id, reuse a client this worker kept from an earlier request */
     zend_string* persistent_key = NULL;
