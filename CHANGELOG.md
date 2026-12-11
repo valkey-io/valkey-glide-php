@@ -26,7 +26,6 @@ Release notes are published on [GitHub Releases](https://github.com/valkey-io/va
 
 ### Features
 
-* Add server-assisted invalidation to client-side caching: `ClientSideCache::builder()->serverAssisted()` (array key `server_assisted`) sends `CLIENT TRACKING ON BCAST` on every connection, so a write from any client evicts the cached entry (SWAPDB is not tracked). Requires RESP3. The server pushes an invalidation for every write on the node, in any database, to every tracking connection. On such a client `reset()`, and `HELLO 2` or `CLIENT TRACKING` through `rawcommand()`, are refused, since they would stop invalidation ([#532](https://github.com/valkey-io/valkey-glide-php/issues/532))
 * Add `search_coordinator` connection option to spread cluster `ftSearch()`/`ftAggregate()` across shards ([#497](https://github.com/valkey-io/valkey-glide-php/pull/497))
 * Add `DELEX` command for standalone and cluster clients ([#500](https://github.com/valkey-io/valkey-glide-php/issues/500))
 * `hSetEx` accepts the PHPRedis signature `hSetEx(string $key, array $fields, ?array $expiry = null)`, with key `NX`/`XX` conditions (Valkey 9.1+), `EXAT`, `PXAT`, and `KEEPTTL` through the `$expiry` array, e.g. `['XX', 'FNX', 'EX' => 60]` ([#399](https://github.com/valkey-io/valkey-glide-php/issues/399))
