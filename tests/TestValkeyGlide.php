@@ -196,6 +196,7 @@ $default_classes = implode(',', [
     'valkeyglidemonitor',
     'valkeyglidenodediscoverymode',
     'ftbuildervalidation',
+    'clientsidecache',
 ]);
 
 $classes = getClassArray($opt['class'] ?? $default_classes);
