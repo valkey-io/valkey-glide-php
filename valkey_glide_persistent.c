@@ -138,6 +138,15 @@ bool valkey_glide_persistent_begin(
         return false;
     }
 
+    /* Leave the client-side cache ID out of the key: ClientSideCache::builder() gives every
+     * build a new random ID, so a cache built per request would never match a kept client. The
+     * address, database and credentials stay in the key, and a client that called select() is not
+     * kept, so a reused client's cache only holds this configuration's keys */
+    char* cache_id = NULL;
+    if (config->client_side_cache) {
+        cache_id                            = config->client_side_cache->cache_id;
+        config->client_side_cache->cache_id = (char*) "";
+    }
     size_t   len           = 0;
     uint8_t* request_bytes = create_connection_request(&len,
                                                        config,
@@ -145,6 +154,9 @@ bool valkey_glide_persistent_begin(
                                                        periodic_checks_manual,
                                                        is_cluster,
                                                        refresh_topology_from_initial_nodes);
+    if (config->client_side_cache) {
+        config->client_side_cache->cache_id = cache_id;
+    }
     if (!request_bytes) {
         return false; /* the caller checks EG(exception) */
     }
@@ -310,7 +322,10 @@ static void persistent_release(valkey_glide_object* valkey_glide, bool closing) 
         discard = &persistent_stats.discarded_fork;
     } else if (closing) {
         discard = &persistent_stats.closed;
-    } else if (valkey_glide->persistent_dirty) {
+    } else if (valkey_glide->persistent_dirty ||
+               (valkey_glide->persistent_selected && valkey_glide->has_client_side_cache)) {
+        /* After select(), the client-side cache, keyed by key name only, holds entries read from
+         * another database, which the next request would read */
         discard = &persistent_stats.discarded_state;
     } else {
         if (valkey_glide->persistent_watching && !persistent_client_unwatch(entry->client)) {
