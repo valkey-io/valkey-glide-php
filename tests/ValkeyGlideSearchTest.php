@@ -1963,6 +1963,51 @@ class ValkeyGlideSearchTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testFtAggregateDistinctishAndQuantileReducers()
+    {
+        $this->skipIfModuleNotAvailable();
+        if (!$this->requiresSearch13()) {
+            throw new TestSkippedException('valkey-search 1.3+ required for COUNT_DISTINCTISH/QUANTILE.');
+        }
+        $idx = uniqid('phptest_');
+        $prefix = $idx . ':';
+        try {
+            $this->getClient()->ftCreate(
+                (new FtCreateBuilder())
+                    ->index($idx)
+                    ->on('HASH')
+                    ->prefix([$prefix])
+                    ->addField(new FtTagField('category'))
+                    ->addField(new FtNumericField('price'))
+            );
+            $this->getClient()->hSet($prefix . '1', ['category' => 'a', 'price' => '10']);
+            $this->getClient()->hSet($prefix . '2', ['category' => 'a', 'price' => '30']);
+            $this->getClient()->hSet($prefix . '3', ['category' => 'a', 'price' => '10']);
+            usleep(self::INDEX_SYNC_DELAY_US);
+
+            $result = $this->getClient()->ftAggregate(
+                (new FtAggregateBuilder())
+                    ->index($idx)
+                    ->query('*')
+                    ->groupBy(['@category'], [
+                        FtReducer::countDistinctish('@price')->as('approx_prices'),
+                        FtReducer::quantile('@price', 0)->as('lowest'),
+                        FtReducer::quantile('@price', 1)->as('highest'),
+                    ])
+            );
+            $this->assertCount(1, $result);
+            $row = $result[0];
+            foreach (['approx_prices' => 2.0, 'lowest' => 10.0, 'highest' => 30.0] as $name => $expected) {
+                $at = array_search($name, $row);
+                $this->assertTrue($at !== false);
+                $this->assertEquals($expected, (float) $row[$at + 1]);
+            }
+        } finally {
+            $this->getClient()->ftDropIndex($idx);
+            $this->getClient()->del($prefix . '1', $prefix . '2', $prefix . '3');
+        }
+    }
+
     /* ── FT.SEARCH / FT.AGGREGATE VECTOR_RANGE (valkey-search 1.3) ────── */
 
     public function testFtSearchVectorRange()
