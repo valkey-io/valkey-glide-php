@@ -2984,4 +2984,65 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertConnected($client);
         $client->close();
     }
+
+    /**
+     * Test that a server-assisted client-side cache is invalidated by writes
+     * from another client on every shard, and that RESET is refused.
+     */
+    public function testClientSideCacheServerAssistedInvalidation()
+    {
+        $client = new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            read_from: ValkeyGlide::READ_FROM_PRIMARY,
+            client_side_cache: [
+                'cache_id' => 'cluster_server_assisted_' . uniqid(),
+                'max_cache_kb' => 1024,
+                'entry_ttl_ms' => 0,
+                'server_assisted' => true,
+            ],
+        );
+        $writer = $this->newInstance();
+
+        /* Hash tags spread the keys over different slots */
+        $keys = [];
+        foreach (['a', 'b', 'c', 'd', 'e', 'f'] as $tag) {
+            $keys[] = '{' . $tag . '}csc_cluster_' . uniqid();
+        }
+        foreach ($keys as $key) {
+            $this->assertTrue($writer->set($key, 'old'));
+        }
+        /* The SET's own invalidation can cancel the first GET's cache fill, so GET again
+         * until every key is cached */
+        for ($waited = 0; $waited < 200; $waited++) {
+            foreach ($keys as $key) {
+                $this->assertEquals('old', $client->get($key));
+            }
+            if ($client->getCacheEntryCount() === count($keys)) {
+                break;
+            }
+            usleep(10000);
+        }
+        $this->assertEquals(count($keys), $client->getCacheEntryCount());
+
+        foreach ($keys as $key) {
+            $this->assertTrue($writer->set($key, 'new'));
+        }
+        for ($waited = 0; $client->getCacheEntryCount() > 0 && $waited < 200; $waited++) {
+            usleep(10000);
+        }
+        $this->assertEquals(0, $client->getCacheEntryCount());
+        foreach ($keys as $key) {
+            $this->assertEquals('new', $client->get($key));
+        }
+
+        $client->clearLastError();
+        $this->assertFalse($client->reset());
+        $this->assertStringContains('server-assisted', (string) $client->getLastError());
+
+        $writer->del(...$keys);
+        $writer->close();
+        $client->close();
+    }
 }

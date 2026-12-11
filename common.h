@@ -281,6 +281,7 @@ typedef struct {
     int eviction_policy; /* Eviction policy: use CONNECTION_REQUEST__EVICTION_POLICY__* constants */
     bool has_eviction_policy; /* true if user explicitly set eviction_policy */
     bool enable_metrics;      /* Whether to enable cache metrics */
+    bool server_assisted;     /* Invalidate entries via CLIENT TRACKING (RESP3 only) */
 } valkey_glide_client_side_cache_config_t;
 
 typedef struct {
@@ -484,6 +485,7 @@ typedef struct {
     bool         scan_retry;         /* OPT_SCAN SCAN_RETRY: skip empty SCAN pages */
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
+    bool server_assisted_cache; /* client_side_cache has server_assisted: keep CLIENT TRACKING on */
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */

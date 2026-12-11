@@ -334,9 +334,10 @@ uint8_t* create_connection_request(
     ConnectionRequest__ClientSideCache client_side_cache_msg =
         CONNECTION_REQUEST__CLIENT_SIDE_CACHE__INIT;
     if (config->client_side_cache) {
-        client_side_cache_msg.cache_id       = config->client_side_cache->cache_id;
-        client_side_cache_msg.max_cache_kb   = config->client_side_cache->max_cache_kb;
-        client_side_cache_msg.enable_metrics = config->client_side_cache->enable_metrics;
+        client_side_cache_msg.cache_id        = config->client_side_cache->cache_id;
+        client_side_cache_msg.max_cache_kb    = config->client_side_cache->max_cache_kb;
+        client_side_cache_msg.enable_metrics  = config->client_side_cache->enable_metrics;
+        client_side_cache_msg.server_assisted = config->client_side_cache->server_assisted;
 
         client_side_cache_msg.entry_ttl_ms = config->client_side_cache->entry_ttl_ms;
 
@@ -605,6 +606,30 @@ void valkey_glide_update_saved_request_database(valkey_glide_object* valkey_glid
     }
     saved_request_update_t update = {.set_database = true, .database_id = (uint32_t) dbindex};
     update_saved_request(valkey_glide, &update);
+}
+
+/* Refuse a command that would end server-assisted cache invalidation: RESET and HELLO 2 turn
+ * CLIENT TRACKING off or switch the connection to RESP2, which carries no invalidation pushes,
+ * and CLIENT TRACKING changes it directly. The cache would then serve stale entries, and the
+ * core would reconnect with RESP2, which server_assisted rejects. Sets the last error and
+ * returns true when the command is refused. sub is the command's second word, or NULL */
+bool valkey_glide_refuse_tracking_change(valkey_glide_object* valkey_glide,
+                                         zend_string*         name,
+                                         zend_string*         sub) {
+    if (!valkey_glide->server_assisted_cache) {
+        return false;
+    }
+    if (zend_string_equals_literal_ci(name, "RESET") ||
+        (zend_string_equals_literal_ci(name, "HELLO") && sub &&
+         zend_string_equals_literal(sub, "2")) ||
+        (zend_string_equals_literal_ci(name, "CLIENT") && sub &&
+         zend_string_equals_literal_ci(sub, "TRACKING"))) {
+        valkey_glide_set_last_error(valkey_glide,
+                                    "RESET, HELLO 2 and CLIENT TRACKING would stop server-assisted "
+                                    "cache invalidation and are refused on this client");
+        return true;
+    }
+    return false;
 }
 
 #define ARG_IS(i, literal) zend_string_equals_literal_ci(args[i], literal)
