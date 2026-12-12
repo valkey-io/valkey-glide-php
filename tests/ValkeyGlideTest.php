@@ -8782,6 +8782,13 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                     $this->valkey_glide->$cmd($key, $it);
                 });
                 $this->assertNull($it);
+
+                /* A finished '0' iterator throws too, rather than returning false */
+                $it = '0';
+                $this->assertThrows(ValkeyGlideException::class, function () use ($cmd, $key, &$it) {
+                    $this->valkey_glide->$cmd($key, $it);
+                });
+                $this->assertEquals('0', $it);
             }
             if ($this->valkey_glide instanceof ValkeyGlideCluster) {
                 /* A scan that ran would store the next cursor id */
@@ -8796,6 +8803,12 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                     $this->valkey_glide->scan($it);
                 });
                 $this->assertNull($it);
+
+                $it = '0';
+                $this->assertThrows(ValkeyGlideException::class, function () use (&$it) {
+                    $this->valkey_glide->scan($it);
+                });
+                $this->assertEquals('0', $it);
             }
 
             /* The batch is still usable */
@@ -8806,8 +8819,131 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('{scanbatch}s', '{scanbatch}h', '{scanbatch}z');
     }
 
-    /* A SCAN command that gets an error reply releases its iterator's previous cursor string
-     * when it resets the iterator (#414) */
+    /* scan() with the '0' iterator the last page left returns false, as in PHPRedis, so the
+     * usual PHPRedis loop ends instead of starting a new pass (#523) */
+    public function testScanFinishedIteratorReturnsFalse()
+    {
+        $prefix = '{scanfin}:' . uniqid() . ':';
+        $keys = [];
+        for ($i = 0; $i < 30; $i++) {
+            $keys["{$prefix}{$i}"] = 'v';
+        }
+        $this->valkey_glide->mset($keys);
+
+        foreach ([null, ValkeyGlide::SCAN_RETRY] as $mode) {
+            $client = $this->newInstance();
+            if ($mode !== null) {
+                $this->assertTrue($client->setOption(ValkeyGlide::OPT_SCAN, $mode));
+            }
+
+            $seen = [];
+            $calls = 0;
+            $it = null;
+            while (($page = $client->scan($it, "{$prefix}*", 10)) !== false) {
+                $this->assertIsArray($page);
+                /* SCAN can return a key more than once */
+                foreach ($page as $key) {
+                    $seen[$key] = true;
+                }
+                /* Far more calls than one pass of the key space needs */
+                if (++$calls === 10000) {
+                    break;
+                }
+            }
+
+            $this->assertLT(10000, $calls);
+            $this->assertEquals('0', $it);
+            $this->assertNull($client->getLastError());
+            $seen = array_keys($seen);
+            sort($seen);
+            $expected = array_keys($keys);
+            sort($expected);
+            $this->assertEquals($expected, $seen);
+
+            /* Still finished: false again, iterator untouched */
+            $this->assertFalse($client->scan($it, "{$prefix}*", 10));
+            $this->assertEquals('0', $it);
+
+            /* The int 0 is finished too, without a "Cursor must be string" warning */
+            $it = 0;
+            error_clear_last();
+            $this->assertFalse($client->scan($it, "{$prefix}*", 10));
+            $this->assertNull(error_get_last());
+            $this->assertTrue($it === 0);
+            $this->assertNull($client->getLastError());
+
+            $client->close();
+        }
+
+        $this->valkey_glide->del(...array_keys($keys));
+    }
+
+    /* sScan(), hScan() and zScan() with a '0' iterator return false without an error and leave
+     * the iterator alone (#523) */
+    public function testKeyedScanFinishedIteratorReturnsFalse()
+    {
+        $set = '{keyedscanfin}s';
+        $hash = '{keyedscanfin}h';
+        $zset = '{keyedscanfin}z';
+        $this->valkey_glide->del($set, $hash, $zset);
+        $this->valkey_glide->sAdd($set, 'a', 'b', 'c');
+        $this->valkey_glide->hSet($hash, 'f1', 'v1');
+        $this->valkey_glide->hSet($hash, 'f2', 'v2');
+        $this->valkey_glide->zAdd($zset, 1, 'm1', 2, 'm2');
+
+        $expected = [
+            'sScan' => [$set, ['a', 'b', 'c']],
+            'hScan' => [$hash, ['f1' => 'v1', 'f2' => 'v2']],
+            'zScan' => [$zset, ['m1' => 1.0, 'm2' => 2.0]],
+        ];
+
+        foreach ($expected as $cmd => [$key, $members]) {
+            $this->valkey_glide->clearLastError();
+            $it = '0';
+            $this->assertFalse($this->valkey_glide->$cmd($key, $it));
+            $this->assertNull($this->valkey_glide->getLastError());
+            $this->assertEquals('0', $it);
+
+            /* The int 0 is finished too, without a "Cursor must be string" warning */
+            $it = 0;
+            error_clear_last();
+            $this->assertFalse($this->valkey_glide->$cmd($key, $it));
+            $this->assertNull(error_get_last());
+            $this->assertNull($this->valkey_glide->getLastError());
+            $this->assertTrue($it === 0);
+
+            /* Scan a small key to the end, then call again */
+            $it = null;
+            $got = [];
+            $calls = 0;
+            while (($page = $this->valkey_glide->$cmd($key, $it)) !== false) {
+                $this->assertIsArray($page);
+                $got = $cmd === 'sScan' ? array_merge($got, $page) : $got + $page;
+                if (++$calls === 1000) {
+                    break;
+                }
+            }
+            $this->assertLT(1000, $calls);
+            $this->assertEquals('0', $it);
+            $this->assertNull($this->valkey_glide->getLastError());
+            if ($cmd === 'sScan') {
+                sort($got);
+            } else {
+                ksort($got);
+            }
+            /* Weak: zScan() returns scores as strings */
+            $this->assertEqualsWeak($members, $got);
+
+            $this->assertFalse($this->valkey_glide->$cmd($key, $it));
+            $this->assertEquals('0', $it);
+            $this->assertNull($this->valkey_glide->getLastError());
+        }
+
+        $this->valkey_glide->del($set, $hash, $zset);
+    }
+
+    /* A SCAN command that gets an error reply leaves its iterator unchanged, so a retry resumes
+     * the scan (#523), and frees the copy of its cursor (#414) */
     public function testScanErrorDoesNotLeakIterator()
     {
         $key = '{scanleak}' . uniqid();
@@ -8829,12 +8965,14 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             };
         }
 
-        foreach ($calls as $call) {
+        foreach ($calls as $cmd => $call) {
             for ($i = 0; $i < 20; $i++) {
                 $call($i);
             }
-            /* The error path ran: the call failed and reset the iterator */
-            $this->assertEquals([false, '0'], $call(0));
+            /* The error path ran: the call failed, set the last error and kept the iterator */
+            $this->valkey_glide->clearLastError();
+            $this->assertEquals([false, $cmd === 'scan' ? 'x0' : '1000'], $call(0));
+            $this->assertIsString($this->valkey_glide->getLastError());
 
             $before = memory_get_usage();
             for ($i = 0; $i < 2000; $i++) {
@@ -8844,6 +8982,56 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
 
         $this->valkey_glide->del($key);
+    }
+
+    /* After a failed page, calling again with the same iterator resumes the scan instead of
+     * ending it (#523) */
+    public function testKeyedScanResumesAfterError()
+    {
+        $set = '{scanresume}s';
+        $wrong = '{scanresume}str';
+        $members = [];
+        for ($i = 0; $i < 200; $i++) {
+            $members[] = "m$i";
+        }
+        $this->valkey_glide->del($set, $wrong);
+        $this->valkey_glide->sAdd($set, ...$members);
+        $this->valkey_glide->set($wrong, 'not a set');
+
+        $it = null;
+        $seen = [];
+        $page = $this->valkey_glide->sScan($set, $it);
+        $this->assertIsArray($page);
+        foreach ($page as $member) {
+            $seen[$member] = true;
+        }
+        $this->assertNotEquals('0', $it);
+
+        /* A failed page: WRONGTYPE leaves the non-zero iterator as it was */
+        $before = $it;
+        $this->valkey_glide->clearLastError();
+        $this->assertFalse($this->valkey_glide->sScan($wrong, $it));
+        $this->assertStringContains('WRONGTYPE', $this->valkey_glide->getLastError());
+        $this->assertEquals($before, $it);
+
+        /* Retrying with that iterator finishes the scan */
+        $calls = 0;
+        while (($page = $this->valkey_glide->sScan($set, $it)) !== false) {
+            foreach ($page as $member) {
+                $seen[$member] = true;
+            }
+            if (++$calls === 10000) {
+                break;
+            }
+        }
+        $this->assertLT(10000, $calls);
+        $this->assertEquals('0', $it);
+        $got = array_keys($seen);
+        sort($got);
+        sort($members);
+        $this->assertEquals($members, $got);
+
+        $this->valkey_glide->del($set, $wrong);
     }
 
     public function testSScan()
@@ -11927,9 +12115,12 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $it = null;
         do {
             $batch = $client->scan($it, $pattern, 1000);
-            if (is_array($batch)) {
-                $keys = array_merge($keys, $batch);
+            if ($batch === false) {
+                /* false with an unfinished iterator is a failed page: fail instead of looping forever */
+                $this->assertTrue((string) $it === '0', 'SCAN failed: ' . $client->getLastError());
+                break;
             }
+            $keys = array_merge($keys, $batch);
         } while ($it != 0);
         sort($keys);
         return $keys;
@@ -11942,7 +12133,13 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $it = null;
         do {
             $batch = $client->scan($it, $pattern, $count);
-            $pages[] = is_array($batch) ? $batch : [];
+            if ($batch === false) {
+                /* false with an unfinished iterator is a failed page: fail instead of looping forever */
+                $this->assertTrue((string) $it === '0', 'SCAN failed: ' . $client->getLastError());
+                $pages[] = [];
+                break;
+            }
+            $pages[] = $batch;
         } while ($it != 0);
         return $pages;
     }
@@ -11954,7 +12151,13 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $it = null;
         do {
             $batch = $client->sscan($key, $it, $pattern, $count);
-            $pages[] = is_array($batch) ? $batch : [];
+            if ($batch === false) {
+                /* false with an unfinished iterator is a failed page: fail instead of looping forever */
+                $this->assertTrue((string) $it === '0', 'SSCAN failed: ' . $client->getLastError());
+                $pages[] = [];
+                break;
+            }
+            $pages[] = $batch;
         } while ($it != 0);
         return $pages;
     }
