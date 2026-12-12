@@ -274,8 +274,15 @@ def patch_rust_types_rs(rust_types_file):
             log_message("Applied cert_reload.interval_seconds patch")
 
         # Fix recovery_requests_queue_size: changed from Option<u32> to u32.
-        recovery_queue_pattern = r'let recovery_requests_queue_size = value\.recovery_requests_queue_size;'
-        recovery_queue_replacement = 'let recovery_requests_queue_size = none_if_zero(value.recovery_requests_queue_size);'
+        # The PHP extension sends the queue size plus 1, so a wire 0 stays "unset"
+        # (core default) and an explicit size of 0 (queue disabled) can be sent as 1.
+        # The pattern also matches the older none_if_zero(...) patch so that an
+        # already-patched tree is updated.
+        recovery_queue_pattern = (
+            r'let recovery_requests_queue_size = '
+            r'(?:value\.recovery_requests_queue_size|none_if_zero\(value\.recovery_requests_queue_size\));'
+        )
+        recovery_queue_replacement = 'let recovery_requests_queue_size = value.recovery_requests_queue_size.checked_sub(1);'
         if re.search(recovery_queue_pattern, new_content):
             if not needs_patching:
                 create_backup(rust_types_file)
@@ -316,7 +323,7 @@ def verify_rust_patch(rust_types_file):
         unix_socket_path_fixed = 'Some(PathBuf::from(&*value.unix_socket_path))' in content
         proto_uds_init_fixed = 'unix_socket_path: Some(path.into())' not in content
         cert_reload_interval_fixed = 'interval_seconds: none_if_zero(proto_reload.interval_seconds)' in content
-        recovery_queue_fixed = 'let recovery_requests_queue_size = none_if_zero(value.recovery_requests_queue_size);' in content
+        recovery_queue_fixed = 'let recovery_requests_queue_size = value.recovery_requests_queue_size.checked_sub(1);' in content
 
         all_fixed = (tcp_nodelay_fixed and pubsub_fixed and jitter_fixed and
                      refresh_fixed and compression_fixed and read_only_fixed and

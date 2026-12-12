@@ -493,11 +493,14 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
     /* An array sets the interval, an int is a PERIODIC_CHECK_* constant */
     HashTable* periodic_checks_ht = NULL;
 
+    zend_long recovery_requests_queue_size         = 0;
+    zend_bool recovery_requests_queue_size_is_null = 1;
+
     valkey_glide_php_common_constructor_params_t common_params;
     valkey_glide_init_common_constructor_params(&common_params);
     valkey_glide_object* valkey_glide;
 
-    ZEND_PARSE_PARAMETERS_START(0, 26)
+    ZEND_PARSE_PARAMETERS_START(0, 27)
     Z_PARAM_OPTIONAL
     Z_PARAM_STRING_OR_NULL(name, name_len)
     Z_PARAM_ARRAY_OR_NULL(seeds)
@@ -525,6 +528,7 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
     Z_PARAM_STRING_OR_NULL(lib_name, lib_name_len)
     Z_PARAM_STRING_OR_NULL(client_info_tag, client_info_tag_len)
     Z_PARAM_BOOL_OR_NULL(search_coordinator, search_coordinator_is_null)
+    Z_PARAM_LONG_OR_NULL(recovery_requests_queue_size, recovery_requests_queue_size_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
@@ -575,6 +579,9 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
     common_params.client_side_cache          = client_side_cache;
     common_params.address_resolver           = address_resolver;
     common_params.circuit_breaker            = circuit_breaker;
+
+    common_params.recovery_requests_queue_size         = recovery_requests_queue_size;
+    common_params.recovery_requests_queue_size_is_null = recovery_requests_queue_size_is_null;
 
     /* Map PHPRedis parameters to ValkeyGlide parameters */
     zval auth_storage;
