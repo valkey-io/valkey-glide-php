@@ -2999,13 +2999,22 @@ class ValkeyGlide
      * Subscribe to one or more glob-style patterns
      *
      * @param array     $patterns One or more patterns to subscribe to.
-     * @param callable  $cb       A callback with the following prototype:
+     * @param callable  $cb       A callback with the following prototype, the same argument
+     *                            order as PHPRedis:
      *
      *                            <code>
-     *                            function ($valkey_glide, $channel, $message) { }
+     *                            function ($valkey_glide, $pattern, $channel, $message) { }
      *                            </code>
      *
+     *                            $pattern is the subscribed pattern that matched, and $channel
+     *                            the channel the message was published to.
+     *
      * @see https://valkey.io/commands/psubscribe
+     *
+     * @example
+     * $valkey_glide->psubscribe(['news.*'], function ($valkey_glide, $pattern, $channel, $message) {
+     *     echo "[$pattern] $channel: $message\n";
+     * });
      *
      * @return bool True if we were subscribed.
      */
