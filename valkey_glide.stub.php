@@ -1718,6 +1718,7 @@ class ValkeyGlide
      *                           'PERSIST'                  # Remove any configured expiration on the key.
      *                       ];
      *                       </code>
+     *                       Option names are case-insensitive.
      *
      * @return ValkeyGlide|string|bool The key's value or false if it didn't exist.
      *
@@ -2111,6 +2112,18 @@ class ValkeyGlide
      * @param string $key The key of the hash.
      * @param array $fields Array of field names to retrieve.
      * @param array|null $options Optional expiration settings.
+     *                           <code>
+     *                           $options = [
+     *                               'EX'      => <seconds>      # Expire in N seconds
+     *                               'PX'      => <milliseconds> # Expire in N milliseconds
+     *                               'EXAT'    => <timestamp>    # Expire at a unix timestamp (in seconds)
+     *                               'PXAT'    => <mstimestamp>  # Expire at a unix timestamp (in milliseconds)
+     *                               'PERSIST' => true           # Remove any configured expiration on the fields
+     *                           ];
+     *                           </code>
+     *                           Option names are case-insensitive. The 'PERSIST' key removes the
+     *                           expiration whatever its value. If several are given, the first of
+     *                           EX, PX, EXAT, PXAT, PERSIST in that order is used.
      *
      * @return ValkeyGlide|array|false Returns an associative array of field-value pairs, with false for a
      *                                 field that does not exist, or false on failure.

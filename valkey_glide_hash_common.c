@@ -3663,33 +3663,59 @@ int execute_hgetex_command(zval* object, int argc, zval* return_value, zend_clas
     args->fields      = field_array;
     args->field_count = field_count;
 
-    // Parse options array if provided (consistent with getEx)
+    // Parse options array if provided. Option names are matched case-insensitively;
+    // expiry values stay 64-bit (PXAT is in milliseconds). A PERSIST key enables PERSIST
+    // whatever its value.
     if (options && Z_TYPE_P(options) == IS_ARRAY) {
-        HashTable* opts_ht = Z_ARRVAL_P(options);
-        zval*      z_val;
+        HashTable*   opts_ht = Z_ARRVAL_P(options);
+        zend_string* opt_key;
+        zval*        opt_val;
+        zval*        z_ex      = NULL;
+        zval*        z_px      = NULL;
+        zval*        z_exat    = NULL;
+        zval*        z_pxat    = NULL;
+        bool         z_persist = false;
+
+        ZEND_HASH_FOREACH_STR_KEY_VAL(opts_ht, opt_key, opt_val) {
+            if (opt_key == NULL) {
+                continue;
+            }
+            if (zend_string_equals_literal_ci(opt_key, "EX")) {
+                z_ex = opt_val;
+            } else if (zend_string_equals_literal_ci(opt_key, "PX")) {
+                z_px = opt_val;
+            } else if (zend_string_equals_literal_ci(opt_key, "EXAT")) {
+                z_exat = opt_val;
+            } else if (zend_string_equals_literal_ci(opt_key, "PXAT")) {
+                z_pxat = opt_val;
+            } else if (zend_string_equals_literal_ci(opt_key, "PERSIST")) {
+                z_persist = true;
+            }
+        }
+        ZEND_HASH_FOREACH_END();
 
         // Check for EX (seconds)
-        if ((z_val = zend_hash_str_find(opts_ht, "EX", 2)) != NULL) {
-            args->expiry      = (int) zval_get_long(z_val);
+        if (z_ex != NULL) {
+            args->expiry      = (long long) zval_get_long(z_ex);
             args->expiry_type = "EX";
         }
         // Check for PX (milliseconds)
-        else if ((z_val = zend_hash_str_find(opts_ht, "PX", 2)) != NULL) {
-            args->expiry      = (int) zval_get_long(z_val);
+        else if (z_px != NULL) {
+            args->expiry      = (long long) zval_get_long(z_px);
             args->expiry_type = "PX";
         }
         // Check for EXAT (unix timestamp)
-        else if ((z_val = zend_hash_str_find(opts_ht, "EXAT", 4)) != NULL) {
-            args->expiry      = (int) zval_get_long(z_val);
+        else if (z_exat != NULL) {
+            args->expiry      = (long long) zval_get_long(z_exat);
             args->expiry_type = "EXAT";
         }
         // Check for PXAT (unix timestamp in milliseconds)
-        else if ((z_val = zend_hash_str_find(opts_ht, "PXAT", 4)) != NULL) {
-            args->expiry      = (int) zval_get_long(z_val);
+        else if (z_pxat != NULL) {
+            args->expiry      = (long long) zval_get_long(z_pxat);
             args->expiry_type = "PXAT";
         }
         // Check for PERSIST
-        else if (zend_hash_str_exists(opts_ht, "PERSIST", 7)) {
+        else if (z_persist) {
             args->expiry_type = "PERSIST";
         }
     }

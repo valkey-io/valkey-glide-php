@@ -1302,46 +1302,45 @@ int parse_core_options(zval* options, core_options_t* opts) {
     HashTable* ht = Z_ARRVAL_P(options);
     zval*      entry;
 
-    /* Parse expiry options */
-    if ((entry = zend_hash_str_find(ht, "EX", 2)) != NULL && Z_TYPE_P(entry) == IS_LONG) {
-        opts->expire_seconds = Z_LVAL_P(entry);
-        opts->has_expire     = 1;
-    }
-
-    if ((entry = zend_hash_str_find(ht, "PX", 2)) != NULL && Z_TYPE_P(entry) == IS_LONG) {
-        opts->expire_milliseconds = Z_LVAL_P(entry);
-        opts->has_expire          = 1;
-        opts->has_pexpire         = 1;
-    }
-
-    /* Parse EXAT option - unix timestamp in seconds */
-    if ((entry = zend_hash_str_find(ht, "EXAT", 4)) != NULL && Z_TYPE_P(entry) == IS_LONG) {
-        opts->expire_at_seconds = Z_LVAL_P(entry);
-        opts->has_expire        = 1;
-        opts->has_exat          = 1;
-    }
-
-    /* Parse PXAT option - unix timestamp in milliseconds */
-    if ((entry = zend_hash_str_find(ht, "PXAT", 4)) != NULL && Z_TYPE_P(entry) == IS_LONG) {
-        opts->expire_at_milliseconds = Z_LVAL_P(entry);
-        opts->has_expire             = 1;
-        opts->has_pxat               = 1;
-    }
-
-    /* Parse PERSIST option - associative format ['PERSIST' => true] */
-    if ((entry = zend_hash_str_find(ht, "PERSIST", 7)) != NULL) {
-        opts->persist = zend_is_true(entry);
-    }
-
-    /* Parse indexed array format ['PERSIST'] */
+    /* Parse expiry options. Option names are matched case-insensitively: both
+     * the associative format (['EX' => 60], ['persist' => true]) and the indexed
+     * array format (['PERSIST']). */
     zend_string* option_key;
     zend_ulong   num_key;
     ZEND_HASH_FOREACH_KEY_VAL(ht, num_key, option_key, entry) {
-        if (option_key == NULL && Z_TYPE_P(entry) == IS_STRING) {
+        if (option_key == NULL) {
             /* Handle numeric keys - check if value is "PERSIST" */
-            if (strcasecmp(Z_STRVAL_P(entry), "PERSIST") == 0) {
+            if (Z_TYPE_P(entry) == IS_STRING && strcasecmp(Z_STRVAL_P(entry), "PERSIST") == 0) {
                 opts->persist = 1;
             }
+        } else if (zend_string_equals_literal_ci(option_key, "EX")) {
+            if (Z_TYPE_P(entry) == IS_LONG) {
+                opts->expire_seconds = Z_LVAL_P(entry);
+                opts->has_expire     = 1;
+            }
+        } else if (zend_string_equals_literal_ci(option_key, "PX")) {
+            if (Z_TYPE_P(entry) == IS_LONG) {
+                opts->expire_milliseconds = Z_LVAL_P(entry);
+                opts->has_expire          = 1;
+                opts->has_pexpire         = 1;
+            }
+        } else if (zend_string_equals_literal_ci(option_key, "EXAT")) {
+            /* EXAT - unix timestamp in seconds */
+            if (Z_TYPE_P(entry) == IS_LONG) {
+                opts->expire_at_seconds = Z_LVAL_P(entry);
+                opts->has_expire        = 1;
+                opts->has_exat          = 1;
+            }
+        } else if (zend_string_equals_literal_ci(option_key, "PXAT")) {
+            /* PXAT - unix timestamp in milliseconds */
+            if (Z_TYPE_P(entry) == IS_LONG) {
+                opts->expire_at_milliseconds = Z_LVAL_P(entry);
+                opts->has_expire             = 1;
+                opts->has_pxat               = 1;
+            }
+        } else if (zend_string_equals_literal_ci(option_key, "PERSIST")) {
+            /* PERSIST - associative format ['PERSIST' => true] */
+            opts->persist = zend_is_true(entry);
         }
     }
     ZEND_HASH_FOREACH_END();
