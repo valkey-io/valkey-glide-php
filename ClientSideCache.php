@@ -29,9 +29,9 @@ namespace ValkeyGlide\Cache;
  * Persistent clients (persistent_id, pconnect() or $persistent) are the exception
  * to both rules. A kept client is reused by a later request with the same
  * configuration whatever its ClientSideCache instance, and keeps the cache it
- * was created with: entries and metrics carry over between requests, so with an
- * entryTtlMs of 0 an entry lasts until the client is closed. A client that
- * called select() is not kept.
+ * was created with: entries and metrics carry over between requests. With an
+ * entryTtlMs of 0, an entry stays until the cache evicts it (maxCacheKb) or the
+ * client is closed. A client that called select() is not kept.
  */
 class ClientSideCache
 {
