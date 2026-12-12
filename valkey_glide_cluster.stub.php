@@ -227,6 +227,35 @@ class ValkeyGlideCluster
     public const OPT_SCAN = UNKNOWN;
 
     /**
+     * Runtime option: throw ValkeyGlideException when a request times out or
+     * loses its connection (GLIDE-only, off by default). setOption() takes the
+     * value as a bool.
+     *
+     * Off, such a command returns false like any other failed command, and
+     * getLastError() holds the error. On, it throws, as PHPRedis throws
+     * RedisException, with the core's message and its error type as the code:
+     * 2 for a timeout, 3 for a lost connection.
+     *
+     * Only the core's Timeout and Disconnect error classes throw. Other
+     * connection failures that the core reports with another error type (such
+     * as ClusterDown, an unreachable host or a client that is closing) still
+     * return false. Server error replies (WRONGTYPE, NOSCRIPT, ...) never
+     * throw. Errors of single commands inside a pipeline() reply are still
+     * returned as false elements. Commands that throw on any failure whatever
+     * this option says, such as publish(), pubsub(), fcall() and the JSON and
+     * FT commands, keep their exception and message; with this option on, a
+     * timeout or lost connection sets the exception's code to 2 or 3.
+     * updateConnectionPassword(),
+     * clearConnectionPassword() and refreshIamToken() throw on any error
+     * whatever this option says.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
+     *
+     */
+    public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int

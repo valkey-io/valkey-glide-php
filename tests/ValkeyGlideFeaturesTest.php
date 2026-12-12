@@ -3238,4 +3238,230 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->close();
         }
     }
+
+    /* A client like newInstance()'s with a 150 ms request timeout */
+    private function newClientWithShortTimeout(): ValkeyGlide
+    {
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
+        $client = new ValkeyGlide();
+        $client->connect(
+            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            use_tls: (bool) $this->getTLS(),
+            credentials: $credentials,
+            request_timeout: 150,
+            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+        );
+        return $client;
+    }
+
+    /* Stalls every client for 1000 ms, so a request with a 150 ms timeout times out. Returns
+     * when the pause ends (microtime). */
+    private function pauseServer(): float
+    {
+        $this->assertTrue($this->valkey_glide->rawcommand('CLIENT', 'PAUSE', '1000', 'ALL'));
+        return microtime(true) + 1.0;
+    }
+
+    /* Waits until the pause or sleep that ends at $until is over, so later requests with the
+     * default timeout do not time out */
+    private function waitUntilResumed(?float $until): void
+    {
+        if ($until !== null && ($left = $until - microtime(true)) > -0.1) {
+            usleep((int) (($left + 0.1) * 1000000));
+        }
+    }
+
+    /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
+     * and its Timeout error type (2) as the code */
+    private function assertThrowsTimeout(callable $call): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains('timed out', $e->getMessage());
+            $this->assertEquals(2, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    public function testThrowOnIoErrorOption()
+    {
+        $client = $this->newInstance();
+        $this->assertEquals(100, ValkeyGlide::OPT_THROW_ON_IO_ERROR);
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true));
+        $this->assertTrue($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false));
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $client->close();
+    }
+
+    /* By default a timed-out request returns false and sets the last error (#523) */
+    public function testIoErrorReturnsFalseByDefault()
+    {
+        $client = $this->newClientWithShortTimeout();
+        $resumed_at = null;
+        try {
+            $resumed_at = $this->pauseServer();
+            $this->assertFalse($client->get('io_error_key'));
+            $this->assertStringContains('timed out', $client->getLastError());
+        } finally {
+            $this->waitUntilResumed($resumed_at);
+            $client->close();
+        }
+    }
+
+    /* With OPT_THROW_ON_IO_ERROR a timed-out request throws; server errors still return false */
+    public function testThrowOnIoErrorThrowsOnTimeout()
+    {
+        $key = 'io_error_' . uniqid();
+        $list = $key . ':list';
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $resumed_at = null;
+        try {
+            $resumed_at = $this->pauseServer();
+            $this->assertThrowsTimeout(fn () => $client->set($key, 'during the pause'));
+            $this->assertStringContains('timed out', $client->getLastError());
+            $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+            /* A later call that sends no request does not throw for the earlier timeout */
+            $this->assertIsArray($client->getStatistics());
+            $client->close();
+            $this->waitUntilResumed($resumed_at);
+
+            /* The timed-out set may still run once the pause ends; a server error reply is not
+             * an I/O error */
+            $other = $this->newInstance();
+            $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertTrue($other->set($key, 'after'));
+                $this->assertEquals('after', $other->get($key));
+                $this->assertEquals(1, $other->rPush($list, 'a'));
+                $this->assertFalse($other->get($list));
+                $this->assertStringContains('WRONGTYPE', $other->getLastError());
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $this->waitUntilResumed($resumed_at);
+            $client->close();
+            $this->valkey_glide->del($key, $list);
+        }
+    }
+
+    /*
+     * A nested call on the same object whose request times out throws inside it only: the outer
+     * call, which made the nested call from its argument's __toString(), still returns its own
+     * result. A subscribe callback cannot be the vehicle: it may send only unsubscribe commands,
+     * and UNSUBSCRIBE is not subject to the request timeout.
+     */
+    public function testThrowOnIoErrorNestedCallKeepsOuterResult()
+    {
+        $key = 'io_error_nested_' . uniqid();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $resumed_at = null;
+        $nested = null;
+        $value = new class (function () use ($client, $key, &$resumed_at, &$nested) {
+            $resumed_at = $this->pauseServer();
+            try {
+                $client->get($key);
+            } catch (ValkeyGlideException $e) {
+                $nested = $e;
+            }
+            $this->waitUntilResumed($resumed_at);
+            return 'outer value';
+        }) {
+            public function __construct(private Closure $to_string)
+            {
+            }
+
+            public function __toString(): string
+            {
+                return ($this->to_string)();
+            }
+        };
+        try {
+            $this->assertTrue($client->mset([$key => $value]));
+            $this->assertTrue($nested instanceof ValkeyGlideException, 'The nested get() should throw');
+            $this->assertStringContains('timed out', $nested?->getMessage() ?? '');
+            $this->assertEquals(2, $nested?->getCode());
+            $this->assertEquals('outer value', $this->valkey_glide->get($key));
+        } finally {
+            $this->waitUntilResumed($resumed_at);
+            $client->close();
+            $this->valkey_glide->del($key);
+        }
+    }
+
+    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
+     * $message */
+    private function assertThrowsWithCode(callable $call, int $code, string $message): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains($message, $e->getMessage());
+            $this->assertEquals($code, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    /*
+     * publish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $channel = 'io_error_channel_' . uniqid();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $resumed_at = null;
+        try {
+            $resumed_at = $this->pauseServer();
+            $this->assertThrowsTimeout(fn () => $client->publish($channel, 'message'));
+            $this->assertThrowsTimeout(fn () => $client->pubsub('numsub', [$channel]));
+            $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', []));
+            $this->waitUntilResumed($resumed_at);
+
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false);
+            $resumed_at = $this->pauseServer();
+            $this->assertThrowsWithCode(fn () => $client->publish($channel, 'message'), 0, 'timed out');
+            $client->close();
+            $this->waitUntilResumed($resumed_at);
+
+            /* With the option on, failures that record no I/O error keep code 0 */
+            $other = $this->newInstance();
+            $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->publish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', []),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $this->waitUntilResumed($resumed_at);
+            $client->close();
+        }
+    }
 }

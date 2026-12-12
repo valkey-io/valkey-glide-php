@@ -2463,6 +2463,49 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         }
     }
 
+    /* With OPT_THROW_ON_IO_ERROR a timed-out scan page throws, and the cursor still resumes it */
+    public function testScanTimeoutThrowsWithThrowOnIoError()
+    {
+        $pids = $this->localPrimaryPids();
+        if ($pids === null) {
+            $this->markTestSkipped('Needs the cluster primaries to run on this host');
+            return;
+        }
+        [$pattern, $expected] = $this->createScanKeys();
+        $client = $this->newClientForStoppedPrimaries();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $cursor = new ClusterScanCursor();
+            $keys = $client->scan($cursor, $pattern, 10);
+            $failedId = $cursor->getNextCursor();
+            $cursor = new ClusterScanCursor($failedId);
+            $this->assertFalse($cursor->isFinished());
+
+            $thrown = null;
+            try {
+                $this->whileStopped($pids, fn () => $client->scan($cursor, $pattern, 10));
+            } catch (ValkeyGlideException $e) {
+                $thrown = $e;
+            }
+            $this->assertTrue($thrown !== null, 'The timed-out page must throw');
+            $this->assertStringContains('timed out', $thrown?->getMessage() ?? '');
+            /* The core's Timeout error type */
+            $this->assertEquals(2, $thrown?->getCode());
+            $this->assertEquals($failedId, $cursor->getNextCursor());
+
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            while (!$cursor->isFinished()) {
+                $keys = array_merge($keys, $client->scan($cursor, $pattern, 10));
+                $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            }
+            sort($keys);
+            $this->assertEquals($expected, array_values(array_unique($keys)));
+        } finally {
+            $this->valkey_glide->del($expected);
+            $client->close();
+        }
+    }
+
     /* With SCAN_RETRY, a failed round after an empty one hands back the cursor of the failed round */
     public function testScanRetryFailureKeepsCursorResumable()
     {

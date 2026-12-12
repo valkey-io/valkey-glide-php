@@ -476,6 +476,7 @@ struct CommandResult* pubsub_command(const void*          connection,
     } else {
         result = command(connection, 0, command_type, arg_count, args, args_len, NULL, 0, 0);
     }
+    valkey_glide_note_io_error(connection, result);
     /* A lazy client's resolver may have closed clients while it ran; drain before a
      * subscribe() blocks */
     valkey_glide_run_deferred_closes();
@@ -573,6 +574,16 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
 
             info->in_flight = NULL;
             free_pubsub_message(msg);
+        }
+
+        // A callback that threw ends the loop, so the exception reaches the subscribe() caller
+        // instead of the loop waiting for a message that may never come. The cleanup below
+        // still unsubscribes.
+        if (EG(exception)) {
+            mutex_lock(&info->queue_mutex);
+            info->is_active = false;
+            mutex_unlock(&info->queue_mutex);
+            break;
         }
     }
 
@@ -678,6 +689,9 @@ static int execute_subscribe_command(const void*      connection,
     ZEND_HASH_FOREACH_END();
 
     subscribe_blocking_loop((uintptr_t) connection, unsubscribe_type);
+    if (EG(exception)) {
+        return 0;
+    }
 
     ZVAL_TRUE(return_value);
     return 1;

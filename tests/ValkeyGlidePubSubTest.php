@@ -847,6 +847,94 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * Run a subscriber script (args: host, port, channel, sync_file, result_file), publish one
+     * message once it has subscribed, and return [its result, its error, its exit code]. The
+     * result is null if the script wrote none within $timeoutSeconds.
+     */
+    private function runCallbackSubscriber(string $script, string $channel, float $timeoutSeconds = 5): array
+    {
+        $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
+        $result_file = tempnam(sys_get_temp_dir(), 'result_');
+        $error_file = $result_file . '.error';
+        @unlink($sync_file);
+        @unlink($result_file);
+
+        $cmd = $this->buildSubscriberCommand(
+            __DIR__ . '/scripts/' . $script,
+            $this->getHost(),
+            $this->getPort(),
+            $channel,
+            $sync_file,
+            $result_file
+        );
+        $proc = proc_open($cmd, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+
+        $result = null;
+        $exit_code = null;
+        try {
+            $timeout = microtime(true) + 5;
+            while (!file_exists($sync_file) && microtime(true) < $timeout) {
+                usleep(100000);
+            }
+
+            if (!file_exists($error_file)) {
+                $pub = new ValkeyGlide();
+                $pub->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
+                try {
+                    $this->assertTrue(
+                        $this->waitForSubscribers($pub, [$channel => 1]),
+                        'Subscriber should be registered before publishing'
+                    );
+                    $pub->publish($channel, 'trigger');
+                } finally {
+                    $pub->close();
+                }
+
+                $timeout = microtime(true) + $timeoutSeconds;
+                do {
+                    usleep(50000);
+                    clearstatcache();
+                    if (file_exists($result_file) && filesize($result_file) > 0) {
+                        $result = file_get_contents($result_file);
+                        break;
+                    }
+                } while (!file_exists($error_file) && microtime(true) < $timeout);
+            }
+
+            // A crash while the subscriber shuts down shows only in its exit code
+            if ($result !== null) {
+                $exit_code = $this->waitForExit($proc, $pipes);
+            }
+            $error = file_exists($error_file) ? file_get_contents($error_file) : null;
+        } finally {
+            foreach ($pipes as $pipe) {
+                @fclose($pipe);
+            }
+            @proc_terminate($proc);
+            @proc_close($proc);
+            @unlink($sync_file);
+            @unlink($result_file);
+            @unlink($error_file);
+        }
+        return [$result, $error, $exit_code];
+    }
+
+    /**
+     * An exception thrown by the callback ends subscribe(), which unsubscribes and rethrows it to
+     * its caller, instead of waiting for the next message.
+     */
+    public function testPubSubCallbackExceptionEndsSubscribe()
+    {
+        [$result, $error, $exit_code] = $this->runCallbackSubscriber(
+            'subscriber_throw_in_callback.php',
+            'test_throw_cb_' . uniqid()
+        );
+        $this->assertNull($error);
+        $this->assertEquals('caught: thrown by the callback, ping ok, subscribers 0, closed', $result);
+        $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
      * Verify OPT_PREFIX applies to SUBSCRIBE, PUBLISH and PUBSUB NUMSUB channels, as in PHPRedis.
      */
     public function testPubSubPrefix()
