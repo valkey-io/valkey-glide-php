@@ -3316,9 +3316,9 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
         $awake_at = null;
         try {
-            /* The node that holds $key sleeps for 1 s */
-            $awake_at = microtime(true) + 1.0;
-            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
+            /* The node that holds $key sleeps for 2 s, so four 150 ms timeouts fit with room to spare */
+            $awake_at = microtime(true) + 2.0;
+            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '2.0'));
             $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
             $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
             $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
@@ -3331,7 +3331,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $client->close();
             $this->waitUntilAwake($awake_at);
 
-            /* Failures that are not I/O errors keep code 0 with the option on */
+            /* With the option on, failures that record no I/O error keep code 0 */
             $other = $this->newClusterInstance();
             $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
             try {
