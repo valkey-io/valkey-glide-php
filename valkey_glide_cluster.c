@@ -640,6 +640,7 @@ PHP_METHOD(ValkeyGlideCluster, close) {
     bool      owned      = client_ptr && valkey_glide->client_pid == getpid();
     /* close() also closes a persistent client, as in PHPRedis >= 4.2 */
     valkey_glide_release_client(valkey_glide, true);
+    valkey_glide->closed = true;
     /* The registry lock may have been held at fork() by a thread the child
      * does not have, so an inherited client leaves the registry alone */
     if (owned) {

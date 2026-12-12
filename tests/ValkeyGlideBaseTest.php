@@ -172,6 +172,20 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         }
         $this->fail('No ValkeyGlideException thrown');
     }
+
+    /* Asserts that $call throws a ValkeyGlideException (not any other Throwable) with $message */
+    protected function assertThrowsGlideException(string $message, callable $call, string $what = ''): bool
+    {
+        try {
+            $call();
+        } catch (Throwable $e) {
+            if (!$e instanceof ValkeyGlideException) {
+                return $this->fail("$what: expected ValkeyGlideException, got " . get_class($e) . ': ' . $e->getMessage());
+            }
+            return $this->assertEquals($message, $e->getMessage());
+        }
+        return $this->fail("$what: no exception");
+    }
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);

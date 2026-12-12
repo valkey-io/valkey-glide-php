@@ -516,6 +516,7 @@ typedef struct {
     zend_string* last_error;
 
     pid_t client_pid; /* process that created glide_client (fork detection) */
+    bool  closed;     /* close() was called; read only while glide_client is NULL */
 
     bool throw_on_io_error; /* OPT_THROW_ON_IO_ERROR */
     /* Core error type (Timeout or Disconnect) and message of the last request of the current
