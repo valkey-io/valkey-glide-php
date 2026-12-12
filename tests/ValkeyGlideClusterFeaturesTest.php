@@ -603,6 +603,38 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testPersistentClientKeyIncludesRecoveryRequestsQueueSize()
+    {
+        // A persistent client is only reused for the same recovery requests queue size
+        $new_client = function ($size) {
+            $params = [
+                'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                'use_tls'                      => $this->getTLS(),
+                'credentials'                  => $this->getAuth(),
+                'persistent'                   => true,
+                'recovery_requests_queue_size' => $size,
+            ];
+            if ($this->getTLS()) {
+                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            }
+            return new ValkeyGlideCluster(...$params);
+        };
+        // Releasing the object keeps its client for the next construction
+        $client_id = fn($size) => $new_client($size)->rawcommand('test', 'CLIENT', 'ID');
+
+        $sizes = [0, 500, null];
+        try {
+            $id = $client_id($sizes[0]);
+            $this->assertEquals($id, $client_id($sizes[0]));
+            $this->assertNotEquals($id, $client_id($sizes[1]));
+            $this->assertNotEquals($id, $client_id($sizes[2]));
+        } finally {
+            foreach ($sizes as $size) {
+                $new_client($size)->close();
+            }
+        }
+    }
+
     /**
      * Regression test for issue #344. With periodic checks enabled (the default) the
      * client used to send a manual interval of 0 seconds, so the core ran topology
@@ -823,6 +855,99 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $valkey_glide->del('search_coordinator_key');
         } finally {
             $valkey_glide->close();
+        }
+    }
+
+    public function testConstructorWithRecoveryRequestsQueueSize()
+    {
+        foreach ([0, 500] as $size) {
+            $params = [
+                'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                'use_tls'                      => $this->getTLS(),
+                'credentials'                  => $this->getAuth(),
+                'recovery_requests_queue_size' => $size,
+            ];
+            if ($this->getTLS()) {
+                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            }
+            $valkey_glide = new ValkeyGlideCluster(...$params);
+
+            try {
+                $key = "recovery_requests_queue_size_key_$size";
+                $this->assertTrue($valkey_glide->set($key, 'v'));
+                $this->assertEquals('v', $valkey_glide->get($key));
+                $this->assertEquals(1, $valkey_glide->del($key));
+            } finally {
+                $valkey_glide->close();
+            }
+        }
+    }
+
+    public function testConstructorWithRecoveryRequestsQueueSizeOutOfRange()
+    {
+        foreach ([-1, 4294967295] as $size) {
+            $this->assertThrowsMatch(
+                $size,
+                fn($size) => new ValkeyGlideCluster(
+                    addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                    recovery_requests_queue_size: $size
+                ),
+                '/^recovery_requests_queue_size must be an integer between 0 and 4294967294\.$/'
+            );
+        }
+    }
+
+    public function testRecoveryRequestsQueueSizeReachesCore()
+    {
+        // The core logs the queue size it decoded at info level when it creates a client. This
+        // catches a core built without the checked_sub(1) patch, which would log the size plus 1,
+        // or log nothing for 0. null logs no size: the core then uses its default (1000).
+        $log_file = sys_get_temp_dir() . '/valkey-glide-recovery-queue-' . uniqid() . '.log';
+        $sizes = [0, 500, null];
+        $tag = 'rrqs-' . uniqid();
+
+        try {
+            $this->assertTrue(valkey_glide_logger_set_config('info', $log_file));
+            foreach ($sizes as $i => $size) {
+                $params = [
+                    'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                    'use_tls'                      => $this->getTLS(),
+                    'credentials'                  => $this->getAuth(),
+                    'client_name'                  => "$tag-$i",
+                    'recovery_requests_queue_size' => $size,
+                ];
+                if ($this->getTLS()) {
+                    $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                }
+                (new ValkeyGlideCluster(...$params))->close();
+            }
+
+            // The file appender adds a date suffix to the file name
+            $content = '';
+            for ($attempt = 0; $attempt < 20; $attempt++) {
+                $content = implode('', array_map('file_get_contents', glob("$log_file*")));
+                if (substr_count($content, "Client name: $tag-") >= count($sizes)) {
+                    break;
+                }
+                usleep(100000);
+            }
+
+            $logged = [];
+            foreach (explode('Connection configuration', $content) as $entry) {
+                if (!preg_match("/Client name: $tag-(\\d+)/", $entry, $name)) {
+                    continue;
+                }
+                // Upstream formats the line as "Recovery requests queue size: {}: N"
+                $logged[(int) $name[1]] = preg_match('/Recovery requests queue size: (?:\{\}: )?(\d+)/', $entry, $m)
+                    ? (int) $m[1]
+                    : null;
+            }
+            ksort($logged);
+            $this->assertEquals($sizes, $logged);
+        } finally {
+            foreach (glob("$log_file*") as $file) {
+                unlink($file);
+            }
         }
     }
 

@@ -495,6 +495,17 @@ $client = new ValkeyGlideCluster(
 );
 ```
 
+### Requests During Cluster Recovery
+
+While a cluster connection recovers (a reconnect or a slot refresh), the core buffers incoming requests and retries them once recovery completes. `recovery_requests_queue_size` caps how many it buffers; requests beyond the cap fail immediately with `Connection in recovery`. Leave it unset (`null`) for the core default of 1000, or set it to `0` to disable the queue so requests fail fast during recovery instead of waiting up to the request timeout. A PHP client sends one request at a time, so `0` is the setting that changes behaviour. With `0`, a request whose node connection drops is not retried transparently after the reconnect; it fails with `Connection in recovery`. When the core falls back to reconnecting to the initial nodes, requests fail fast whatever this setting is, and requests already buffered fail too. Valid values are 0 to 4294967294; the option exists on `ValkeyGlideCluster` only.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    recovery_requests_queue_size: 0 // fail fast during cluster recovery
+);
+```
+
 ### Timeouts
 
 | Timeout | Default | Set with |

@@ -207,6 +207,9 @@ void valkey_glide_init_common_constructor_params(
     params->client_side_cache          = NULL;
     params->circuit_breaker            = NULL;
     params->address_resolver           = NULL;
+
+    params->recovery_requests_queue_size         = 0;
+    params->recovery_requests_queue_size_is_null = 1;
 }
 
 /* A credential string reaches the core as a NUL-terminated C string, so an embedded NUL would cut
@@ -240,6 +243,21 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
     /* Set inflight requests limit to -1 (unset). A synchronous API does not need a request limit
        since it is effectively one-request-at-a-time. */
     config->inflight_requests_limit = -1;
+
+    /* Recovery requests queue size: -1 (unset) keeps the core default. Cluster only. */
+    config->recovery_requests_queue_size = -1;
+    if (is_cluster && !params->recovery_requests_queue_size_is_null) {
+        /* The upper bound leaves room for the +1 wire encoding in create_connection_request. */
+        if (params->recovery_requests_queue_size < 0 ||
+            (int64_t) params->recovery_requests_queue_size > (int64_t) UINT32_MAX - 1) {
+            const char* error_message =
+                "recovery_requests_queue_size must be an integer between 0 and 4294967294.";
+            VALKEY_LOG_ERROR("valkey_glide_build_client_config_base", error_message);
+            zend_throw_exception(get_valkey_glide_exception_ce(), error_message, 0);
+            return FAILURE;
+        }
+        config->recovery_requests_queue_size = (int64_t) params->recovery_requests_queue_size;
+    }
 
     /* Set client availability zone.
      *
