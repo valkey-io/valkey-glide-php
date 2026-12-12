@@ -3182,4 +3182,108 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $client->close();
         }
     }
+
+    /* A cluster client with a 150 ms request timeout */
+    private function newClusterClientWithShortTimeout(): ValkeyGlideCluster
+    {
+        return new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            request_timeout: 150,
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+        );
+    }
+
+    /* Waits until the DEBUG SLEEP that ends at $until is over, so later requests to the node do
+     * not time out */
+    private function waitUntilAwake(?float $until): void
+    {
+        if ($until !== null && ($left = $until - microtime(true)) > -0.1) {
+            usleep((int) (($left + 0.1) * 1000000));
+        }
+    }
+
+    /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
+     * and its Timeout error type (2) as the code */
+    private function assertThrowsTimeout(callable $call): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains('timed out', $e->getMessage());
+            $this->assertEquals(2, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    public function testThrowOnIoErrorOption()
+    {
+        $client = $this->newClusterInstance();
+        $this->assertEquals(100, ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR);
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true));
+        $this->assertTrue($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false));
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $client->close();
+    }
+
+    /* By default a timed-out request returns false and sets the last error (#523) */
+    public function testIoErrorReturnsFalseByDefault()
+    {
+        $route = ['type' => 'primarySlotKey', 'key' => '{io_error}'];
+        $client = $this->newClusterClientWithShortTimeout();
+        $awake_at = null;
+        try {
+            /* The node sleeps for 1 s; the request times out after 150 ms */
+            $awake_at = microtime(true) + 1.0;
+            $this->assertFalse($client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
+            $this->assertStringContains('timed out', $client->getLastError());
+        } finally {
+            $this->waitUntilAwake($awake_at);
+            $client->close();
+        }
+    }
+
+    /* With OPT_THROW_ON_IO_ERROR a timed-out request throws; server errors still return false */
+    public function testThrowOnIoErrorThrowsOnTimeout()
+    {
+        $key = '{io_error}' . uniqid();
+        $list = $key . ':list';
+        $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        $awake_at = null;
+        try {
+            $awake_at = microtime(true) + 1.0;
+            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
+            $this->assertStringContains('timed out', $client->getLastError());
+            /* The node still sleeps */
+            $this->assertThrowsTimeout(fn () => $client->set($key, 'during the sleep'));
+            $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+            /* A later call that sends no request does not throw for the earlier timeout */
+            $this->assertIsArray($client->getStatistics());
+            $client->close();
+            $this->waitUntilAwake($awake_at);
+
+            /* A server error reply is not an I/O error */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertTrue($other->set($key, 'after'));
+                $this->assertEquals('after', $other->get($key));
+                $this->assertEquals(1, $other->rPush($list, 'a'));
+                $this->assertFalse($other->get($list));
+                $this->assertStringContains('WRONGTYPE', $other->getLastError());
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $this->waitUntilAwake($awake_at);
+            $client->close();
+            $this->valkey_glide->del($key, $list);
+        }
+    }
 }

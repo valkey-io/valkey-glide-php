@@ -1154,6 +1154,7 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
                                          NULL,  /* options */
                                          0      /* span_ptr */
     );
+    valkey_glide_note_io_error(valkey_glide->glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
 

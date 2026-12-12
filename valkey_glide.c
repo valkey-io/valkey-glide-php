@@ -855,6 +855,37 @@ static bool fork_guard_exempt(zend_string* name) {
            zend_string_equals_literal_ci(name, "_prefix");
 }
 
+/* Run a ValkeyGlide or ValkeyGlideCluster method. With OPT_THROW_ON_IO_ERROR, a request of the
+ * call that timed out or lost its connection throws instead of returning the handler's result,
+ * with the core's message and its error type (2 Timeout, 3 Disconnect) as the code. A nested call
+ * on the same object (from a resolver, destructor or pub/sub callback) gets its own error, and
+ * the outer call's error is restored after it. */
+static void valkey_glide_io_error_call(zif_handler handler, INTERNAL_FUNCTION_PARAMETERS) {
+    valkey_glide_object* valkey_glide =
+        VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, Z_OBJ(EX(This)));
+    uint8_t      outer_type          = valkey_glide->pending_io_error;
+    zend_string* outer_message       = valkey_glide->pending_io_message;
+    valkey_glide->pending_io_error   = 0;
+    valkey_glide->pending_io_message = NULL;
+
+    handler(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+
+    uint8_t      type                = valkey_glide->pending_io_error;
+    zend_string* message             = valkey_glide->pending_io_message;
+    valkey_glide->pending_io_error   = outer_type;
+    valkey_glide->pending_io_message = outer_message;
+    if (type && valkey_glide->throw_on_io_error && !EG(exception)) {
+        zval_ptr_dtor(return_value);
+        ZVAL_UNDEF(return_value);
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             message ? ZSTR_VAL(message) : "Request failed with an I/O error",
+                             type);
+    }
+    if (message) {
+        zend_string_release(message);
+    }
+}
+
 static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
     zend_function* func  = EX(func);
     int            index = 0;
@@ -892,7 +923,11 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         RETURN_THROWS();
     }
 
-    handler(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+    if (index == FORK_GUARD_MONITOR) {
+        handler(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        return;
+    }
+    valkey_glide_io_error_call(handler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static bool fork_guard_wraps(zend_class_entry* ce, zend_function* func) {
@@ -1067,11 +1102,18 @@ void valkey_glide_set_last_error(valkey_glide_object* valkey_glide, const char* 
     if (!valkey_glide || !msg) {
         return;
     }
-    valkey_glide_clear_last_error(valkey_glide);
 
     if (strncmp(msg, server_prefix, sizeof(server_prefix) - 1) == 0) {
         msg += sizeof(server_prefix) - 1;
     }
+    /* valkey_glide_note_io_error() and the command path can record the same error. Returning
+     * early also matters when msg is last_error's own text: the release below would free it
+     * before the copy (a use-after-free). */
+    if (valkey_glide->last_error &&
+        zend_string_equals_cstr(valkey_glide->last_error, msg, strlen(msg))) {
+        return;
+    }
+    valkey_glide_clear_last_error(valkey_glide);
     valkey_glide->last_error = zend_string_init(msg, strlen(msg), 0);
 }
 
@@ -1093,6 +1135,33 @@ void valkey_glide_record_command_error(valkey_glide_object* valkey_glide, Comman
     }
 }
 
+/* Called right after each FFI request a method makes for its caller: a request timeout or lost
+ * connection marks the object that owns glide_client, so the method wrapper can throw for it
+ * (OPT_THROW_ON_IO_ERROR), and sets its last error whichever path handles the result. Server
+ * error replies have other codes and are left to the command path. */
+void valkey_glide_note_io_error(const void* glide_client, CommandResult* result) {
+    if (!result || !result->command_error) {
+        return;
+    }
+    RequestErrorType type = result->command_error->command_error_type;
+    if (type != VALKEY_GLIDE_ERROR_TYPE_TIMEOUT && type != VALKEY_GLIDE_ERROR_TYPE_DISCONNECT) {
+        return;
+    }
+    /* NULL if a resolver callable closed the object while the request ran */
+    valkey_glide_object* valkey_glide = valkey_glide_prefix_find_object(glide_client);
+    if (!valkey_glide) {
+        return;
+    }
+    valkey_glide_record_command_error(valkey_glide, result);
+    /* The later of two failed requests of one call decides what it throws */
+    if (valkey_glide->pending_io_message) {
+        zend_string_release(valkey_glide->pending_io_message);
+    }
+    valkey_glide->pending_io_error = (uint8_t) type;
+    valkey_glide->pending_io_message =
+        valkey_glide->last_error ? zend_string_copy(valkey_glide->last_error) : NULL;
+}
+
 void free_valkey_glide_object(zend_object* object) {
     valkey_glide_object* valkey_glide = VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, object);
 
@@ -1101,6 +1170,10 @@ void free_valkey_glide_object(zend_object* object) {
 
     /* Free the last error message if set */
     valkey_glide_clear_last_error(valkey_glide);
+    if (valkey_glide->pending_io_message) {
+        zend_string_release(valkey_glide->pending_io_message);
+        valkey_glide->pending_io_message = NULL;
+    }
 
     if (valkey_glide->prefix) {
         zend_string_release(valkey_glide->prefix);
