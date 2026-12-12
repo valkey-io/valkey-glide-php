@@ -3441,7 +3441,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->close();
             $this->waitUntilResumed($resumed_at);
 
-            /* Failures that are not I/O errors keep code 0 with the option on */
+            /* With the option on, failures that record no I/O error keep code 0 */
             $other = $this->newInstance();
             $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
             try {

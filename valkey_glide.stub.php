@@ -417,8 +417,9 @@ class ValkeyGlide
      * throw. Errors of single commands inside a pipeline() reply are still
      * returned as false elements. Commands that throw on any failure whatever
      * this option says, such as publish(), pubsub(), fcall() and the JSON and
-     * FT commands, keep their exception and message; on, a timeout or lost
-     * connection sets its code to 2 or 3. updateConnectionPassword(),
+     * FT commands, keep their exception and message; with this option on, a
+     * timeout or lost connection sets the exception's code to 2 or 3.
+     * updateConnectionPassword(),
      * clearConnectionPassword() and refreshIamToken() throw on any error
      * whatever this option says.
      *
