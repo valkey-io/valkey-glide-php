@@ -36,6 +36,9 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     /* Invalid eviction policy value for validation test */
     private const INVALID_EVICTION_POLICY = 99;
 
+    /* Database the select() test switches to, unused by other tests */
+    private const CACHE_DB = 12;
+
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);
@@ -406,5 +409,94 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $this->assertEquals(self::DEFAULT_ENTRY_TTL_MS, $arr['entry_ttl_ms']);
         $this->assertEquals(ClientSideCache::EVICTION_LFU, $arr['eviction_policy']);
         $this->assertTrue($arr['enable_metrics']);
+    }
+
+    /**
+     * Connect a persistent client with the given cache configuration and run a
+     * GET, then release the client for reuse. Returns the change in the
+     * persistent_clients_reused counter.
+     */
+    protected function persistentCachedClientReuses(array $cacheConfig, ?callable $use = null): int
+    {
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
+        $arguments = [
+            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'credentials' => $credentials,
+            'persistent_id' => 'client_side_cache_' . self::class,
+            'client_side_cache' => $cacheConfig,
+        ];
+        if ($this->getTLS()) {
+            $arguments['use_tls'] = true;
+            $arguments['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+
+        $before = $this->valkey_glide->getStatistics()['persistent_clients_reused'];
+        $client = new ValkeyGlide();
+        $client->connect(...$arguments);
+        $client->get('csc_persistent_key');
+        if ($use !== null) {
+            $use($client);
+        }
+        $client = null;
+
+        return $this->valkey_glide->getStatistics()['persistent_clients_reused'] - $before;
+    }
+
+    /**
+     * Test that a persistent client is reused when each request builds its own
+     * ClientSideCache, which gets a new random cache ID, and not when the cache
+     * settings change.
+     */
+    public function testPersistentClientReusedAcrossCacheBuilds()
+    {
+        $kb = self::LARGE_MAX_CACHE_KB + 1;
+        $this->persistentCachedClientReuses($this->buildCache(maxCacheKb: $kb)->toArray());
+        $this->assertEquals(1, $this->persistentCachedClientReuses($this->buildCache(maxCacheKb: $kb)->toArray()));
+
+        $this->assertEquals(0, $this->persistentCachedClientReuses($this->buildCache(maxCacheKb: $kb + 1)->toArray()));
+    }
+
+    /**
+     * Test that a persistent client with a cache that called select() is not
+     * kept: its cache holds entries read from the other database, which the
+     * next request would read.
+     */
+    public function testPersistentCachedClientNotKeptAfterSelect()
+    {
+        $key = 'csc_persistent_select_' . uniqid();
+        $writer = $this->newInstance();
+        $this->assertTrue($writer->set($key, 'configured database'));
+        $this->assertTrue($writer->select(self::CACHE_DB));
+        $this->assertTrue($writer->set($key, 'selected database'));
+
+        $kb = self::LARGE_MAX_CACHE_KB + 3;
+        $this->persistentCachedClientReuses(
+            $this->buildCache(maxCacheKb: $kb)->toArray(),
+            function (ValkeyGlide $client) use ($key) {
+                $this->assertTrue($client->select(self::CACHE_DB));
+                $this->assertEquals('selected database', $client->get($key));
+            }
+        );
+
+        $read = null;
+        $this->assertEquals(0, $this->persistentCachedClientReuses(
+            $this->buildCache(maxCacheKb: $kb)->toArray(),
+            function (ValkeyGlide $client) use ($key, &$read) {
+                $read = $client->get($key);
+            }
+        ));
+        $this->assertEquals('configured database', $read);
+
+        $writer->del($key);
+        $this->assertTrue($writer->select(0));
+        $writer->del($key);
+        $writer->close();
     }
 }
