@@ -3286,4 +3286,72 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $this->valkey_glide->del($key, $list);
         }
     }
+
+    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
+     * $message */
+    private function assertThrowsWithCode(callable $call, int $code, string $message): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains($message, $e->getMessage());
+            $this->assertEquals($code, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    /*
+     * spublish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $key = '{io_error}' . uniqid();
+        $channel = $key . ':channel';
+        $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        $awake_at = null;
+        try {
+            /* The node that holds $key sleeps for 1 s */
+            $awake_at = microtime(true) + 1.0;
+            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
+            $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
+            $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
+            $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
+            $this->waitUntilAwake($awake_at);
+
+            $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false);
+            $awake_at = microtime(true) + 1.0;
+            $this->assertFalse($client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
+            $this->assertThrowsWithCode(fn () => $client->spublish($channel, 'message'), 0, 'timed out');
+            $client->close();
+            $this->waitUntilAwake($awake_at);
+
+            /* Failures that are not I/O errors keep code 0 with the option on */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->spublish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', [$key]),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $this->waitUntilAwake($awake_at);
+            $client->close();
+        }
+    }
 }

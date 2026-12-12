@@ -855,11 +855,35 @@ static bool fork_guard_exempt(zend_string* name) {
            zend_string_equals_literal_ci(name, "_prefix");
 }
 
+/* A handler that throws its own ValkeyGlideException for a failed request (publish(), pubsub(),
+ * fcall(), the JSON and FT commands, ...) throws it with code 0. If that exception carries the
+ * message of the request that timed out or lost its connection, give it the core's error type as
+ * its code, as the wrapper's own exception has. Any other exception keeps its code. */
+static void valkey_glide_io_error_set_code(zend_string* message, uint8_t type) {
+    zend_object* ex = EG(exception);
+    zval         rv;
+    zval*        prop;
+
+    if (!message || ex->ce != get_valkey_glide_exception_ce()) {
+        return;
+    }
+    prop = zend_read_property_ex(zend_ce_exception, ex, ZSTR_KNOWN(ZEND_STR_CODE), 1, &rv);
+    if (Z_TYPE_P(prop) != IS_LONG || Z_LVAL_P(prop) != 0) {
+        return;
+    }
+    prop = zend_read_property_ex(zend_ce_exception, ex, ZSTR_KNOWN(ZEND_STR_MESSAGE), 1, &rv);
+    if (Z_TYPE_P(prop) != IS_STRING || !zend_string_equals(Z_STR_P(prop), message)) {
+        return;
+    }
+    zend_update_property_long(zend_ce_exception, ex, ZEND_STRL("code"), type);
+}
+
 /* Run a ValkeyGlide or ValkeyGlideCluster method. With OPT_THROW_ON_IO_ERROR, a request of the
  * call that timed out or lost its connection throws instead of returning the handler's result,
- * with the core's message and its error type (2 Timeout, 3 Disconnect) as the code. A nested call
- * on the same object (from a resolver, destructor or pub/sub callback) gets its own error, and
- * the outer call's error is restored after it. */
+ * with the core's message and its error type (2 Timeout, 3 Disconnect) as the code. A handler
+ * that already threw for that request keeps its exception, which gets the same code. A nested
+ * call on the same object (from a resolver, destructor or pub/sub callback) gets its own error,
+ * and the outer call's error is restored after it. */
 static void valkey_glide_io_error_call(zif_handler handler, INTERNAL_FUNCTION_PARAMETERS) {
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, Z_OBJ(EX(This)));
@@ -874,12 +898,16 @@ static void valkey_glide_io_error_call(zif_handler handler, INTERNAL_FUNCTION_PA
     zend_string* message             = valkey_glide->pending_io_message;
     valkey_glide->pending_io_error   = outer_type;
     valkey_glide->pending_io_message = outer_message;
-    if (type && valkey_glide->throw_on_io_error && !EG(exception)) {
-        zval_ptr_dtor(return_value);
-        ZVAL_UNDEF(return_value);
-        zend_throw_exception(get_valkey_glide_exception_ce(),
-                             message ? ZSTR_VAL(message) : "Request failed with an I/O error",
-                             type);
+    if (type && valkey_glide->throw_on_io_error) {
+        if (EG(exception)) {
+            valkey_glide_io_error_set_code(message, type);
+        } else {
+            zval_ptr_dtor(return_value);
+            ZVAL_UNDEF(return_value);
+            zend_throw_exception(get_valkey_glide_exception_ce(),
+                                 message ? ZSTR_VAL(message) : "Request failed with an I/O error",
+                                 type);
+        }
     }
     if (message) {
         zend_string_release(message);
