@@ -200,6 +200,13 @@ uint8_t* create_connection_request(
     conn_req.lazy_connect       = config->lazy_connect;
     conn_req.search_coordinator = config->search_coordinator;
 
+    /* The build turns the optional recovery_requests_queue_size field into a plain uint32
+     * (utils/patch_proto_and_rust.py), where 0 reads as unset. Send the size plus 1 so that an
+     * explicit 0 (queue disabled) can be sent; the patched core conversion subtracts 1. */
+    if (is_cluster && config->recovery_requests_queue_size >= 0) {
+        conn_req.recovery_requests_queue_size = (uint32_t) config->recovery_requests_queue_size + 1;
+    }
+
     /* The core defaults TCP_NODELAY to on, but the build turns its optional field into a plain
      * bool (utils/patch_proto_and_rust.py), where unset reads as false. Set it explicitly. */
     conn_req.tcp_nodelay = true;

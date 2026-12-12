@@ -712,6 +712,38 @@ class ConnectionRequestTest extends \TestSuite
         $this->assertEquals(false, $request->getSearchCoordinator());
     }
 
+    public function testClusterRecoveryRequestsQueueSizeDefaultsToUnset()
+    {
+        // A wire 0 leaves the core default (1000)
+        $request = ClientConstructorMock::simulate_cluster_constructor();
+        $this->assertEquals(0, $request->getRecoveryRequestsQueueSize());
+        $request = ClientConstructorMock::simulate_cluster_constructor(recovery_requests_queue_size: null);
+        $this->assertEquals(0, $request->getRecoveryRequestsQueueSize());
+    }
+
+    public function testClusterRecoveryRequestsQueueSize()
+    {
+        // The size is sent plus 1, so that 0 (queue disabled) differs from unset
+        foreach ([500 => 501, 0 => 1, 4294967294 => 4294967295] as $size => $wire) {
+            $request = ClientConstructorMock::simulate_cluster_constructor(recovery_requests_queue_size: $size);
+            // The protobuf library reads a uint32 above 2^31 - 1 back as a negative int
+            $this->assertEquals($wire, $request->getRecoveryRequestsQueueSize() & 0xFFFFFFFF);
+        }
+    }
+
+    public function testClusterRecoveryRequestsQueueSizeOutOfRange()
+    {
+        foreach ([-1, 4294967295, PHP_INT_MIN, PHP_INT_MAX] as $size) {
+            $this->assertThrowsMatch(
+                $size,
+                function ($size) {
+                    ClientConstructorMock::simulate_cluster_constructor(recovery_requests_queue_size: $size);
+                },
+                '/^recovery_requests_queue_size must be an integer between 0 and 4294967294\.$/'
+            );
+        }
+    }
+
     public function testStandaloneDatabaseId()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(database_id: 7);
