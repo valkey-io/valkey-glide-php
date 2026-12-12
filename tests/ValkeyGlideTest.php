@@ -6074,25 +6074,35 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
     }
 
-    /** The notice is emitted before argument and client validation, so these calls still get it. */
+    /**
+     * The notice is emitted before argument validation, so a call with invalid arguments still
+     * gets it. A call without a client throws before the handler runs, so it gets no notice.
+     */
     public function testFtAliasDeprecationNoticeBeforeValidation()
     {
-        $cases = [
-            'invalid arguments' => fn() => $this->valkey_glide->ftAliasAdd(),
-            'unconnected client' => fn() => (new ValkeyGlide())->ftAliasList(),
-        ];
-        foreach ($cases as $case) {
-            [$failed, $msgs] = $this->callCollectingDeprecations(function () use ($case) {
-                try {
-                    return $case() === false; // an unconnected client returns false
-                } catch (Throwable $e) {
-                    return true; // invalid arguments throw
-                }
-            });
-            $this->assertTrue($failed);
-            $this->assertCount(1, $msgs);
-            $this->assertStringContains('This method is deprecated', $msgs[0]);
-        }
+        [$failed, $msgs] = $this->callCollectingDeprecations(function () {
+            try {
+                $this->valkey_glide->ftAliasAdd();
+                return false;
+            } catch (Throwable $e) {
+                return true; // invalid arguments throw
+            }
+        });
+        $this->assertTrue($failed);
+        $this->assertCount(1, $msgs);
+        $this->assertStringContains('This method is deprecated', $msgs[0]);
+
+        [$e, $msgs] = $this->callCollectingDeprecations(function () {
+            try {
+                (new ValkeyGlide())->ftAliasList();
+                return null;
+            } catch (Throwable $e) {
+                return $e;
+            }
+        });
+        $this->assertTrue($e instanceof ValkeyGlideException);
+        $this->assertEquals('client is not connected', $e?->getMessage());
+        $this->assertCount(0, $msgs);
     }
 
     /**

@@ -176,6 +176,7 @@ bool valkey_glide_persistent_begin(
             valkey_glide->persistent_dirty    = false;
             valkey_glide->persistent_watching = false;
             valkey_glide->persistent_selected = false;
+            valkey_glide->closed              = false;
             /* Commands look the object (and its OPT_PREFIX) up from the handle */
             valkey_glide_prefix_track_client(entry->client, valkey_glide);
             VALKEY_LOG_DEBUG("persistent_client", "Reusing persistent client");

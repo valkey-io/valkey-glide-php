@@ -3238,4 +3238,153 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->close();
         }
     }
+
+    /* Connects $client the way newInstance() does, with connect() or pconnect() */
+    private function connectLikeNewInstance(
+        ValkeyGlide $client,
+        string $method = 'connect',
+        ?string $persistent_id = null
+    ): void {
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
+        $client->$method(
+            persistent_id: $persistent_id,
+            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            use_tls: (bool) $this->getTLS(),
+            credentials: $credentials,
+            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+        );
+    }
+
+    /* A command on a closed client throws instead of returning false like a cache miss (#523) */
+    public function testCommandOnClosedClientThrows()
+    {
+        $key = 'closed_client_' . uniqid();
+        $client = $this->newInstance();
+        $this->assertTrue($client->set($key, 'before'));
+        $this->assertTrue($client->close());
+
+        $commands = [
+            'get' => fn () => $client->get($key),
+            'set' => fn () => $client->set($key, 'after'),
+            'multi' => fn () => $client->multi(),
+            'rawcommand' => fn () => $client->rawcommand('GET', $key),
+            'hScan' => function () use ($client, $key) {
+                $it = null;
+                return $client->hScan($key, $it);
+            },
+            'publish' => fn () => $client->publish('closed_client_channel', 'message'),
+        ];
+        foreach ($commands as $name => $command) {
+            $this->assertThrowsGlideException('client is closed', $command, $name);
+        }
+
+        /* These do not use the client */
+        $this->assertTrue($client->close());
+        $this->assertNull($client->getLastError());
+        $this->assertTrue($client->clearLastError());
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, 'closed:'));
+        $this->assertEquals('closed:k', $client->_prefix('k'));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, ''));
+        $this->assertIsArray($client->getStatistics());
+
+        /* connect() makes the client usable again; the refused set wrote nothing */
+        $this->connectLikeNewInstance($client);
+        $this->assertEquals('before', $client->get($key));
+        $this->assertEquals(1, $client->del($key));
+        $client->close();
+    }
+
+    /* A pconnect() client closed by close() throws too, and pconnect() makes it usable again */
+    public function testCommandOnClosedPersistentClientThrows()
+    {
+        $key = 'closed_persistent_' . uniqid();
+        $persistent_id = 'closed_persistent_' . uniqid();
+        $client = new ValkeyGlide();
+        $this->connectLikeNewInstance($client, 'pconnect', $persistent_id);
+        $this->assertTrue($client->set($key, 'before'));
+        $this->assertTrue($client->close());
+        $this->assertThrowsGlideException('client is closed', fn () => $client->get($key));
+
+        $this->connectLikeNewInstance($client, 'pconnect', $persistent_id);
+        $this->assertEquals('before', $client->get($key));
+        $this->assertEquals(1, $client->del($key));
+        $client->close();
+    }
+
+    /*
+     * A failed connect() after close() leaves the client closed: no connect has succeeded since
+     * close(), so a command still throws "client is closed", not "client is not connected".
+     */
+    public function testCommandAfterFailedReconnectThrowsClosed()
+    {
+        $client = $this->newInstance();
+        $this->assertTrue($client->close());
+
+        $failed = false;
+        try {
+            $client->connect(
+                addresses: [['host' => $this->getHost(), 'port' => 1]],
+                advanced_config: ['connection_timeout' => 500]
+            );
+        } catch (ValkeyGlideException $e) {
+            $failed = true;
+        }
+        $this->assertTrue($failed, 'connect() to a closed port must fail');
+        $this->assertThrowsGlideException('client is closed', fn () => $client->get('key'));
+    }
+
+    public function testCommandBeforeConnectThrows()
+    {
+        $client = new ValkeyGlide();
+        $this->assertThrowsGlideException('client is not connected', fn () => $client->get('key'));
+        $this->assertNull($client->getLastError());
+        $this->assertIsArray($client->getStatistics());
+
+        /* close() without a connection marks the client closed */
+        $this->assertTrue($client->close());
+        $this->assertThrowsGlideException('client is closed', fn () => $client->get('key'));
+    }
+
+    /* Every way of calling a method reaches the check, as with the fork guard */
+    public function testCommandOnClosedClientThrowsOnEveryCallPath()
+    {
+        $client = new class () extends ValkeyGlide {
+            public function get($key): mixed
+            {
+                return parent::get($key);
+            }
+
+            public function viaThis($key): mixed
+            {
+                return $this->exists($key);
+            }
+        };
+        $this->connectLikeNewInstance($client);
+        $callable = $client->get(...);
+        $base_callable = $client->exists(...);
+        $client->close();
+
+        $calls = [
+            'override' => fn () => $client->get('key'),
+            'via $this' => fn () => $client->viaThis('key'),
+            'call_user_func' => fn () => call_user_func([$client, 'get'], 'key'),
+            'call_user_func base' => fn () => call_user_func([$client, 'exists'], 'key'),
+            'call_user_func_array' => fn () => call_user_func_array([$client, 'exists'], ['key']),
+            'reflection' => fn () => (new ReflectionMethod($client, 'exists'))->invoke($client, 'key'),
+            'first-class callable' => fn () => $callable('key'),
+            'first-class callable base' => fn () => $base_callable('key'),
+            'Closure::fromCallable' => fn () => Closure::fromCallable([$client, 'exists'])('key'),
+        ];
+        foreach ($calls as $name => $call) {
+            $this->assertThrowsGlideException('client is closed', $call, $name);
+        }
+    }
 }

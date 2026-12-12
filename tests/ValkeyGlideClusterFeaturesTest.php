@@ -3182,4 +3182,64 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $client->close();
         }
     }
+
+    /* A command on a closed client throws instead of returning false like a cache miss (#523) */
+    public function testCommandOnClosedClientThrows()
+    {
+        $key = '{closed_client}' . uniqid();
+        $client = $this->newClusterInstance();
+        $this->assertTrue($client->set($key, 'before'));
+        $this->assertTrue($client->close());
+
+        $commands = [
+            'get' => fn () => $client->get($key),
+            'set' => fn () => $client->set($key, 'after'),
+            'multi' => fn () => $client->multi(),
+            'rawcommand' => fn () => $client->rawcommand($key, 'GET', $key),
+            'hScan' => function () use ($client, $key) {
+                $it = null;
+                return $client->hScan($key, $it);
+            },
+            'publish' => fn () => $client->publish('closed_client_channel', 'message'),
+        ];
+        foreach ($commands as $name => $command) {
+            $this->assertThrowsGlideException('client is closed', $command, $name);
+        }
+
+        /* These do not use the client */
+        $this->assertTrue($client->close());
+        $this->assertNull($client->getLastError());
+        $this->assertTrue($client->clearLastError());
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, 'closed:'));
+        $this->assertEquals('closed:k', $client->_prefix('k'));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, ''));
+        $this->assertIsArray($client->getStatistics());
+
+        /* Constructing the object again makes it usable; the refused set wrote nothing */
+        $client->__construct(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+        );
+        $this->assertEquals('before', $client->get($key));
+        $this->assertEquals(1, $client->del($key));
+        $client->close();
+    }
+
+    /* An object whose constructor never connected throws "client is not connected" */
+    public function testCommandBeforeConnectThrows()
+    {
+        $client = new class () extends ValkeyGlideCluster {
+            public function __construct()
+            {
+                /* Does not call parent::__construct(), so there is no client */
+            }
+        };
+        $this->assertThrowsGlideException('client is not connected', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('client is not connected', fn () => $client->ping('allPrimaries'));
+        $this->assertNull($client->getLastError());
+        $this->assertIsArray($client->getStatistics());
+    }
 }

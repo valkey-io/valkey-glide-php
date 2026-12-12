@@ -503,6 +503,7 @@ typedef struct {
     zend_string* last_error;
 
     pid_t client_pid; /* process that created glide_client (fork detection) */
+    bool  closed;     /* close() was called and no connect has succeeded since */
 
     zend_object std; /* MUST be last - PHP allocates extra memory after this */
 } valkey_glide_object;

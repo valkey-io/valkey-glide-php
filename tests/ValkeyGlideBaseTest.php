@@ -87,6 +87,20 @@ abstract class ValkeyGlideBaseTest extends TestSuite
     /* Connection timeout (ms) for the suites' clients, set explicitly so the suites
      * don't depend on the default */
     protected const CONNECTION_TIMEOUT_MS = 2000;
+
+    /* Asserts that $call throws a ValkeyGlideException (not any other Throwable) with $message */
+    protected function assertThrowsGlideException(string $message, callable $call, string $what = ''): bool
+    {
+        try {
+            $call();
+        } catch (Throwable $e) {
+            if (!$e instanceof ValkeyGlideException) {
+                return $this->fail("$what: expected ValkeyGlideException, got " . get_class($e) . ': ' . $e->getMessage());
+            }
+            return $this->assertEquals($message, $e->getMessage());
+        }
+        return $this->fail("$what: no exception");
+    }
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);
