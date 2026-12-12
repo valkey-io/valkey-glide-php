@@ -1557,6 +1557,41 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
     }
 
+    /* getEx() matches its option names case-insensitively (#492) */
+    public function testGetExOptionNamesCaseInsensitive()
+    {
+        if (version_compare($this->version, '6.2.0') < 0) {
+            $this->markTestSkipped();
+        }
+
+        $this->assertTrue($this->valkey_glide->set('key', 'value'));
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['ex' => 100]));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 95, 100);
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['Px' => 150000]));
+        $this->assertBetween($this->valkey_glide->pttl('key'), 145000, 150000);
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['exAt' => time() + 200]));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 195, 200);
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['pxat' => (int) (microtime(true) * 1000) + 25000]));
+        $this->assertBetween($this->valkey_glide->pttl('key'), 24000, 25000);
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['persist' => true]));
+        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
+
+        $this->assertTrue($this->valkey_glide->expire('key', 100));
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['Persist' => true]));
+        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
+
+        $this->assertTrue($this->valkey_glide->expire('key', 100));
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['persist']));
+        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
+
+        $this->valkey_glide->del('key');
+    }
+
     public function testSetEx()
     {
         $this->valkey_glide->del('key');
@@ -6975,6 +7010,76 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
 
         $this->assertGT(0, $this->valkey_glide->hTtl($key, 'a')[0]);
+        $this->valkey_glide->del($key);
+    }
+
+    /* hGetEx() matches its option names case-insensitively (#492) */
+    public function testHGetExOptionNamesCaseInsensitive(): void
+    {
+        if (!$this->compare_major_version_number(9)) {
+            $this->markTestSkipped('HGETEX requires Valkey 9.0.0+ (current: ' . $this->version . ')');
+        }
+
+        $key = '{hgetex}case';
+        $now = time();
+        $cases = [
+            'ex' => [['ex' => 100], fn() => $this->valkey_glide->hTtl($key, 'f')[0], 95, 100],
+            'Px' => [['Px' => 150000], fn() => $this->valkey_glide->hPTtl($key, 'f')[0], 145000, 150000],
+            'exat' => [['exat' => $now + 200], fn() => $this->valkey_glide->hExpireTime($key, 'f')[0], $now + 200, $now + 200],
+            'pXaT' => [
+                ['pXaT' => ($now + 300) * 1000],
+                fn() => $this->valkey_glide->hPExpireTime($key, 'f')[0],
+                ($now + 300) * 1000,
+                ($now + 300) * 1000,
+            ],
+        ];
+        foreach ($cases as [$options, $check, $min, $max]) {
+            $this->valkey_glide->del($key);
+            $this->valkey_glide->hSet($key, 'f', 'v');
+            $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], $options));
+            $this->assertBetween($check(), $min, $max);
+        }
+
+        $this->valkey_glide->hExpire($key, 60, null, 'f');
+        $this->assertGT(0, $this->valkey_glide->hTtl($key, 'f')[0]);
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['persist' => true]));
+        $this->assertEquals([-1], $this->valkey_glide->hTtl($key, 'f'));
+
+        $this->valkey_glide->del($key);
+    }
+
+    /* hGetEx() kept only the low 32 bits of its expiry, so a PXAT timestamp in milliseconds
+     * was sent as a time in the past and deleted the field (#492) */
+    public function testHGetExExpiryIs64Bit(): void
+    {
+        if (!$this->compare_major_version_number(9)) {
+            $this->markTestSkipped('HGETEX requires Valkey 9.0.0+ (current: ' . $this->version . ')');
+        }
+
+        $key = '{hgetex}64bit';
+
+        $this->valkey_glide->del($key);
+        $this->valkey_glide->hSet($key, 'f', 'v');
+        $at = (int) (microtime(true) * 1000) + 600000;
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['PXAT' => $at]));
+        $this->assertEquals([$at], $this->valkey_glide->hPExpireTime($key, 'f'));
+        $this->assertTrue($this->valkey_glide->hExists($key, 'f'));
+
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['EXAT' => 4102444800]));
+        $this->assertEquals([4102444800], $this->valkey_glide->hExpireTime($key, 'f'));
+
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['PX' => 3000000000]));
+        $this->assertBetween($this->valkey_glide->hPTtl($key, 'f')[0], 2147483648, 3000000000);
+
+        /* The same in a batch, with a lowercase option name */
+        foreach ([ValkeyGlide::MULTI, ValkeyGlide::PIPELINE] as $mode) {
+            $at = (int) (microtime(true) * 1000) + 600000;
+            $this->valkey_glide->multi($mode);
+            $this->valkey_glide->hGetEx($key, ['f'], ['pxat' => $at]);
+            $this->valkey_glide->hPExpireTime($key, 'f');
+            $this->assertEquals([['f' => 'v'], [$at]], $this->valkey_glide->exec());
+        }
+
         $this->valkey_glide->del($key);
     }
 
