@@ -85,8 +85,13 @@ try {
 
     file_put_contents($sync_file, '1');
 
-    $client->psubscribe([$pattern], function ($client, $channel, $message, $pattern) use ($result_file) {
-        file_put_contents($result_file, $message);
+    $client->psubscribe([$pattern], function ($client, $pattern, $channel, $message) use ($result_file) {
+        /* Write then rename, so the test never reads a partial file */
+        file_put_contents(
+            $result_file . '.tmp',
+            json_encode(['pattern' => $pattern, 'channel' => $channel, 'message' => $message])
+        );
+        rename($result_file . '.tmp', $result_file);
         $client->punsubscribe();
     });
 

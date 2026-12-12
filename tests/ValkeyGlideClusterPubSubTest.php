@@ -362,11 +362,18 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         }
         @proc_terminate($proc);
         @proc_close($proc);
+        $received = $success ? json_decode((string) file_get_contents($result_file), true) : null;
         @unlink($sync_file);
         @unlink($result_file);
+        @unlink($result_file . '.tmp');
         @unlink($error_file);
 
         $this->assertTrue($success, 'Pattern subscription should work in cluster mode');
+        /* The callback gets ($client, $pattern, $channel, $message), as in PHPRedis */
+        $this->assertEquals(
+            ['pattern' => $pattern, 'channel' => $channel, 'message' => $message],
+            $received
+        );
     }
 
     /**
