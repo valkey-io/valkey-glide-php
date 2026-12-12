@@ -1698,6 +1698,12 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         set_time_limit(0);  // Reset to unlimited (or default) at the end
     }
 
+    public function testScanFinishedIteratorReturnsFalse()
+    {
+        /* Cluster scan() takes a ClusterScanCursor, not a string iterator; see testScan() */
+        $this->markTestSkipped('Cluster scan() uses ClusterScanCursor');
+    }
+
     public function testScanPattern()
     {
          return;//TODO

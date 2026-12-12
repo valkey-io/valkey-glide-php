@@ -1009,12 +1009,17 @@ class ValkeyGlideCluster
     public function hMset(string $key, array $key_values): ValkeyGlideCluster|bool;
 
     /**
+     * A "0" iterator means the scan is finished: hscan() returns false and leaves the iterator
+     * unchanged. Pass NULL to start a new scan. On failure hscan() also returns false and leaves the
+     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
+     * therefore stop when hscan() returns false, not only when the iterator is "0".
+     *
      * @see ValkeyGlide::hscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      */
-    public function hscan(string $key, null|string &$iterator, ?string $pattern = null, int $count = 0): array|bool;
+    public function hscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): array|bool;
 
       /**
      * @see https://valkey.io/commands/hrandfield
@@ -1630,12 +1635,17 @@ class ValkeyGlideCluster
     public function srem(string $key, mixed $value, mixed ...$other_values): ValkeyGlideCluster|int|false;
 
     /**
+     * A "0" iterator means the scan is finished: sscan() returns false and leaves the iterator
+     * unchanged. Pass NULL to start a new scan. On failure sscan() also returns false and leaves the
+     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
+     * therefore stop when sscan() returns false, not only when the iterator is "0".
+     *
      * @see ValkeyGlide::sscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      */
-    public function sscan(string $key, null|string &$iterator, ?string $pattern = null, int $count = 0): array|false;
+    public function sscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): array|false;
 
     /**
      * Subscribes the client to the specified shard channels.
@@ -1962,12 +1972,17 @@ class ValkeyGlideCluster
     public function zRevRank(string $key, mixed $member): ValkeyGlideCluster|int|false;
 
     /**
+     * A "0" iterator means the scan is finished: zscan() returns false and leaves the iterator
+     * unchanged. Pass NULL to start a new scan. On failure zscan() also returns false and leaves the
+     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
+     * therefore stop when zscan() returns false, not only when the iterator is "0".
+     *
      * @see ValkeyGlide::zscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      */
-    public function zscan(string $key, null|string &$iterator, ?string $pattern = null, int $count = 0): bool|array;
+    public function zscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): bool|array;
 
     /**
      * @see ValkeyGlide::zScore
