@@ -3401,4 +3401,67 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->valkey_glide->del($key);
         }
     }
+
+    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
+     * $message */
+    private function assertThrowsWithCode(callable $call, int $code, string $message): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains($message, $e->getMessage());
+            $this->assertEquals($code, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    /*
+     * publish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $channel = 'io_error_channel_' . uniqid();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $resumed_at = null;
+        try {
+            $resumed_at = $this->pauseServer();
+            $this->assertThrowsTimeout(fn () => $client->publish($channel, 'message'));
+            $this->assertThrowsTimeout(fn () => $client->pubsub('numsub', [$channel]));
+            $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', []));
+            $this->waitUntilResumed($resumed_at);
+
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false);
+            $resumed_at = $this->pauseServer();
+            $this->assertThrowsWithCode(fn () => $client->publish($channel, 'message'), 0, 'timed out');
+            $client->close();
+            $this->waitUntilResumed($resumed_at);
+
+            /* Failures that are not I/O errors keep code 0 with the option on */
+            $other = $this->newInstance();
+            $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->publish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', []),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $this->waitUntilResumed($resumed_at);
+            $client->close();
+        }
+    }
 }
