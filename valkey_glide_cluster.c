@@ -167,6 +167,7 @@ static int valkey_glide_cluster_create_connection(
         valkey_glide->glide_client = conn_resp->conn_ptr;
         valkey_glide->client_pid   = getpid();
         valkey_glide->resolver_cb  = resolver_cb;
+        valkey_glide->closed       = false;
         if (persistent_key) {
             valkey_glide_persistent_store(
                 valkey_glide, persistent_key, client_config.base.database_id);
@@ -620,6 +621,7 @@ PHP_METHOD(ValkeyGlideCluster, close) {
     bool      owned      = client_ptr && valkey_glide->client_pid == getpid();
     /* close() also closes a persistent client, as in PHPRedis >= 4.2 */
     valkey_glide_release_client(valkey_glide, true);
+    valkey_glide->closed = true;
     /* The registry lock may have been held at fork() by a thread the child
      * does not have, so an inherited client leaves the registry alone */
     if (owned) {

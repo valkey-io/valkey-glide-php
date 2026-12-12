@@ -135,6 +135,8 @@ void valkey_glide_run_deferred_closes(void);
 
 /* Exception message for a client used after fork() */
 #define VALKEY_GLIDE_FORK_ERROR "Cannot use a client created before fork() in the child process"
+#define VALKEY_GLIDE_CLOSED_ERROR "client is closed"
+#define VALKEY_GLIDE_NOT_CONNECTED_ERROR "client is not connected"
 
 void free_command_response(CommandResponse* command_response_ptr);
 void free_command_result(CommandResult* command_result_ptr);
