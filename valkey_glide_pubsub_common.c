@@ -540,35 +540,36 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
         }
 
         if (msg) {
-            zval php_channel, php_message, php_pattern;
-            ZVAL_STRINGL(&php_channel, (char*) msg->channel, msg->channel_len);
-            ZVAL_STRINGL(&php_message, (char*) msg->message, msg->message_len);
-
-            if (msg->pattern && msg->pattern_len > 0) {
-                ZVAL_STRINGL(&php_pattern, (char*) msg->pattern, msg->pattern_len);
-            } else {
-                ZVAL_NULL(&php_pattern);
-            }
-
+            /* A pattern message calls ($client, $pattern, $channel, $message), as PHPRedis
+             * does; any other message calls ($client, $channel, $message). Decide by the
+             * message kind: msg->pattern is NULL for the empty pattern, which gets "" */
+            bool is_pmessage = msg->kind == PUBSUB_KIND_PMESSAGE;
+            int  arg_count   = is_pmessage ? 4 : 3;
+            int  channel_arg = is_pmessage ? 2 : 1;
             zval args[4];
+
             args[0] = info->client_obj;
-            args[1] = php_channel;
-            args[2] = php_message;
-            args[3] = php_pattern;
+            if (is_pmessage) {
+                if (msg->pattern) {
+                    ZVAL_STRINGL(&args[1], (char*) msg->pattern, msg->pattern_len);
+                } else {
+                    ZVAL_EMPTY_STRING(&args[1]);
+                }
+            }
+            ZVAL_STRINGL(&args[channel_arg], (char*) msg->channel, msg->channel_len);
+            ZVAL_STRINGL(&args[channel_arg + 1], (char*) msg->message, msg->message_len);
 
             zval retval;
             ZVAL_UNDEF(&retval);
-            int arg_count = (msg->pattern && msg->pattern_len > 0) ? 4 : 3;
 
             if (call_user_function(NULL, NULL, &info->callback, &retval, arg_count, args) ==
                 SUCCESS) {
                 zval_ptr_dtor(&retval);
             }
 
-            zval_ptr_dtor(&php_channel);
-            zval_ptr_dtor(&php_message);
-            if (msg->pattern && msg->pattern_len > 0) {
-                zval_ptr_dtor(&php_pattern);
+            /* args[0] is the client object, which this call does not own */
+            for (int i = 1; i < arg_count; i++) {
+                zval_ptr_dtor(&args[i]);
             }
 
             info->in_flight = NULL;

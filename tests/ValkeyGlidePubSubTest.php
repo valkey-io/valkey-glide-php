@@ -1182,8 +1182,20 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
      */
     public function testPubSubPSubscribe()
     {
-        $pattern = 'test_psub_*';
-        $channel = 'test_psub_' . uniqid();
+        $this->checkPSubscribeCallback('test_psub_*', 'test_psub_' . uniqid(), 'pattern_message');
+    }
+
+    /* The empty pattern matches only the empty channel, and its callback still gets 4 arguments,
+     * with '' as the pattern, as in PHPRedis */
+    public function testPubSubPSubscribeEmptyPattern()
+    {
+        $this->checkPSubscribeCallback('', '', 'x');
+    }
+
+    /* Publish $message on $channel to a psubscribe([$pattern]) helper process and check that its
+     * callback gets ($client, $pattern, $channel, $message), as in PHPRedis */
+    private function checkPSubscribeCallback(string $pattern, string $channel, string $message)
+    {
         $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
         $result_file = tempnam(sys_get_temp_dir(), 'result_');
 
@@ -1241,12 +1253,13 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             'Pattern subscription should be registered on the server before publishing'
         );
 
-        $pub->publish($channel, 'pattern_message');
+        $pub->publish($channel, $message);
 
-        $this->assertTrue(
-            $this->waitForFileContent($result_file, 'pattern_message', 5),
-            'Pattern subscribe should receive matching messages'
-        );
+        $expected = ['pattern' => $pattern, 'channel' => $channel, 'message' => $message];
+        $received = $this->waitForFileContent($result_file, json_encode($expected), 5)
+            ? $expected
+            : json_decode((string) @file_get_contents($result_file), true);
+        $this->assertEquals($expected, $received);
         $pub->close();
 
         foreach ($pipes as $pipe) {
@@ -1256,6 +1269,7 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         @proc_close($proc);
         @unlink($sync_file);
         @unlink($result_file);
+        @unlink($result_file . '.tmp');
         @unlink($error_file);
     }
 

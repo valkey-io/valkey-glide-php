@@ -86,10 +86,17 @@ try {
 
     file_put_contents($sync_file, '1');
 
-    $client->psubscribe([$pattern], function ($client, $channel, $message, $pat) use ($expected_message, $result_file) {
-        if ($message === $expected_message) {
-            file_put_contents($result_file, '1');
-            $client->punsubscribe([$pat]);
+    $client->psubscribe([$pattern], function ($client, $pattern, $channel, $message) use ($expected_message, $result_file) {
+        /* Record the test's message whichever argument it arrives in, so the test can report
+         * the order the arguments came in */
+        if (in_array($expected_message, [$pattern, $channel, $message], true)) {
+            /* Write then rename, so the test never reads a partial file */
+            file_put_contents(
+                $result_file . '.tmp',
+                json_encode(['pattern' => $pattern, 'channel' => $channel, 'message' => $message])
+            );
+            rename($result_file . '.tmp', $result_file);
+            $client->punsubscribe([$pattern]);
         }
     });
 } catch (Exception $e) {
