@@ -1592,6 +1592,36 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('key');
     }
 
+    /* When getEx() gets the same option more than once, the last entry in the array wins (#492) */
+    public function testGetExRepeatedOptionLastWins()
+    {
+        if (version_compare($this->version, '6.2.0') < 0) {
+            $this->markTestSkipped();
+        }
+
+        $this->assertTrue($this->valkey_glide->set('key', 'value'));
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['EX' => 100, 'ex' => 200]));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 195, 200);
+
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['ex' => 200, 'EX' => 100]));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 95, 100);
+
+        /* A keyed PERSIST => false after a positional PERSIST turns PERSIST off, so the
+         * expiry is kept */
+        $this->assertTrue($this->valkey_glide->expire('key', 100));
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['PERSIST', 'PERSIST' => false]));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 95, 100);
+
+        /* A positional PERSIST after a keyed PERSIST => false removes the expiry */
+        $options = ['PERSIST' => false];
+        $options[] = 'PERSIST';
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', $options));
+        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
+
+        $this->valkey_glide->del('key');
+    }
+
     public function testSetEx()
     {
         $this->valkey_glide->del('key');
@@ -7044,6 +7074,27 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertGT(0, $this->valkey_glide->hTtl($key, 'f')[0]);
         $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['persist' => true]));
         $this->assertEquals([-1], $this->valkey_glide->hTtl($key, 'f'));
+
+        $this->valkey_glide->del($key);
+    }
+
+    /* When hGetEx() gets the same option more than once, the last entry in the array wins (#492) */
+    public function testHGetExRepeatedOptionLastWins(): void
+    {
+        if (!$this->compare_major_version_number(9)) {
+            $this->markTestSkipped('HGETEX requires Valkey 9.0.0+ (current: ' . $this->version . ')');
+        }
+
+        $key = '{hgetex}repeated';
+
+        $this->valkey_glide->del($key);
+        $this->valkey_glide->hSet($key, 'f', 'v');
+
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['EX' => 100, 'ex' => 200]));
+        $this->assertBetween($this->valkey_glide->hTtl($key, 'f')[0], 195, 200);
+
+        $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['ex' => 200, 'EX' => 100]));
+        $this->assertBetween($this->valkey_glide->hTtl($key, 'f')[0], 95, 100);
 
         $this->valkey_glide->del($key);
     }
