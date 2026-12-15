@@ -4,9 +4,9 @@ Thanks for contributing to Valkey GLIDE!
 Please make sure you are aware of our contributing guidelines [available
 here](https://github.com/valkey-io/valkey-glide/blob/main/CONTRIBUTING.md)
 
-The PR title becomes the release notes entry: use `type(scope): description`
+Release notes are drafted from the PR title: use `type(scope): description`
 with a lowercase type. For a breaking change, add `!` after the type or scope.
-Types and scopes are listed in CONTRIBUTING.md under "Commit and PR titles".
+Types and scopes are listed in [CONTRIBUTING.md](https://github.com/valkey-io/valkey-glide-php/blob/main/CONTRIBUTING.md#commit-and-pr-titles).
 Do not use `php` as a scope.
 
 -->

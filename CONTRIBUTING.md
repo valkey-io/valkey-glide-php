@@ -35,8 +35,9 @@ GitHub provides additional document on [forking a repository](https://help.githu
 
 ## Commit and PR titles
 
-Commit messages and PR titles use `<type>(<scope>): <description>` with a lowercase type. The PR title is checked and
-becomes the release notes entry. The scope is optional; leave it off for changes that span several areas. This
+Commit messages and PR titles use `<type>(<scope>): <description>` with a lowercase type. The PR title is checked, and
+release notes are drafted from it: `feat`, `fix`, `perf` and breaking changes get an entry, and the other types are left
+out. The scope is optional; leave it off for changes that span several areas. This
 repository only contains the PHP client, so do not use `php` as a scope.
 
 Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`.
@@ -67,7 +68,9 @@ Scopes:
 No scope repeats a type, so use the type for the kind of change and the scope for the area. For example,
 `docs(cluster): ...` or `build(packaging): ...`. Issue titles use the same format and the issue templates
 start with a suggested type: change it if another type fits better (for example `perf` or `refactor` instead of
-`chore` on a task). Dependabot uses `deps` for dependency bumps (`build(deps): ...`).
+`chore` on a task). Dependabot titles keep the prefixes set in `.github/dependabot.yml` (`ci(deps): ...` for GitHub
+Actions, `deps` and `deps-dev` for Composer). They carry the `dependencies` label, which the title check skips, so
+they are not violations. Bump the `valkey-glide` submodule with `chore(deps): ...`.
 
 ## Finding contributions to work on
 
