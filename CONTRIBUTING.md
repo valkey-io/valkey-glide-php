@@ -36,8 +36,8 @@ GitHub provides additional document on [forking a repository](https://help.githu
 ## Commit and PR titles
 
 Commit messages and PR titles use `<type>(<scope>): <description>` with a lowercase type. The PR title is checked, and
-release notes are drafted from it: `feat`, `fix`, `perf` and breaking changes get an entry, and the other types are left
-out. The scope is optional; leave it off for changes that span several areas. This
+release notes are drafted from it: `feat`, `fix`, `perf`, `revert` and breaking changes get an entry, and the other types
+are left out. The scope is optional; leave it off for changes that span several areas. This
 repository only contains the PHP client, so do not use `php` as a scope. The scope list and this rule are conventions
 of this repository: the title check accepts any scope, or none.
 

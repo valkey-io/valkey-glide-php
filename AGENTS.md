@@ -154,7 +154,7 @@ Scopes (optional, never `php`; a repository convention, not enforced by the titl
 `hash`, `list`, `set`, `zset`, `geo`, `stream`, `expire`, `script`, `observability`, `packaging`. No scope repeats a
 type. See [CONTRIBUTING.md](./CONTRIBUTING.md#commit-and-pr-titles).
 
-The PR title uses the same format with a lowercase type; it is checked and release notes are drafted from it (only `feat`, `fix`, `perf` and breaking changes are listed). Do not update CHANGELOG.md; it is no longer maintained. See [PR titles and release notes](https://github.com/valkey-io/valkey-glide/blob/main/SUBMITTING_PRS.md#pr-titles-and-release-notes) for which types are listed and how to title backports.
+The PR title uses the same format with a lowercase type; it is checked and release notes are drafted from it (only `feat`, `fix`, `perf`, `revert` and breaking changes are listed). Do not update CHANGELOG.md; it is no longer maintained. See [PR titles and release notes](https://github.com/valkey-io/valkey-glide/blob/main/SUBMITTING_PRS.md#pr-titles-and-release-notes) for which types are listed and how to title backports.
 
 ### Code Quality Requirements
 
