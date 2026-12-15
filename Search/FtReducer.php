@@ -16,6 +16,8 @@ namespace ValkeyGlide\Search;
  *   FtReducer::min('@price')->as('cheapest')
  *   FtReducer::max('@price')->as('priciest')
  *   FtReducer::countDistinct('@category')->as('num_categories')
+ *   FtReducer::countDistinctish('@category')->as('approx_categories')
+ *   FtReducer::quantile('@price', 0.5)->as('median_price')
  *
  * @see FtAggregateBuilder::groupBy()
  */
@@ -41,6 +43,54 @@ class FtReducer
     public static function countDistinct(string $property): self
     {
         return new self('COUNT_DISTINCT', [$property]);
+    }
+
+    /**
+     * COUNT_DISTINCTISH — approximate count of distinct values of a
+     * property, cheaper than COUNT_DISTINCT on high-cardinality input.
+     */
+    public static function countDistinctish(string $property): self
+    {
+        return new self('COUNT_DISTINCTISH', [$property]);
+    }
+
+    /**
+     * QUANTILE — value of `$property` at the given quantile of the group.
+     * `$quantile` must be between 0 and 1 inclusive (0.5 is the median).
+     *
+     * @throws \ValkeyGlideException if `$quantile` is outside 0 to 1.
+     */
+    public static function quantile(string $property, int|float $quantile): self
+    {
+        if (!($quantile >= 0 && $quantile <= 1)) {
+            throw new \ValkeyGlideException('FtReducer::quantile: quantile must be between 0 and 1');
+        }
+        return new self('QUANTILE', [$property, self::plainDecimal((float) $quantile)]);
+    }
+
+    /**
+     * Shortest plain-decimal string (no exponent) that parses back to `$value`.
+     * `$value` must be finite and in 0 to 1.
+     */
+    private static function plainDecimal(float $value): string
+    {
+        if ($value === 0.0) {
+            return '0';
+        }
+        for ($digits = 0; $digits <= 16; $digits++) {
+            $sci = sprintf('%.' . $digits . 'e', $value);
+            if ((float) $sci === $value) {
+                break;
+            }
+        }
+        [$mantissa, $exponent] = explode('e', $sci);
+        $exponent = (int) $exponent;
+        $digitString = str_replace('.', '', $mantissa);
+        // The first digit sits at 10^$exponent; $exponent is 0 only for 1.
+        if ($exponent >= 0) {
+            return str_pad($digitString, $exponent + 1, '0');
+        }
+        return '0.' . str_repeat('0', -$exponent - 1) . $digitString;
     }
 
     /** SUM — sum values of a property. */
