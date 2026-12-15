@@ -149,8 +149,8 @@ Use conventional commit format:
 
 **Example:** `feat(cluster): implement scan with routing options`
 
-Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`.
-Scopes (optional, never `php`): `connection`, `auth`, `cluster`, `batch`, `pubsub`, `search`, `json`, `string`,
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`, `style`.
+Scopes (optional, never `php`; a repository convention, not enforced by the title check): `connection`, `auth`, `cluster`, `batch`, `pubsub`, `search`, `json`, `string`,
 `hash`, `list`, `set`, `zset`, `geo`, `stream`, `expire`, `script`, `observability`, `packaging`. No scope repeats a
 type. See [CONTRIBUTING.md](./CONTRIBUTING.md#commit-and-pr-titles).
 
