@@ -142,29 +142,12 @@ jobs:
           }
           EOF
 
-          # Start HTTP server
-          cd web && python3 -m http.server 8000 &
-          echo $! > ../server.pid
-          sleep 3
-
       - name: Test PIE with manual repository
         run: |
-          # Allow HTTP for localhost
-          composer config --global secure-http false
-          mkdir -p "$HOME/.config/composer"
-
-          # On Linux pie runs as root, so root needs the same Composer config. On macOS setup-php's
-          # PHP belongs to the runner user, so pie runs without sudo.
-          if [[ "${{ matrix.host.OS }}" != "macos" ]]; then
-            sudo composer config --global secure-http false
-            sudo mkdir -p /root/.config/composer
-            # Make sure root can read the user's composer config
-            sudo chmod -R 755 "$HOME/.config/composer"
-            sudo chown -R root:root "$HOME/.config/composer" || true
-          fi
-
-          # Add local repository
-          pie repository:add composer http://localhost:8000
+          # Add local repository. Serve packages.json from a file:// URL, not HTTP: since Composer 2.11.4
+          # (bundled from PIE 1.6.4), a source.url that is a local path is refused when it comes from an
+          # http(s) Composer repository.
+          pie repository:add composer "file://$GITHUB_WORKSPACE/web"
 
           echo "=== Testing PIE repository setup ==="
           # Test that PIE can access the repository by listing repositories
@@ -383,9 +366,6 @@ jobs:
           echo "Stopping Valkey Docker containers..."
           docker ps -a --filter "name=valkey-" --format "{{.Names}}" | xargs -r docker rm -f || true
           pkill valkey-server 2>/dev/null || true
-          if [ -f server.pid ]; then
-            kill $(cat server.pid) || true
-          fi
 
   # This job installs the released version from Packagist to verify real user experience.
   # Run manually via "Actions > Run workflow" AFTER the version is published to Packagist.
