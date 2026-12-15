@@ -33,6 +33,42 @@ To send us a pull request, please:
 GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
+## Commit and PR titles
+
+Commit messages and PR titles use `<type>(<scope>): <description>` with a lowercase type. The PR title is checked and
+becomes the release notes entry. The scope is optional; leave it off for changes that span several areas. This
+repository only contains the PHP client, so do not use `php` as a scope.
+
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`.
+
+Scopes:
+
+| Scope | Covers |
+| --- | --- |
+| `connection` | Constructors, configuration, TLS, reconnect |
+| `auth` | IAM credential provider, passwords, mTLS |
+| `cluster` | `ValkeyGlideCluster`, routing, cluster scan |
+| `batch` | multi/pipeline/exec |
+| `pubsub` | Subscribe, publish, introspection |
+| `search` | `FT.*` commands |
+| `json` | JSON commands |
+| `string` | String commands |
+| `hash` | Hash commands |
+| `list` | List commands |
+| `set` | Set commands |
+| `zset` | Sorted set commands |
+| `geo` | Geo commands |
+| `stream` | Stream commands |
+| `expire` | Expiry and TTL commands |
+| `script` | Scripts and functions |
+| `observability` | Logger and OpenTelemetry |
+| `packaging` | PIE, PECL, `package.xml`, `composer.json` |
+
+No scope repeats a type, so use the type for the kind of change and the scope for the area. For example,
+`docs(cluster): ...` or `build(packaging): ...`. Issue titles use the same format and the issue templates
+start with a suggested type: change it if another type fits better (for example `perf` or `refactor` instead of
+`chore` on a task). Dependabot uses `deps` for dependency bumps (`build(deps): ...`).
+
 ## Finding contributions to work on
 
 Looking at the existing issues is a great way to find something to contribute on. As our projects, by default, use the default GitHub issue labels (enhancement/bug/duplicate/help wanted/invalid/question/wontfix), looking at any 'help wanted' issues is a great place to start.

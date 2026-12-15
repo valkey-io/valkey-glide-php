@@ -6,6 +6,8 @@ here](https://github.com/valkey-io/valkey-glide/blob/main/CONTRIBUTING.md)
 
 The PR title becomes the release notes entry: use `type(scope): description`
 with a lowercase type. For a breaking change, add `!` after the type or scope.
+Types and scopes are listed in CONTRIBUTING.md under "Commit and PR titles".
+Do not use `php` as a scope.
 
 -->
 

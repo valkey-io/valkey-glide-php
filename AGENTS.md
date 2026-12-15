@@ -125,7 +125,7 @@ All commits must include a `Signed-off-by` line:
 
 ```bash
 # Add signoff to new commits
-git commit -s -m "feat(php): add new command implementation"
+git commit -s -m "feat(hash): add new command implementation"
 
 # Configure automatic signoff
 git config --global format.signOff true
@@ -147,7 +147,12 @@ Use conventional commit format:
 [optional body]
 ```
 
-**Example:** `feat(php): implement cluster scan with routing options`
+**Example:** `feat(cluster): implement scan with routing options`
+
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`.
+Scopes (optional, never `php`): `connection`, `auth`, `cluster`, `batch`, `pubsub`, `search`, `json`, `string`,
+`hash`, `list`, `set`, `zset`, `geo`, `stream`, `expire`, `script`, `observability`, `packaging`. No scope repeats a
+type. See [CONTRIBUTING.md](./CONTRIBUTING.md#commit-and-pr-titles).
 
 The PR title uses the same format with a lowercase type; it is checked and becomes the release notes entry. Do not update CHANGELOG.md; it is no longer maintained. See [PR titles and release notes](https://github.com/valkey-io/valkey-glide/blob/main/SUBMITTING_PRS.md#pr-titles-and-release-notes) for which types are listed and how to title backports.
 
