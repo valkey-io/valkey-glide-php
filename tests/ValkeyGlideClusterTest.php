@@ -2996,6 +2996,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             use_tls: (bool) ($this->getTLS() ?? false),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
             client_side_cache: [
                 'cache_id' => 'cluster_server_assisted_' . uniqid(),
                 'max_cache_kb' => 1024,

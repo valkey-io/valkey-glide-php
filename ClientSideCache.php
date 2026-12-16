@@ -19,11 +19,7 @@ namespace ValkeyGlide\Cache;
  * proactively in the background.
  * Supported read commands: GET, HGETALL, SMEMBERS.
  *
- * With server-assisted invalidation, every connection the client opens sends
- * CLIENT TRACKING ON BCAST, and the server pushes an invalidation for every key
- * modified on that node, by any client and in any database; a FLUSHDB or
- * FLUSHALL empties the whole cache. This requires RESP3. SWAPDB sends no
- * invalidation, so entries can be stale after it.
+ * For server-assisted invalidation, see ClientSideCacheBuilder::serverAssisted().
  *
  * Entries are keyed by key name only: a client that changes database with
  * select() can read entries cached from its previous database.

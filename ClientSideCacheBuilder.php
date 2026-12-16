@@ -90,12 +90,14 @@ class ClientSideCacheBuilder
      * Enables server-assisted invalidation.
      *
      * Every connection the client opens sends CLIENT TRACKING ON BCAST, so the
-     * server pushes an invalidation for each key modified on that node and the
-     * cached entry is removed. Invalidations are not limited to the client's
-     * database or keys: each write on the node reaches every tracking connection.
-     * SWAPDB sends no invalidation, so entries can be stale after it.
-     * Requires RESP3. On such a client reset(), and HELLO 2 or CLIENT TRACKING
-     * through rawcommand(), are refused, since they would stop invalidation.
+     * server pushes an invalidation for each key modified on that node, by any
+     * client and in any database, and the cached entry is removed. A FLUSHDB or
+     * FLUSHALL empties the whole cache. SWAPDB may send no invalidation (Valkey
+     * 8.1 sends none), so entries can be stale after it. The server must allow
+     * CLIENT TRACKING (an ACL user needs +client|tracking); otherwise connecting
+     * fails with a timeout. On such a client reset(), and HELLO 2 or CLIENT
+     * TRACKING through rawcommand(), are refused, since they would stop
+     * invalidation.
      *
      * @param bool $serverAssisted Whether to enable server-assisted invalidation.
      * @return self This builder instance for method chaining.

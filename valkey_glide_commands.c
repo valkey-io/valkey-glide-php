@@ -1042,10 +1042,9 @@ int execute_reset_command(zval* object, int argc, zval* return_value, zend_class
         return 0;
     }
 
-    zend_string* reset_name = zend_string_init("RESET", sizeof("RESET") - 1, 0);
-    bool         refused    = valkey_glide_refuse_tracking_change(valkey_glide, reset_name, NULL);
-    zend_string_release(reset_name);
-    if (refused) {
+    /* RESET would stop server-assisted cache invalidation */
+    if (valkey_glide->server_assisted_cache) {
+        valkey_glide_refuse_tracking_command(valkey_glide);
         return 0;
     }
 

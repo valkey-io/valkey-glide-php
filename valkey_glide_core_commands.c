@@ -624,12 +624,16 @@ bool valkey_glide_refuse_tracking_change(valkey_glide_object* valkey_glide,
          zend_string_equals_literal(sub, "2")) ||
         (zend_string_equals_literal_ci(name, "CLIENT") && sub &&
          zend_string_equals_literal_ci(sub, "TRACKING"))) {
-        valkey_glide_set_last_error(valkey_glide,
-                                    "RESET, HELLO 2 and CLIENT TRACKING would stop server-assisted "
-                                    "cache invalidation and are refused on this client");
+        valkey_glide_refuse_tracking_command(valkey_glide);
         return true;
     }
     return false;
+}
+
+void valkey_glide_refuse_tracking_command(valkey_glide_object* valkey_glide) {
+    valkey_glide_set_last_error(valkey_glide,
+                                "RESET, HELLO 2 and CLIENT TRACKING would stop server-assisted "
+                                "cache invalidation and are refused on this client");
 }
 
 #define ARG_IS(i, literal) zend_string_equals_literal_ci(args[i], literal)

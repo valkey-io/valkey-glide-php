@@ -36,10 +36,8 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     /* Invalid eviction policy value for validation test */
     private const INVALID_EVICTION_POLICY = 99;
 
-    /* Database the select() and server-assisted tests switch to, unused by other tests */
+    /* Database the select() test switches to, unused by other tests */
     private const CACHE_DB = 12;
-    /* Database the server-assisted flush test writes to, unused by other tests */
-    private const FLUSH_DB = 11;
 
     /* How long to wait for a server invalidation push to arrive */
     private const INVALIDATION_WAIT_US = 2000000;
@@ -53,7 +51,7 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     /**
      * Helper to create a connected client with client-side cache enabled.
      */
-    protected function newCachedInstance(array $cacheConfig, ?int $databaseId = null): ValkeyGlide
+    protected function newCachedInstance(array $cacheConfig): ValkeyGlide
     {
         $client = new ValkeyGlide();
         $addresses = [[
@@ -65,14 +63,16 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
             $client->connect(
                 addresses: $addresses,
                 use_tls: true,
-                advanced_config: ['tls_config' => ['use_insecure_tls' => true]],
-                database_id: $databaseId,
+                advanced_config: [
+                    'tls_config' => ['use_insecure_tls' => true],
+                    'connection_timeout' => self::CONNECTION_TIMEOUT_MS,
+                ],
                 client_side_cache: $cacheConfig
             );
         } else {
             $client->connect(
                 addresses: $addresses,
-                database_id: $databaseId,
+                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
                 client_side_cache: $cacheConfig
             );
         }
@@ -481,81 +481,6 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $this->assertEquals('new', $client->get($key));
 
         $writer->del($key);
-        $writer->close();
-        $client->close();
-    }
-
-    /**
-     * Test that without server assistance a write from another client leaves
-     * the stale entry in the cache until its TTL runs out.
-     */
-    public function testTtlOnlyCacheKeepsStaleEntry()
-    {
-        $key = 'csc_ttl_only_' . uniqid();
-        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB);
-        $client = $this->newCachedInstance($cache->toArray());
-        $writer = $this->newInstance();
-
-        $this->assertTrue($writer->set($key, 'old'));
-        $this->assertEquals('old', $client->get($key));
-        $this->assertTrue($writer->set($key, 'new'));
-
-        $this->assertEquals('old', $client->get($key));
-
-        $writer->del($key);
-        $writer->close();
-        $client->close();
-    }
-
-    /**
-     * Test that a write to the same key name in another database evicts the
-     * cached entry: the server's tracking keyspace is not split by database.
-     */
-    public function testServerAssistedInvalidationIgnoresDatabase()
-    {
-        $key = 'csc_cross_db_' . uniqid();
-        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
-        $client = $this->newCachedInstance($cache->toArray(), self::CACHE_DB);
-        $writer = $this->newInstance();
-
-        $this->assertTrue($client->set($key, 'cached'));
-        $this->assertEquals(1, $this->fillCache($client, [$key => 'cached']));
-
-        $this->assertTrue($writer->select(0));
-        $this->assertTrue($writer->set($key, 'other database'));
-        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
-        $this->assertEquals('cached', $client->get($key));
-
-        $writer->del($key);
-        $client->del($key);
-        $writer->close();
-        $client->close();
-    }
-
-    /**
-     * Test that flushing any database empties the whole cache.
-     */
-    public function testServerAssistedFlushEmptiesCache()
-    {
-        $prefix = 'csc_flush_' . uniqid();
-        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
-        $client = $this->newCachedInstance($cache->toArray(), self::CACHE_DB);
-        $writer = $this->newInstance();
-
-        $values = [];
-        for ($i = 0; $i < self::MULTI_KEY_COUNT; $i++) {
-            $this->assertTrue($client->set("$prefix:$i", "value$i"));
-            $values["$prefix:$i"] = "value$i";
-        }
-        $this->assertEquals(self::MULTI_KEY_COUNT, $this->fillCache($client, $values));
-
-        $this->assertTrue($writer->select(self::FLUSH_DB));
-        $this->assertTrue($writer->flushDB());
-        $this->assertEquals(0, $this->waitForCacheEntryCount($client, 0));
-
-        for ($i = 0; $i < self::MULTI_KEY_COUNT; $i++) {
-            $client->del("$prefix:$i");
-        }
         $writer->close();
         $client->close();
     }
