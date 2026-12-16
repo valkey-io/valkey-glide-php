@@ -528,7 +528,8 @@ $cluster = new ValkeyGlideCluster(addresses: [['host' => 'localhost', 'port' => 
 A kept client is reused only by a request that uses the same configuration (and, for `ValkeyGlide`, the same `persistent_id`):
 
 - One object uses it at a time; another object with the same configuration in the same request gets its own client.
-- After `select()`, the configured database is selected again at the end of the request. A `WATCH` still active at the end of the request is cleared with `UNWATCH`. If either fails, the client is closed instead of kept.
+- After `select()`, the configured database is selected again at the end of the request. A client with a `client_side_cache` is closed instead, since its cache may hold the other database's values. A `WATCH` still active at the end of the request is cleared with `UNWATCH`. If either fails, the client is closed instead of kept.
+- The `client_side_cache` `cache_id` is not part of the configuration: a client is reused with the cache it was created with (see `ClientSideCache`). A client whose cache ID was also used by a client with another configuration (one `ClientSideCache` instance passed to clients with different credentials or databases, for example) is closed instead of kept, since the two share one cache.
 - The client is closed, not kept, after the request changes other connection state: `reset()`, `client('SETNAME', ...)` and other `CLIENT` subcommands that change the connection, `subscribe()`/`psubscribe()`/`ssubscribe()`, `updateConnectionPassword()`, or `SELECT`, `AUTH`, `HELLO`, `MULTI`, `WATCH` and similar commands sent through `rawCommand()`.
 - `close()` closes it.
 - It is never reused or closed by a process other than the one that created it (`fork()`).

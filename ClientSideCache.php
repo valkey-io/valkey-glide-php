@@ -27,11 +27,15 @@ namespace ValkeyGlide\Cache;
  * Clients using different ACL users cannot share the same cache.
  *
  * Persistent clients (persistent_id, pconnect() or $persistent) are the exception
- * to both rules. A kept client is reused by a later request with the same
- * configuration whatever its ClientSideCache instance, and keeps the cache it
- * was created with: entries and metrics carry over between requests. With an
+ * to the ClientSideCache instance rules above (the DB and ACL user rules still apply).
+ * A kept client is reused by a later request with the same configuration whatever
+ * its ClientSideCache instance, and keeps the cache it was created with: entries
+ * and metrics carry over between requests. A value deleted, changed or no longer
+ * readable by the client can be returned by later requests until its entryTtlMs
+ * expires, so use a non-zero entryTtlMs with persistent clients. With an
  * entryTtlMs of 0, an entry stays until the cache evicts it (maxCacheKb) or the
- * client is closed. A client that called select() is not kept.
+ * client is closed. A client that called select() is not kept, nor is a client
+ * whose cache was also used by a client with another configuration.
  */
 class ClientSideCache
 {

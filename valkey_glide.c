@@ -1029,6 +1029,7 @@ PHP_RSHUTDOWN_FUNCTION(valkey_glide) {
     /* Pub/sub callbacks registered by this request are request memory */
     valkey_glide_pubsub_request_shutdown();
     valkey_glide_prefix_shutdown();
+    valkey_glide_persistent_request_shutdown();
     return SUCCESS;
 }
 
@@ -1414,7 +1415,6 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         }
         return FAILURE;
     }
-    valkey_glide->has_client_side_cache = client_config.client_side_cache != NULL;
 
     /* With persistent_id, reuse a client this worker kept from an earlier request */
     zend_string* persistent_key = NULL;
@@ -1435,6 +1435,13 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
             valkey_glide_cleanup_client_config(&client_config);
             return attached ? SUCCESS : FAILURE;
         }
+    } else if (!valkey_glide_client_cache_begin(
+                   &client_config, VALKEY_GLIDE_PERIODIC_CHECKS_DISABLED, NULL, false, false)) {
+        if (created_addresses) {
+            zval_ptr_dtor(&addresses_array);
+        }
+        valkey_glide_cleanup_client_config(&client_config);
+        return FAILURE;
     }
 
     /* Issue the connection request. */
@@ -1477,7 +1484,10 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     valkey_glide->client_pid   = getpid();
     valkey_glide->resolver_cb  = resolver_cb;
     if (persistent_key) {
-        valkey_glide_persistent_store(valkey_glide, persistent_key, client_config.database_id);
+        valkey_glide_persistent_store(valkey_glide,
+                                      persistent_key,
+                                      client_config.database_id,
+                                      client_config.client_side_cache);
     }
     valkey_glide_prefix_track_client(valkey_glide->glide_client, valkey_glide);
 

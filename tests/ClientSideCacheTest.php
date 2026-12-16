@@ -499,4 +499,109 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $writer->del($key);
         $writer->close();
     }
+
+    /**
+     * Connect a persistent client as the given ACL user with the given cache
+     * configuration, GET $key, then release the client for reuse. Sets $value
+     * to the GET result, or to 'denied' if the server refused it. Returns the
+     * change in the persistent_clients_reused counter.
+     */
+    protected function persistentCachedReadAs(
+        array $cacheConfig,
+        string $user,
+        string $pass,
+        string $key,
+        mixed &$value
+    ): int {
+        $arguments = [
+            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'credentials' => ['username' => $user, 'password' => $pass],
+            'persistent_id' => 'client_side_cache_acl_' . self::class,
+            'client_side_cache' => $cacheConfig,
+        ];
+        if ($this->getTLS()) {
+            $arguments['use_tls'] = true;
+            $arguments['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+
+        $before = $this->valkey_glide->getStatistics()['persistent_clients_reused'];
+        $client = new ValkeyGlide();
+        $client->connect(...$arguments);
+        try {
+            $value = $client->get($key);
+        } catch (ValkeyGlideException $e) {
+            $value = 'denied';
+        }
+        $client = null;
+
+        return $this->valkey_glide->getStatistics()['persistent_clients_reused'] - $before;
+    }
+
+    /**
+     * Run $test with two ACL users: the first can read keys starting with
+     * $key, the second can't.
+     */
+    protected function withTwoCacheUsers(callable $test): void
+    {
+        $suffix = uniqid();
+        $key = 'csc_acl_' . $suffix;
+        $userA = 'csc_a_' . $suffix;
+        $userB = 'csc_b_' . $suffix;
+        $this->valkey_glide->rawcommand('ACL', 'SETUSER', $userA, 'on', '>pass_a', "~$key*", '+@all');
+        $this->valkey_glide->rawcommand('ACL', 'SETUSER', $userB, 'on', '>pass_b', '~csc_other_*', '+@all');
+        try {
+            $this->assertTrue($this->valkey_glide->set($key, 'user A data'));
+            $test($key, $userA, $userB);
+        } finally {
+            $this->valkey_glide->del($key);
+            $this->valkey_glide->rawcommand('ACL', 'DELUSER', $userA, $userB);
+        }
+    }
+
+    /**
+     * Test that persistent clients with different ACL users that used one
+     * cache are not kept: a later request with its own cache would reuse them
+     * and read the other user's values from the shared cache.
+     */
+    public function testPersistentClientsSharingCacheNotKept()
+    {
+        $this->withTwoCacheUsers(function (string $key, string $userA, string $userB) {
+            $kb = self::LARGE_MAX_CACHE_KB + 5;
+            $shared = $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray();
+            $this->persistentCachedReadAs($shared, $userA, 'pass_a', $key, $value);
+            $this->assertEquals('user A data', $value);
+            $this->persistentCachedReadAs($shared, $userB, 'pass_b', $key, $value);
+
+            /* The first request gets a new client, which the second reuses */
+            foreach ([0, 1] as $reused) {
+                $this->assertEquals($reused, $this->persistentCachedReadAs(
+                    $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray(),
+                    $userB,
+                    'pass_b',
+                    $key,
+                    $value
+                ));
+                $this->assertFalse($value);
+            }
+        });
+    }
+
+    /**
+     * Test that a kept client is closed when a client with another ACL user
+     * uses its cache ID: the new client would share its cache.
+     */
+    public function testKeptClientClosedWhenItsCacheIdIsReused()
+    {
+        $this->withTwoCacheUsers(function (string $key, string $userA, string $userB) {
+            $fixed = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB + 6, entryTtlMs: 0)->toArray();
+            $fixed['cache_id'] = 'csc_fixed_' . uniqid();
+            $this->persistentCachedReadAs($fixed, $userA, 'pass_a', $key, $value);
+            $this->assertEquals('user A data', $value);
+
+            $this->assertEquals(0, $this->persistentCachedReadAs($fixed, $userB, 'pass_b', $key, $value));
+            $this->assertFalse($value);
+            $this->assertEquals(0, $this->persistentCachedReadAs($fixed, $userB, 'pass_b', $key, $value));
+            $this->assertFalse($value);
+        });
+    }
 }

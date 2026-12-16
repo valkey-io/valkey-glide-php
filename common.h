@@ -484,7 +484,6 @@ typedef struct {
     bool         scan_retry;         /* OPT_SCAN SCAN_RETRY: skip empty SCAN pages */
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
-    bool has_client_side_cache; /* created with client_side_cache */
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */
@@ -499,6 +498,8 @@ typedef struct {
     bool persistent_dirty;    /* request changed connection state (SELECT, ...): do not reuse */
     bool persistent_watching; /* WATCH may be active: UNWATCH before the client is reused */
     bool persistent_selected; /* select() was called: restore the configured database */
+    /* Connection identity (SHA-256) of a new client between persistent_begin() and _store() */
+    unsigned char persistent_identity[32];
 
     /* Last command error message (PHPRedis getLastError/clearLastError), NULL if none */
     zend_string* last_error;
