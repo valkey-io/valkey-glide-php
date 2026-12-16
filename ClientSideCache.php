@@ -35,7 +35,9 @@ namespace ValkeyGlide\Cache;
  * expires, so use a non-zero entryTtlMs with persistent clients. With an
  * entryTtlMs of 0, an entry stays until the cache evicts it (maxCacheKb) or the
  * client is closed. A client that called select() is not kept, nor is a client
- * whose cache was also used by a client with another configuration.
+ * whose cache was also used by a client with another configuration or by a client
+ * that changed its database or user (in a thread-safe build, only clients of the
+ * same thread are compared).
  */
 class ClientSideCache
 {

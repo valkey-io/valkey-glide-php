@@ -1179,6 +1179,8 @@ void valkey_glide_cleanup_client_config(valkey_glide_base_client_configuration_t
     }
 
     if (config->client_side_cache) {
+        /* A client that was not created leaves no use of its cache ID behind */
+        valkey_glide_client_cache_forget_unused(config->client_side_cache);
         efree(config->client_side_cache);
         config->client_side_cache = NULL;
     }
@@ -1483,6 +1485,7 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     valkey_glide->glide_client = conn_resp->conn_ptr;
     valkey_glide->client_pid   = getpid();
     valkey_glide->resolver_cb  = resolver_cb;
+    valkey_glide_client_cache_attach(valkey_glide, client_config.client_side_cache);
     if (persistent_key) {
         valkey_glide_persistent_store(valkey_glide,
                                       persistent_key,

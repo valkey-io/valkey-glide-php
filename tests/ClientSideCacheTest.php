@@ -418,6 +418,25 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
      */
     protected function persistentCachedClientReuses(array $cacheConfig, ?callable $use = null): int
     {
+        $before = $this->valkey_glide->getStatistics()['persistent_clients_reused'];
+        $client = new ValkeyGlide();
+        $client->connect(...$this->cachedConnectArguments($cacheConfig, 'client_side_cache_' . self::class));
+        $client->get('csc_persistent_key');
+        if ($use !== null) {
+            $use($client);
+        }
+        $client = null;
+
+        return $this->valkey_glide->getStatistics()['persistent_clients_reused'] - $before;
+    }
+
+    /**
+     * Arguments for connect() with the test's address, credentials and TLS
+     * settings and the given cache configuration, persistent if $persistentId
+     * is given.
+     */
+    protected function cachedConnectArguments(array $cacheConfig, ?string $persistentId = null): array
+    {
         $credentials = null;
         if ($this->getAuth()) {
             $this->getAuthParts($user, $pass);
@@ -429,24 +448,16 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $arguments = [
             'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
             'credentials' => $credentials,
-            'persistent_id' => 'client_side_cache_' . self::class,
             'client_side_cache' => $cacheConfig,
         ];
+        if ($persistentId !== null) {
+            $arguments['persistent_id'] = $persistentId;
+        }
         if ($this->getTLS()) {
             $arguments['use_tls'] = true;
             $arguments['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
         }
-
-        $before = $this->valkey_glide->getStatistics()['persistent_clients_reused'];
-        $client = new ValkeyGlide();
-        $client->connect(...$arguments);
-        $client->get('csc_persistent_key');
-        if ($use !== null) {
-            $use($client);
-        }
-        $client = null;
-
-        return $this->valkey_glide->getStatistics()['persistent_clients_reused'] - $before;
+        return $arguments;
     }
 
     /**
@@ -513,20 +524,8 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         string $key,
         mixed &$value
     ): int {
-        $arguments = [
-            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
-            'credentials' => ['username' => $user, 'password' => $pass],
-            'persistent_id' => 'client_side_cache_acl_' . self::class,
-            'client_side_cache' => $cacheConfig,
-        ];
-        if ($this->getTLS()) {
-            $arguments['use_tls'] = true;
-            $arguments['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
-        }
-
         $before = $this->valkey_glide->getStatistics()['persistent_clients_reused'];
-        $client = new ValkeyGlide();
-        $client->connect(...$arguments);
+        $client = $this->connectCachedAs($cacheConfig, $user, $pass);
         try {
             $value = $client->get($key);
         } catch (ValkeyGlideException $e) {
@@ -535,6 +534,34 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $client = null;
 
         return $this->valkey_glide->getStatistics()['persistent_clients_reused'] - $before;
+    }
+
+    /**
+     * Connect a client as the given ACL user with the given cache configuration,
+     * persistent unless $persistent is false.
+     */
+    protected function connectCachedAs(
+        array $cacheConfig,
+        string $user,
+        string $pass,
+        bool $persistent = true
+    ): ValkeyGlide {
+        $arguments = [
+            'addresses' => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'credentials' => ['username' => $user, 'password' => $pass],
+            'client_side_cache' => $cacheConfig,
+        ];
+        if ($persistent) {
+            $arguments['persistent_id'] = 'client_side_cache_acl_' . self::class;
+        }
+        if ($this->getTLS()) {
+            $arguments['use_tls'] = true;
+            $arguments['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+
+        $client = new ValkeyGlide();
+        $client->connect(...$arguments);
+        return $client;
     }
 
     /**
@@ -603,5 +630,95 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
             $this->assertEquals(0, $this->persistentCachedReadAs($fixed, $userB, 'pass_b', $key, $value));
             $this->assertFalse($value);
         });
+    }
+
+    /**
+     * Test that persistent clients with different ACL users that share one
+     * cache while both are open are not kept.
+     */
+    public function testPersistentClientsSharingCacheWhileOpenNotKept()
+    {
+        $this->withTwoCacheUsers(function (string $key, string $userA, string $userB) {
+            $kb = self::LARGE_MAX_CACHE_KB + 7;
+            $shared = $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray();
+            $a = $this->connectCachedAs($shared, $userA, 'pass_a');
+            $this->assertEquals('user A data', $a->get($key));
+            $b = $this->connectCachedAs($shared, $userB, 'pass_b');
+            $b->get($key);
+            $a = null;
+            $b = null;
+
+            $fresh = fn() => $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray();
+            $this->assertEquals(0, $this->persistentCachedReadAs($fresh(), $userB, 'pass_b', $key, $value));
+            $this->assertFalse($value);
+            $this->assertEquals(0, $this->persistentCachedReadAs($fresh(), $userA, 'pass_a', $key, $value));
+            $this->assertEquals('user A data', $value);
+        });
+    }
+
+    /**
+     * Test that a kept client is closed when a client that is not persistent,
+     * with another ACL user, uses its cache ID.
+     */
+    public function testKeptClientClosedWhenUnkeptClientUsesItsCacheId()
+    {
+        $this->withTwoCacheUsers(function (string $key, string $userA, string $userB) {
+            $fixed = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB + 8, entryTtlMs: 0)->toArray();
+            $fixed['cache_id'] = 'csc_fixed_' . uniqid();
+            $this->persistentCachedReadAs($fixed, $userA, 'pass_a', $key, $value);
+            $this->assertEquals('user A data', $value);
+
+            $b = $this->connectCachedAs($fixed, $userB, 'pass_b', false);
+            $this->assertFalse($b->get($key));
+            $b->close();
+
+            $this->assertEquals(0, $this->persistentCachedReadAs($fixed, $userA, 'pass_a', $key, $value));
+            $this->assertEquals('user A data', $value);
+        });
+    }
+
+    /**
+     * Test that a persistent client is not kept when another client with the
+     * same configuration and cache changed database, with select() or a raw
+     * SELECT: the shared cache holds the other database's values.
+     */
+    public function testPersistentClientNotKeptAfterSiblingSelect()
+    {
+        $key = 'csc_sibling_select_' . uniqid();
+        $writer = $this->newInstance();
+        $this->assertTrue($writer->set($key, 'configured database'));
+        $this->assertTrue($writer->select(self::CACHE_DB));
+        $this->assertTrue($writer->set($key, 'selected database'));
+
+        $selects = [
+            'select' => fn(ValkeyGlide $c) => $c->select(self::CACHE_DB),
+            'rawcommand' => fn(ValkeyGlide $c) => $c->rawcommand('SELECT', (string) self::CACHE_DB),
+        ];
+        foreach ($selects as $name => $select) {
+            $kb = self::LARGE_MAX_CACHE_KB + ($name === 'select' ? 9 : 10);
+            $shared = $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray();
+            /* Same configuration as the kept client, so only the database change marks the cache */
+            $sibling = new ValkeyGlide();
+            $sibling->connect(...$this->cachedConnectArguments($shared));
+            $this->persistentCachedClientReuses($shared, function (ValkeyGlide $client) use ($sibling, $select, $key) {
+                $this->assertTrue($select($sibling));
+                $this->assertEquals('selected database', $sibling->get($key));
+            });
+            $sibling->close();
+
+            $read = null;
+            $this->assertEquals(0, $this->persistentCachedClientReuses(
+                $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray(),
+                function (ValkeyGlide $client) use ($key, &$read) {
+                    $read = $client->get($key);
+                }
+            ), $name);
+            $this->assertEquals('configured database', $read, $name);
+        }
+
+        $writer->del($key);
+        $this->assertTrue($writer->select(0));
+        $writer->del($key);
+        $writer->close();
     }
 }

@@ -175,6 +175,7 @@ static int valkey_glide_cluster_create_connection(
         valkey_glide->glide_client = conn_resp->conn_ptr;
         valkey_glide->client_pid   = getpid();
         valkey_glide->resolver_cb  = resolver_cb;
+        valkey_glide_client_cache_attach(valkey_glide, client_config.base.client_side_cache);
         if (persistent_key) {
             valkey_glide_persistent_store(valkey_glide,
                                           persistent_key,

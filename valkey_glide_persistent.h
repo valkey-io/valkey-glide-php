@@ -90,6 +90,23 @@ void valkey_glide_persistent_store(valkey_glide_object*                         
                                    int                                            database_id,
                                    const valkey_glide_client_side_cache_config_t* cache);
 
+/* After the object's client was created or reattached: note the client-side cache ID it uses
+ * (`cache` NULL: none). Released by valkey_glide_release_client(). */
+void valkey_glide_client_cache_attach(valkey_glide_object*                           valkey_glide,
+                                      const valkey_glide_client_side_cache_config_t* cache);
+
+/* Forget a cache ID checked for a client that was not created (no object uses it). Called when
+ * the connection config is freed. */
+void valkey_glide_client_cache_forget_unused(const valkey_glide_client_side_cache_config_t* cache);
+
+/* The object's client is about to change its database or user (select(), reset(), AUTH, ...):
+ * its client-side cache, shared by every client with its cache ID, will hold entries another
+ * configuration reads, so kept clients with that ID are not kept. */
+void valkey_glide_client_cache_view_changed(valkey_glide_object* valkey_glide);
+
+/* Whether a raw command changes the database or user the connection reads as. */
+bool valkey_glide_command_changes_cache_view(const char* cmd, size_t cmd_len);
+
 /* Forget the cache IDs this request used. Call from RSHUTDOWN. */
 void valkey_glide_persistent_request_shutdown(void);
 
