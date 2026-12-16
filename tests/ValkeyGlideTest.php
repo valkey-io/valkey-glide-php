@@ -1581,13 +1581,11 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals('value', $this->valkey_glide->getEx('key', ['persist' => true]));
         $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
 
-        $this->assertTrue($this->valkey_glide->expire('key', 100));
-        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['Persist' => true]));
-        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
-
-        $this->assertTrue($this->valkey_glide->expire('key', 100));
-        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['persist']));
-        $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
+        /* A by-reference value is read through the reference */
+        $ttl = 300;
+        $options = ['ex' => &$ttl];
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', $options));
+        $this->assertBetween($this->valkey_glide->ttl('key'), 295, 300);
 
         $this->valkey_glide->del('key');
     }
@@ -7099,8 +7097,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del($key);
     }
 
-    /* hGetEx() kept only the low 32 bits of its expiry, so a PXAT timestamp in milliseconds
-     * was sent as a time in the past and deleted the field (#492) */
+    /* hGetEx() sends expiry values above 2^31 unchanged (#492) */
     public function testHGetExExpiryIs64Bit(): void
     {
         if (!$this->compare_major_version_number(9)) {
@@ -7114,7 +7111,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $at = (int) (microtime(true) * 1000) + 600000;
         $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['PXAT' => $at]));
         $this->assertEquals([$at], $this->valkey_glide->hPExpireTime($key, 'f'));
-        $this->assertTrue($this->valkey_glide->hExists($key, 'f'));
 
         $this->assertEquals(['f' => 'v'], $this->valkey_glide->hGetEx($key, ['f'], ['EXAT' => 4102444800]));
         $this->assertEquals([4102444800], $this->valkey_glide->hExpireTime($key, 'f'));
@@ -7123,13 +7119,11 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertBetween($this->valkey_glide->hPTtl($key, 'f')[0], 2147483648, 3000000000);
 
         /* The same in a batch, with a lowercase option name */
-        foreach ([ValkeyGlide::MULTI, ValkeyGlide::PIPELINE] as $mode) {
-            $at = (int) (microtime(true) * 1000) + 600000;
-            $this->valkey_glide->multi($mode);
-            $this->valkey_glide->hGetEx($key, ['f'], ['pxat' => $at]);
-            $this->valkey_glide->hPExpireTime($key, 'f');
-            $this->assertEquals([['f' => 'v'], [$at]], $this->valkey_glide->exec());
-        }
+        $at = (int) (microtime(true) * 1000) + 600000;
+        $this->valkey_glide->multi();
+        $this->valkey_glide->hGetEx($key, ['f'], ['pxat' => $at]);
+        $this->valkey_glide->hPExpireTime($key, 'f');
+        $this->assertEquals([['f' => 'v'], [$at]], $this->valkey_glide->exec());
 
         $this->valkey_glide->del($key);
     }

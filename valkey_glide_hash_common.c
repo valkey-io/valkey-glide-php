@@ -3665,7 +3665,7 @@ int execute_hgetex_command(zval* object, int argc, zval* return_value, zend_clas
 
     // Parse options array if provided. Option names are matched case-insensitively;
     // expiry values stay 64-bit (PXAT is in milliseconds). A PERSIST key enables PERSIST
-    // whatever its value.
+    // whatever its value, as before (getEx() reads its value).
     if (options && Z_TYPE_P(options) == IS_ARRAY) {
         HashTable*   opts_ht = Z_ARRVAL_P(options);
         zend_string* opt_key;

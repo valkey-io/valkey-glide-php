@@ -1308,6 +1308,8 @@ int parse_core_options(zval* options, core_options_t* opts) {
     zend_string* option_key;
     zend_ulong   num_key;
     ZEND_HASH_FOREACH_KEY_VAL(ht, num_key, option_key, entry) {
+        /* A by-reference value (['ex' => &$ttl]) is read through the reference */
+        ZVAL_DEREF(entry);
         if (option_key == NULL) {
             /* Handle numeric keys - check if value is "PERSIST" */
             if (Z_TYPE_P(entry) == IS_STRING && strcasecmp(Z_STRVAL_P(entry), "PERSIST") == 0) {

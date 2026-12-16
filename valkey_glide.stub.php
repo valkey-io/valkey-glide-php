@@ -2121,9 +2121,7 @@ class ValkeyGlide
      *                               'PERSIST' => true           # Remove any configured expiration on the fields
      *                           ];
      *                           </code>
-     *                           Option names are case-insensitive. The 'PERSIST' key removes the
-     *                           expiration whatever its value. If several are given, the first of
-     *                           EX, PX, EXAT, PXAT, PERSIST in that order is used.
+     *                           Option names are case-insensitive.
      *
      * @return ValkeyGlide|array|false Returns an associative array of field-value pairs, with false for a
      *                                 field that does not exist, or false on failure.
