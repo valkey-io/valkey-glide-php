@@ -3261,21 +3261,14 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         return $client;
     }
 
-    /* Stalls every client for 1000 ms, so a request with a 150 ms timeout times out. Returns
-     * when the pause ends (microtime). */
-    private function pauseServer(): float
+    /* The server's process id, to stop it so requests with a 150 ms timeout time out; skips the
+     * test unless it runs on this host */
+    private function stoppableServer(): array
     {
-        $this->assertTrue($this->valkey_glide->rawcommand('CLIENT', 'PAUSE', '1000', 'ALL'));
-        return microtime(true) + 1.0;
-    }
-
-    /* Waits until the pause or sleep that ends at $until is over, so later requests with the
-     * default timeout do not time out */
-    private function waitUntilResumed(?float $until): void
-    {
-        if ($until !== null && ($left = $until - microtime(true)) > -0.1) {
-            usleep((int) (($left + 0.1) * 1000000));
-        }
+        $info = $this->valkey_glide->info('server');
+        return $this->requireLocalServers(isset($info['process_id'])
+            ? $this->localServerPids([(int) $info['tcp_port'] => (int) $info['process_id']])
+            : null, 'the server');
     }
 
     /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
@@ -3307,14 +3300,14 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     /* By default a timed-out request returns false and sets the last error (#523) */
     public function testIoErrorReturnsFalseByDefault()
     {
+        $pids = $this->stoppableServer();
         $client = $this->newClientWithShortTimeout();
-        $resumed_at = null;
         try {
-            $resumed_at = $this->pauseServer();
-            $this->assertFalse($client->get('io_error_key'));
-            $this->assertStringContains('timed out', $client->getLastError());
+            $this->whileStopped($pids, function () use ($client) {
+                $this->assertFalse($client->get('io_error_key'));
+                $this->assertStringContains('timed out', $client->getLastError());
+            });
         } finally {
-            $this->waitUntilResumed($resumed_at);
             $client->close();
         }
     }
@@ -3324,21 +3317,21 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     {
         $key = 'io_error_' . uniqid();
         $list = $key . ':list';
+        $pids = $this->stoppableServer();
         $client = $this->newClientWithShortTimeout();
         $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
-        $resumed_at = null;
         try {
-            $resumed_at = $this->pauseServer();
-            $this->assertThrowsTimeout(fn () => $client->set($key, 'during the pause'));
-            $this->assertStringContains('timed out', $client->getLastError());
-            $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
-            /* A later call that sends no request does not throw for the earlier timeout */
-            $this->assertIsArray($client->getStatistics());
+            $this->whileStopped($pids, function () use ($client, $key) {
+                $this->assertThrowsTimeout(fn () => $client->set($key, 'while stopped'));
+                $this->assertStringContains('timed out', $client->getLastError());
+                $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+                /* A later call that sends no request does not throw for the earlier timeout */
+                $this->assertIsArray($client->getStatistics());
+            });
             $client->close();
-            $this->waitUntilResumed($resumed_at);
 
-            /* The timed-out set may still run once the pause ends; a server error reply is not
-             * an I/O error */
+            /* The timed-out set may still run once the server resumes; a server error reply is
+             * not an I/O error */
             $other = $this->newInstance();
             $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
             try {
@@ -3351,7 +3344,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $other->close();
             }
         } finally {
-            $this->waitUntilResumed($resumed_at);
             $client->close();
             $this->valkey_glide->del($key, $list);
         }
@@ -3366,18 +3358,20 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testThrowOnIoErrorNestedCallKeepsOuterResult()
     {
         $key = 'io_error_nested_' . uniqid();
+        $pids = $this->stoppableServer();
         $client = $this->newClientWithShortTimeout();
         $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
-        $resumed_at = null;
         $nested = null;
-        $value = new class (function () use ($client, $key, &$resumed_at, &$nested) {
-            $resumed_at = $this->pauseServer();
-            try {
-                $client->get($key);
-            } catch (ValkeyGlideException $e) {
-                $nested = $e;
-            }
-            $this->waitUntilResumed($resumed_at);
+        $value = new class (function () use ($client, $key, $pids, &$nested) {
+            $this->whileStopped($pids, function () use ($client, $key, &$nested) {
+                try {
+                    $client->get($key);
+                } catch (ValkeyGlideException $e) {
+                    $nested = $e;
+                }
+            });
+            /* The outer mset() has a 150 ms timeout: wait until the resumed server answers */
+            $this->valkey_glide->ping();
             return 'outer value';
         }) {
             public function __construct(private Closure $to_string)
@@ -3396,7 +3390,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->assertEquals(2, $nested?->getCode());
             $this->assertEquals('outer value', $this->valkey_glide->get($key));
         } finally {
-            $this->waitUntilResumed($resumed_at);
             $client->close();
             $this->valkey_glide->del($key);
         }
@@ -3425,21 +3418,21 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
     {
         $channel = 'io_error_channel_' . uniqid();
+        $pids = $this->stoppableServer();
         $client = $this->newClientWithShortTimeout();
         $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
-        $resumed_at = null;
         try {
-            $resumed_at = $this->pauseServer();
-            $this->assertThrowsTimeout(fn () => $client->publish($channel, 'message'));
-            $this->assertThrowsTimeout(fn () => $client->pubsub('numsub', [$channel]));
-            $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', []));
-            $this->waitUntilResumed($resumed_at);
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsTimeout(fn () => $client->publish($channel, 'message'));
+                $this->assertThrowsTimeout(fn () => $client->pubsub('numsub', [$channel]));
+                $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', []));
+            });
 
             $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false);
-            $resumed_at = $this->pauseServer();
-            $this->assertThrowsWithCode(fn () => $client->publish($channel, 'message'), 0, 'timed out');
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsWithCode(fn () => $client->publish($channel, 'message'), 0, 'timed out');
+            });
             $client->close();
-            $this->waitUntilResumed($resumed_at);
 
             /* With the option on, failures that record no I/O error keep code 0 */
             $other = $this->newInstance();
@@ -3460,7 +3453,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $other->close();
             }
         } finally {
-            $this->waitUntilResumed($resumed_at);
             $client->close();
         }
     }

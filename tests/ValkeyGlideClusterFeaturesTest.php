@@ -3183,7 +3183,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
-    /* A cluster client with a 150 ms request timeout */
+    /* A cluster client with a 150 ms request timeout. Periodic topology checks are off, so no
+     * background request reaches the stopped primaries. */
     private function newClusterClientWithShortTimeout(): ValkeyGlideCluster
     {
         return new ValkeyGlideCluster(
@@ -3192,16 +3193,15 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             credentials: $this->getAuth(),
             request_timeout: 150,
             advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
     }
 
-    /* Waits until the DEBUG SLEEP that ends at $until is over, so later requests to the node do
-     * not time out */
-    private function waitUntilAwake(?float $until): void
+    /* The primaries' process ids, to stop them so requests time out; skips the test unless they
+     * run on this host */
+    private function stoppablePrimaries(): array
     {
-        if ($until !== null && ($left = $until - microtime(true)) > -0.1) {
-            usleep((int) (($left + 0.1) * 1000000));
-        }
+        return $this->requireLocalServers($this->localPrimaryPids(), 'the cluster primaries');
     }
 
     /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
@@ -3233,16 +3233,16 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     /* By default a timed-out request returns false and sets the last error (#523) */
     public function testIoErrorReturnsFalseByDefault()
     {
+        $pids = $this->stoppablePrimaries();
         $route = ['type' => 'primarySlotKey', 'key' => '{io_error}'];
         $client = $this->newClusterClientWithShortTimeout();
-        $awake_at = null;
         try {
-            /* The node sleeps for 1 s; the request times out after 150 ms */
-            $awake_at = microtime(true) + 1.0;
-            $this->assertFalse($client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
-            $this->assertStringContains('timed out', $client->getLastError());
+            /* A stopped primary can't reply, so the request times out after 150 ms */
+            $this->whileStopped($pids, function () use ($client, $route) {
+                $this->assertFalse($client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+            });
         } finally {
-            $this->waitUntilAwake($awake_at);
             $client->close();
         }
     }
@@ -3253,20 +3253,19 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $key = '{io_error}' . uniqid();
         $list = $key . ':list';
         $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $pids = $this->stoppablePrimaries();
         $client = $this->newClusterClientWithShortTimeout();
         $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
-        $awake_at = null;
         try {
-            $awake_at = microtime(true) + 1.0;
-            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
-            $this->assertStringContains('timed out', $client->getLastError());
-            /* The node still sleeps */
-            $this->assertThrowsTimeout(fn () => $client->set($key, 'during the sleep'));
-            $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
-            /* A later call that sends no request does not throw for the earlier timeout */
-            $this->assertIsArray($client->getStatistics());
+            $this->whileStopped($pids, function () use ($client, $route, $key) {
+                $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+                $this->assertThrowsTimeout(fn () => $client->set($key, 'while stopped'));
+                $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+                /* A later call that sends no request does not throw for the earlier timeout */
+                $this->assertIsArray($client->getStatistics());
+            });
             $client->close();
-            $this->waitUntilAwake($awake_at);
 
             /* A server error reply is not an I/O error */
             $other = $this->newClusterInstance();
@@ -3281,7 +3280,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 $other->close();
             }
         } finally {
-            $this->waitUntilAwake($awake_at);
             $client->close();
             $this->valkey_glide->del($key, $list);
         }
@@ -3311,25 +3309,21 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         $key = '{io_error}' . uniqid();
         $channel = $key . ':channel';
-        $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $pids = $this->stoppablePrimaries();
         $client = $this->newClusterClientWithShortTimeout();
         $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
-        $awake_at = null;
         try {
-            /* The node that holds $key sleeps for 2 s, so four 150 ms timeouts fit with room to spare */
-            $awake_at = microtime(true) + 2.0;
-            $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'DEBUG', 'SLEEP', '2.0'));
-            $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
-            $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
-            $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
-            $this->waitUntilAwake($awake_at);
+            $this->whileStopped($pids, function () use ($client, $channel, $key) {
+                $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
+                $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
+                $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
+            });
 
             $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false);
-            $awake_at = microtime(true) + 1.0;
-            $this->assertFalse($client->rawcommand($route, 'DEBUG', 'SLEEP', '1.0'));
-            $this->assertThrowsWithCode(fn () => $client->spublish($channel, 'message'), 0, 'timed out');
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsWithCode(fn () => $client->spublish($channel, 'message'), 0, 'timed out');
+            });
             $client->close();
-            $this->waitUntilAwake($awake_at);
 
             /* With the option on, failures that record no I/O error keep code 0 */
             $other = $this->newClusterInstance();
@@ -3350,7 +3344,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 $other->close();
             }
         } finally {
-            $this->waitUntilAwake($awake_at);
             $client->close();
         }
     }

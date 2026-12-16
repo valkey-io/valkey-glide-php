@@ -598,11 +598,17 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
             "pubsub", "Subscriber queue full: %zu message(s) dropped in total", dropped);
     }
 
-    // A client closed from the callback has no connection to unsubscribe on
+    // A client closed from the callback has no connection to unsubscribe on. A failure is
+    // logged, as unsubscribe() does: the local state is cleared either way
     if (!info->client_closed) {
         struct CommandResult* unsub_result =
             command((const void*) connection, 0, unsub_type, 0, NULL, NULL, NULL, 0, 0);
-        if (unsub_result) {
+        if (!unsub_result) {
+            VALKEY_LOG_ERROR("pubsub", "Unsubscribe at the end of subscribe() got no response");
+        } else {
+            if (unsub_result->command_error && unsub_result->command_error->command_error_message) {
+                VALKEY_LOG_ERROR("pubsub", unsub_result->command_error->command_error_message);
+            }
             free_command_result(unsub_result);
         }
     }

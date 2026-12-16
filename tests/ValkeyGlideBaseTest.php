@@ -87,6 +87,56 @@ abstract class ValkeyGlideBaseTest extends TestSuite
     /* Connection timeout (ms) for the suites' clients, set explicitly so the suites
      * don't depend on the default */
     protected const CONNECTION_TIMEOUT_MS = 2000;
+
+    /* $pids (process ids by port), or null unless ps shows each as a server process on this host
+     * listening on that port */
+    protected function localServerPids(array $pids): ?array
+    {
+        if (!$pids || !function_exists('exec')) {
+            return null;
+        }
+        foreach ($pids as $port => $pid) {
+            $command = (string) exec('ps -o command= -p ' . (int) $pid);
+            if (!str_contains($command, '-server') || !str_contains($command, ':' . $port)) {
+                return null;
+            }
+        }
+        return $pids;
+    }
+
+    /* $pids from localServerPids(), or skip the test when the servers are not on this host. On
+     * GitHub Actions, where the servers always run on the runner, fail instead, so a missing ps
+     * does not silently skip the test. */
+    protected function requireLocalServers(?array $pids, string $what): array
+    {
+        if ($pids === null) {
+            if (getenv('GITHUB_ACTIONS')) {
+                throw new RuntimeException("$what must run on this host, and ps must see them");
+            }
+            $this->markTestSkipped("Needs $what to run on this host");
+        }
+        return $pids;
+    }
+
+    /* Run $fn while the processes are stopped with SIGSTOP, then resume them. A signalled process
+     * stops asynchronously, so wait until ps reports each one as stopped. If one is not stopped
+     * within a second, fail without running $fn and return null. */
+    protected function whileStopped(array $pids, callable $fn): mixed
+    {
+        $list = implode(' ', $pids);
+        exec("kill -STOP $list", $output, $status);
+        try {
+            $deadline = hrtime(true) + 1_000_000_000;
+            $running = $pids;
+            while ($status === 0 && $running && hrtime(true) < $deadline) {
+                usleep(1000);
+                $running = array_filter($running, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'));
+            }
+            return $this->assertEquals([], $running) ? $fn() : null;
+        } finally {
+            exec("kill -CONT $list");
+        }
+    }
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);
