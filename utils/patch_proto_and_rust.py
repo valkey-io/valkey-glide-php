@@ -140,8 +140,9 @@ def patch_rust_types_rs(rust_types_file):
             log_message("Applied refresh_interval_seconds patch")
 
         # Fix compression_level: changed from Option<i32> to i32
-        compression_pattern = r'compression_level:\s*proto_config\.compression_level,'
-        compression_replacement = 'compression_level: Some(proto_config.compression_level),'
+        # Matches both the struct-literal form and the CompressionConfig builder form.
+        compression_pattern = r'(compression_level:\s*|\.with_compression_level\()proto_config\.compression_level\b'
+        compression_replacement = r'\1Some(proto_config.compression_level)'
         if re.search(compression_pattern, new_content):
             if not needs_patching:
                 create_backup(rust_types_file)
@@ -150,8 +151,8 @@ def patch_rust_types_rs(rust_types_file):
             log_message("Applied compression_level patch")
 
         # Fix max_decompressed_size: changed from Option<u64> to u64
-        max_decompressed_pattern = r'max_decompressed_size:\s*proto_config\s*\n\s*\.max_decompressed_size\s*\n\s*\.map\(\|size\| size as usize\)'
-        max_decompressed_replacement = '''max_decompressed_size: if proto_config.max_decompressed_size != 0 {
+        max_decompressed_pattern = r'(max_decompressed_size:\s*)?proto_config\s*\n?\s*\.max_decompressed_size\s*\n?\s*\.map\(\|size\| size as usize\)'
+        max_decompressed_replacement = '''\\1if proto_config.max_decompressed_size != 0 {
                     Some(proto_config.max_decompressed_size as usize)
                 } else {
                     None
