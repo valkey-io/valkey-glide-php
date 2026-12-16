@@ -28,12 +28,16 @@
 #define VALKEY_GLIDE_PERSISTENT_RESOURCE_NAME "Valkey GLIDE persistent client"
 
 struct valkey_glide_persistent_client {
-    const void* client;      /* GLIDE client handle */
-    pid_t       pid;         /* process that created the client */
-    zend_long   database_id; /* configured database, restored after select() */
-    zend_ulong  last_used;   /* persistent_client_clock when last attached or released */
-    bool        in_use;      /* attached to an object */
-    bool        listed;      /* still in EG(persistent_list) */
+    const void*   client;      /* GLIDE client handle */
+    pid_t         pid;         /* process that created the client */
+    zend_long     database_id; /* configured database, restored after select() */
+    zend_ulong    last_used;   /* persistent_client_clock when last attached or released */
+    bool          in_use;      /* attached to an object */
+    bool          listed;      /* still in EG(persistent_list) */
+    char*         cache_id;    /* client-side cache ID (persistent memory), NULL without a cache */
+    size_t        cache_id_len;
+    unsigned char identity[32]; /* hash of the connection request without the cache ID */
+    bool          cache_shared; /* its cache was used with another configuration: not kept */
 };
 
 static int le_valkey_glide_persistent;
@@ -62,11 +66,34 @@ typedef struct {
 
 ZEND_TLS valkey_glide_persistent_stats_t persistent_stats = {0};
 
+/* Client-side cache IDs used by clients created or reused in this request, persistent or not.
+ * glide-core keeps one cache per ID per process (redis-rs/redis/src/cache/mod.rs) while any
+ * client holds it, keyed by key name only, whatever the client's database, user or server. So
+ * when one ID is used with two configurations (one ClientSideCache instance, or a fixed
+ * cache_id, passed to clients with different credentials or databases), every kept client with
+ * that ID is closed instead of kept: a later request with the same configuration would reuse it
+ * and read the other configuration's values from its cache. The same applies when a client
+ * with the ID changes its database or user (select(), AUTH, ...). An entry is removed when the
+ * last object using its ID releases its client. IDs are compared up to the first NUL, as the
+ * core receives them. Persistent memory, so a client created after RSHUTDOWN (from a destructor)
+ * cannot leave a dangling table. Like EG(persistent_list), per thread under ZTS: clients of
+ * different threads are not compared. */
+typedef struct {
+    unsigned char identity[32]; /* configuration of the first client with this ID */
+    bool          shared;       /* also used by a client with another configuration */
+    zend_long     users;        /* objects using this ID now */
+} cache_use_t;
+
+ZEND_TLS HashTable* request_cache_uses = NULL;
+
 /* Free an entry, closing its client only in the process that created it: a
  * forked child does not have the Rust runtime threads behind the handle. */
 static void persistent_client_free(valkey_glide_persistent_client_t* entry) {
     if (entry->pid == getpid()) {
         close_glide_client(entry->client);
+    }
+    if (entry->cache_id) {
+        pefree(entry->cache_id, 1);
     }
     pefree(entry, 1);
 }
@@ -94,11 +121,49 @@ void valkey_glide_persistent_minit(int module_number) {
         NULL, persistent_client_dtor, VALKEY_GLIDE_PERSISTENT_RESOURCE_NAME, module_number);
 }
 
-static zend_string* persistent_key(bool        is_cluster,
-                                   const char* persistent_id,
-                                   size_t      persistent_id_len,
-                                   const void* request_bytes,
-                                   size_t      request_len) {
+/* Hash the connection request, which holds no persistent_id, with the client-side cache ID left
+ * out: ClientSideCache::builder() gives every build a new random ID, so a cache built per request
+ * would never match a kept client. The address, database, credentials and cache settings stay in.
+ * Returns false if the request cannot be built (the caller checks EG(exception)). */
+static bool connection_identity(
+    valkey_glide_base_client_configuration_t*             config,
+    valkey_glide_periodic_checks_status_t                 periodic_checks,
+    const valkey_glide_periodic_checks_manual_interval_t* periodic_checks_manual,
+    bool                                                  is_cluster,
+    bool                                                  refresh_topology_from_initial_nodes,
+    unsigned char                                         identity[32]) {
+    char* cache_id = NULL;
+    if (config->client_side_cache) {
+        cache_id                            = config->client_side_cache->cache_id;
+        config->client_side_cache->cache_id = (char*) "";
+    }
+    size_t   len           = 0;
+    uint8_t* request_bytes = create_connection_request(&len,
+                                                       config,
+                                                       periodic_checks,
+                                                       periodic_checks_manual,
+                                                       is_cluster,
+                                                       refresh_topology_from_initial_nodes);
+    if (config->client_side_cache) {
+        config->client_side_cache->cache_id = cache_id;
+    }
+    if (!request_bytes) {
+        return false;
+    }
+
+    PHP_SHA256_CTX ctx;
+    PHP_SHA256Init(&ctx);
+    PHP_SHA256Update(&ctx, (const unsigned char*) request_bytes, len);
+    PHP_SHA256Final(identity, &ctx);
+    efree(request_bytes);
+    return true;
+}
+
+/* The key holds the hash of the request, not a copy of the credentials */
+static zend_string* persistent_key(bool                is_cluster,
+                                   const char*         persistent_id,
+                                   size_t              persistent_id_len,
+                                   const unsigned char identity[32]) {
     smart_str key = {0};
     smart_str_appends(&key, is_cluster ? "valkey_glide:cluster:" : "valkey_glide:standalone:");
     smart_str_append_long(&key, (zend_long) persistent_id_len);
@@ -106,17 +171,206 @@ static zend_string* persistent_key(bool        is_cluster,
     smart_str_appendl(&key, persistent_id, persistent_id_len);
     smart_str_appendc(&key, ':');
 
-    /* Hash the request so the key holds no copy of the credentials */
-    PHP_SHA256_CTX ctx;
-    unsigned char  digest[32];
-    char           hex[sizeof(digest) * 2 + 1];
-    PHP_SHA256Init(&ctx);
-    PHP_SHA256Update(&ctx, (const unsigned char*) request_bytes, request_len);
-    PHP_SHA256Final(digest, &ctx);
-    make_digest_ex(hex, digest, sizeof(digest));
-    smart_str_appendl(&key, hex, sizeof(digest) * 2);
+    char hex[32 * 2 + 1];
+    make_digest_ex(hex, identity, 32);
+    smart_str_appendl(&key, hex, 32 * 2);
     smart_str_0(&key);
     return key.s;
+}
+
+static void cache_use_dtor(zval* zv) {
+    pefree(Z_PTR_P(zv), 1);
+}
+
+/* zend_hash_apply_with_arguments() callback: close the idle kept clients using the cache ID
+ * passed, and mark those attached to an object in this request so they are closed when released.
+ */
+static int cache_discard_kept(zval* zv, int num_args, va_list args, zend_hash_key* hash_key) {
+    const char* cache_id     = va_arg(args, const char*);
+    size_t      cache_id_len = va_arg(args, size_t);
+    (void) num_args;
+    (void) hash_key;
+
+    zend_resource* res = Z_RES_P(zv);
+    if (res->type != le_valkey_glide_persistent || !res->ptr) {
+        return ZEND_HASH_APPLY_KEEP;
+    }
+    valkey_glide_persistent_client_t* entry = (valkey_glide_persistent_client_t*) res->ptr;
+    if (!entry->cache_id || entry->cache_id_len != cache_id_len ||
+        memcmp(entry->cache_id, cache_id, cache_id_len) != 0) {
+        return ZEND_HASH_APPLY_KEEP;
+    }
+    if (entry->pid == getpid()) {
+        if (entry->in_use) {
+            entry->cache_shared = true;
+            return ZEND_HASH_APPLY_KEEP;
+        }
+        persistent_stats.discarded_state++;
+    } else {
+        persistent_stats.discarded_fork++;
+    }
+    /* Runs persistent_client_dtor, which closes and frees an idle entry */
+    return ZEND_HASH_APPLY_REMOVE;
+}
+
+/* Before a client with the configuration `identity` is created with, or reattached to, the cache
+ * `cache_id`: if the ID was used with another configuration, in this request or by a kept client,
+ * kept clients with it are not kept. */
+static void cache_track(const char* cache_id, const unsigned char identity[32]) {
+    size_t cache_id_len = strlen(cache_id);
+    if (!request_cache_uses) {
+        request_cache_uses = pemalloc(sizeof(HashTable), 1);
+        zend_hash_init(request_cache_uses, 8, NULL, cache_use_dtor, 1);
+    }
+
+    cache_use_t* use = zend_hash_str_find_ptr(request_cache_uses, cache_id, cache_id_len);
+    if (!use) {
+        use = pemalloc(sizeof(*use), 1);
+        memcpy(use->identity, identity, sizeof(use->identity));
+        use->shared = false;
+        use->users  = 0;
+        zend_hash_str_add_ptr(request_cache_uses, cache_id, cache_id_len, use);
+    } else if (memcmp(use->identity, identity, sizeof(use->identity)) != 0) {
+        use->shared = true;
+    }
+
+    /* A kept client from an earlier request holds its cache too */
+    if (!use->shared) {
+        zend_resource* res;
+        ZEND_HASH_FOREACH_PTR(&EG(persistent_list), res) {
+            if (res->type != le_valkey_glide_persistent || !res->ptr) {
+                continue;
+            }
+            valkey_glide_persistent_client_t* entry = (valkey_glide_persistent_client_t*) res->ptr;
+            if (entry->cache_id && entry->cache_id_len == cache_id_len &&
+                memcmp(entry->cache_id, cache_id, cache_id_len) == 0 &&
+                memcmp(entry->identity, identity, sizeof(entry->identity)) != 0) {
+                use->shared = true;
+                break;
+            }
+        }
+        ZEND_HASH_FOREACH_END();
+    }
+
+    if (use->shared) {
+        zend_hash_apply_with_arguments(
+            &EG(persistent_list), cache_discard_kept, 2, cache_id, cache_id_len);
+    }
+}
+
+static void cache_track_config(const valkey_glide_base_client_configuration_t* config,
+                               const unsigned char                             identity[32]) {
+    if (config->client_side_cache) {
+        cache_track(config->client_side_cache->cache_id, identity);
+    }
+}
+
+static void cache_release(valkey_glide_object* valkey_glide);
+
+/* The object's client now uses the cache `cache_id` */
+static void cache_attach(valkey_glide_object* valkey_glide, const char* cache_id) {
+    cache_release(valkey_glide);
+    size_t       cache_id_len = strlen(cache_id);
+    cache_use_t* use          = request_cache_uses
+                                    ? zend_hash_str_find_ptr(request_cache_uses, cache_id, cache_id_len)
+                                    : NULL;
+    if (!use) {
+        /* Forgotten since it was checked (a client created and closed by an address resolver
+         * callable in between): its configurations are unknown, so assume it is shared */
+        if (!request_cache_uses) {
+            request_cache_uses = pemalloc(sizeof(HashTable), 1);
+            zend_hash_init(request_cache_uses, 8, NULL, cache_use_dtor, 1);
+        }
+        use         = pecalloc(1, sizeof(*use), 1);
+        use->shared = true;
+        zend_hash_str_add_ptr(request_cache_uses, cache_id, cache_id_len, use);
+    }
+    use->users++;
+    valkey_glide->cache_id = estrndup(cache_id, cache_id_len);
+}
+
+void valkey_glide_client_cache_forget_unused(const valkey_glide_client_side_cache_config_t* cache) {
+    if (!request_cache_uses || !cache->cache_id) {
+        return;
+    }
+    size_t       cache_id_len = strlen(cache->cache_id);
+    cache_use_t* use = zend_hash_str_find_ptr(request_cache_uses, cache->cache_id, cache_id_len);
+    if (use && use->users <= 0) {
+        zend_hash_str_del(request_cache_uses, cache->cache_id, cache_id_len);
+    }
+}
+
+void valkey_glide_client_cache_attach(valkey_glide_object*                           valkey_glide,
+                                      const valkey_glide_client_side_cache_config_t* cache) {
+    if (cache) {
+        cache_attach(valkey_glide, cache->cache_id);
+    }
+}
+
+static void cache_release(valkey_glide_object* valkey_glide) {
+    if (!valkey_glide->cache_id) {
+        return;
+    }
+    size_t       cache_id_len = strlen(valkey_glide->cache_id);
+    cache_use_t* use =
+        request_cache_uses
+            ? zend_hash_str_find_ptr(request_cache_uses, valkey_glide->cache_id, cache_id_len)
+            : NULL;
+    if (use && --use->users <= 0) {
+        zend_hash_str_del(request_cache_uses, valkey_glide->cache_id, cache_id_len);
+    }
+    efree(valkey_glide->cache_id);
+    valkey_glide->cache_id = NULL;
+}
+
+void valkey_glide_client_cache_view_changed(valkey_glide_object* valkey_glide) {
+    if (!valkey_glide || !valkey_glide->cache_id) {
+        return;
+    }
+    size_t       cache_id_len = strlen(valkey_glide->cache_id);
+    cache_use_t* use =
+        request_cache_uses
+            ? zend_hash_str_find_ptr(request_cache_uses, valkey_glide->cache_id, cache_id_len)
+            : NULL;
+    if (use) {
+        use->shared = true;
+    }
+    zend_hash_apply_with_arguments(
+        &EG(persistent_list), cache_discard_kept, 2, valkey_glide->cache_id, cache_id_len);
+}
+
+bool valkey_glide_client_cache_begin(
+    valkey_glide_base_client_configuration_t*             config,
+    valkey_glide_periodic_checks_status_t                 periodic_checks,
+    const valkey_glide_periodic_checks_manual_interval_t* periodic_checks_manual,
+    bool                                                  is_cluster,
+    bool                                                  refresh_topology_from_initial_nodes) {
+    if (!config->client_side_cache) {
+        return true;
+    }
+    unsigned char identity[32];
+    if (!connection_identity(config,
+                             periodic_checks,
+                             periodic_checks_manual,
+                             is_cluster,
+                             refresh_topology_from_initial_nodes,
+                             identity)) {
+        if (!EG(exception)) {
+            zend_throw_exception(
+                get_valkey_glide_exception_ce(), "Failed to build the connection request", 0);
+        }
+        return false;
+    }
+    cache_track_config(config, identity);
+    return true;
+}
+
+void valkey_glide_persistent_request_shutdown(void) {
+    if (request_cache_uses) {
+        zend_hash_destroy(request_cache_uses);
+        pefree(request_cache_uses, 1);
+        request_cache_uses = NULL;
+    }
 }
 
 bool valkey_glide_persistent_begin(
@@ -131,27 +385,25 @@ bool valkey_glide_persistent_begin(
     zend_string**                                         out_key) {
     *out_key = NULL;
 
+    unsigned char identity[32];
+    if (!connection_identity(config,
+                             periodic_checks,
+                             periodic_checks_manual,
+                             is_cluster,
+                             refresh_topology_from_initial_nodes,
+                             identity)) {
+        return false; /* the caller checks EG(exception) */
+    }
+
     /* An address resolver is a request-scoped PHP callable */
     if (config->address_resolver && !Z_ISNULL_P(config->address_resolver)) {
         VALKEY_LOG_DEBUG("persistent_client",
                          "Address resolver configured; client will not be persistent");
+        cache_track_config(config, identity);
         return false;
     }
 
-    size_t   len           = 0;
-    uint8_t* request_bytes = create_connection_request(&len,
-                                                       config,
-                                                       periodic_checks,
-                                                       periodic_checks_manual,
-                                                       is_cluster,
-                                                       refresh_topology_from_initial_nodes);
-    if (!request_bytes) {
-        return false; /* the caller checks EG(exception) */
-    }
-    zend_string* key =
-        persistent_key(is_cluster, persistent_id, persistent_id_len, request_bytes, len);
-    efree(request_bytes);
-
+    zend_string*   key = persistent_key(is_cluster, persistent_id, persistent_id_len, identity);
     zend_resource* res = zend_hash_find_ptr(&EG(persistent_list), key);
     if (res && res->type == le_valkey_glide_persistent && res->ptr) {
         valkey_glide_persistent_client_t* entry = (valkey_glide_persistent_client_t*) res->ptr;
@@ -165,6 +417,7 @@ bool valkey_glide_persistent_begin(
             VALKEY_LOG_DEBUG("persistent_client", "Persistent client in use; using a new client");
             persistent_stats.busy++;
             zend_string_release(key);
+            cache_track_config(config, identity);
             return false;
         } else {
             entry->in_use                     = true;
@@ -180,10 +433,19 @@ bool valkey_glide_persistent_begin(
             valkey_glide_prefix_track_client(entry->client, valkey_glide);
             VALKEY_LOG_DEBUG("persistent_client", "Reusing persistent client");
             persistent_stats.reused++;
+            /* The client keeps the cache it was created with, not this request's */
+            if (entry->cache_id) {
+                cache_track(entry->cache_id, entry->identity);
+                cache_attach(valkey_glide, entry->cache_id);
+            }
             return true;
         }
     }
 
+    /* Before the client is created: an idle kept client whose cache it would share with
+     * another configuration is closed first */
+    cache_track_config(config, identity);
+    memcpy(valkey_glide->persistent_identity, identity, sizeof(valkey_glide->persistent_identity));
     *out_key = key;
     return false;
 }
@@ -234,9 +496,10 @@ static bool persistent_evict_idle_client(void) {
     return true;
 }
 
-void valkey_glide_persistent_store(valkey_glide_object* valkey_glide,
-                                   zend_string*         key,
-                                   int                  database_id) {
+void valkey_glide_persistent_store(valkey_glide_object*                           valkey_glide,
+                                   zend_string*                                   key,
+                                   int                                            database_id,
+                                   const valkey_glide_client_side_cache_config_t* cache) {
     zend_long max_clients = zend_ini_long("valkey_glide.max_persistent_clients",
                                           sizeof("valkey_glide.max_persistent_clients") - 1,
                                           0);
@@ -260,6 +523,20 @@ void valkey_glide_persistent_store(valkey_glide_object* valkey_glide,
     entry->last_used                        = ++persistent_client_clock;
     entry->in_use                           = true;
     entry->listed                           = true;
+    entry->cache_id                         = NULL;
+    entry->cache_id_len                     = 0;
+    entry->cache_shared                     = false;
+    memcpy(entry->identity, valkey_glide->persistent_identity, sizeof(entry->identity));
+    if (cache) {
+        entry->cache_id_len = strlen(cache->cache_id);
+        entry->cache_id     = pestrndup(cache->cache_id, entry->cache_id_len, 1);
+        /* Its ID was already used with another configuration in this request */
+        cache_use_t* use =
+            request_cache_uses
+                ? zend_hash_str_find_ptr(request_cache_uses, entry->cache_id, entry->cache_id_len)
+                : NULL;
+        entry->cache_shared = use && use->shared;
+    }
 
     /* The list owns a persistent copy of the key; the object keeps its own. */
     zend_register_persistent_resource(
@@ -310,7 +587,12 @@ static void persistent_release(valkey_glide_object* valkey_glide, bool closing) 
         discard = &persistent_stats.discarded_fork;
     } else if (closing) {
         discard = &persistent_stats.closed;
-    } else if (valkey_glide->persistent_dirty) {
+    } else if (valkey_glide->persistent_dirty || entry->cache_shared ||
+               (valkey_glide->persistent_selected && entry->cache_id)) {
+        /* The client-side cache is keyed by key name only: after select() it holds entries read
+         * from another database, and a cache shared with another configuration (see
+         * request_cache_uses) holds that configuration's entries, which the next request would
+         * read */
         discard = &persistent_stats.discarded_state;
     } else {
         if (valkey_glide->persistent_watching && !persistent_client_unwatch(entry->client)) {
@@ -344,6 +626,7 @@ static void persistent_release(valkey_glide_object* valkey_glide, bool closing) 
 }
 
 void valkey_glide_release_client(valkey_glide_object* valkey_glide, bool closing) {
+    cache_release(valkey_glide);
     if (!valkey_glide->glide_client) {
         return;
     }
@@ -382,6 +665,11 @@ void valkey_glide_mark_connection_state_changed(valkey_glide_object* valkey_glid
 
 #define NAME_IS(str, len, literal) \
     ((len) == sizeof(literal) - 1 && strncasecmp((str), (literal), sizeof(literal) - 1) == 0)
+
+bool valkey_glide_command_changes_cache_view(const char* cmd, size_t cmd_len) {
+    return cmd && (NAME_IS(cmd, cmd_len, "SELECT") || NAME_IS(cmd, cmd_len, "AUTH") ||
+                   NAME_IS(cmd, cmd_len, "HELLO") || NAME_IS(cmd, cmd_len, "RESET"));
+}
 
 bool valkey_glide_command_changes_connection_state(const char* cmd,
                                                    size_t      cmd_len,

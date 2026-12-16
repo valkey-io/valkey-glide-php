@@ -2381,6 +2381,9 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
                 Z_STRVAL(z_args[0]), Z_STRLEN(z_args[0]), sub, sub_len)) {
             valkey_glide_mark_connection_state_changed(valkey_glide);
         }
+        if (valkey_glide_command_changes_cache_view(Z_STRVAL(z_args[0]), Z_STRLEN(z_args[0]))) {
+            valkey_glide_client_cache_view_changed(valkey_glide);
+        }
     }
 
     /* In multi()/pipeline() the command is queued like any other and its reply is part of

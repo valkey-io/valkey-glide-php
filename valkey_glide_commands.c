@@ -1044,6 +1044,7 @@ int execute_reset_command(zval* object, int argc, zval* return_value, zend_class
 
     /* RESET drops authentication, the database and the protocol version */
     valkey_glide_mark_connection_state_changed(valkey_glide);
+    valkey_glide_client_cache_view_changed(valkey_glide);
 
     /* Setup core command arguments */
     core_command_args_t core_args = {0};
@@ -2041,6 +2042,7 @@ int execute_select_command(zval* object, int argc, zval* return_value, zend_clas
     /* Set before sending: a SELECT that times out can still run on the server.
      * A persistent client is returned to its configured database on release. */
     valkey_glide->persistent_selected = true;
+    valkey_glide_client_cache_view_changed(valkey_glide);
 
     /* Execute the SELECT command using the Glide client */
     if (execute_select_command_internal(valkey_glide, dbindex, return_value)) {

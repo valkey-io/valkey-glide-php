@@ -495,9 +495,12 @@ typedef struct {
     /* Persistent client (persistent_id / $persistent), NULL if not persistent */
     valkey_glide_persistent_client_t* persistent;
     zend_string*                      persistent_key;
-    bool persistent_dirty;    /* request changed connection state (SELECT, ...): do not reuse */
-    bool persistent_watching; /* WATCH may be active: UNWATCH before the client is reused */
-    bool persistent_selected; /* select() was called: restore the configured database */
+    bool  persistent_dirty;    /* request changed connection state (SELECT, ...): do not reuse */
+    bool  persistent_watching; /* WATCH may be active: UNWATCH before the client is reused */
+    bool  persistent_selected; /* select() was called: restore the configured database */
+    char* cache_id; /* client-side cache ID the client uses (emalloc), NULL without a cache */
+    /* Connection identity (SHA-256) of a new client between persistent_begin() and _store() */
+    unsigned char persistent_identity[32];
 
     /* Last command error message (PHPRedis getLastError/clearLastError), NULL if none */
     zend_string* last_error;

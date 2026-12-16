@@ -129,6 +129,14 @@ static int valkey_glide_cluster_create_connection(
             valkey_glide_cleanup_client_config(&client_config.base);
             return attached ? SUCCESS : FAILURE;
         }
+    } else if (!valkey_glide_client_cache_begin(
+                   &client_config.base,
+                   client_config.periodic_checks_status,
+                   client_config.periodic_checks_manual,
+                   true,
+                   client_config.refresh_topology_from_initial_nodes)) {
+        valkey_glide_cleanup_client_config(&client_config.base);
+        return FAILURE;
     }
 
     /* Issue the connection request. */
@@ -167,9 +175,12 @@ static int valkey_glide_cluster_create_connection(
         valkey_glide->glide_client = conn_resp->conn_ptr;
         valkey_glide->client_pid   = getpid();
         valkey_glide->resolver_cb  = resolver_cb;
+        valkey_glide_client_cache_attach(valkey_glide, client_config.base.client_side_cache);
         if (persistent_key) {
-            valkey_glide_persistent_store(
-                valkey_glide, persistent_key, client_config.base.database_id);
+            valkey_glide_persistent_store(valkey_glide,
+                                          persistent_key,
+                                          client_config.base.database_id,
+                                          client_config.base.client_side_cache);
         }
         valkey_glide_prefix_track_client(valkey_glide->glide_client, valkey_glide);
         /* Kept so OPT_SLAVE_FAILOVER can recreate the client with a different read_from */

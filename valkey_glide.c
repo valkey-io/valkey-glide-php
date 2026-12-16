@@ -1029,6 +1029,7 @@ PHP_RSHUTDOWN_FUNCTION(valkey_glide) {
     /* Pub/sub callbacks registered by this request are request memory */
     valkey_glide_pubsub_request_shutdown();
     valkey_glide_prefix_shutdown();
+    valkey_glide_persistent_request_shutdown();
     return SUCCESS;
 }
 
@@ -1178,6 +1179,8 @@ void valkey_glide_cleanup_client_config(valkey_glide_base_client_configuration_t
     }
 
     if (config->client_side_cache) {
+        /* A client that was not created leaves no use of its cache ID behind */
+        valkey_glide_client_cache_forget_unused(config->client_side_cache);
         efree(config->client_side_cache);
         config->client_side_cache = NULL;
     }
@@ -1434,6 +1437,13 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
             valkey_glide_cleanup_client_config(&client_config);
             return attached ? SUCCESS : FAILURE;
         }
+    } else if (!valkey_glide_client_cache_begin(
+                   &client_config, VALKEY_GLIDE_PERIODIC_CHECKS_DISABLED, NULL, false, false)) {
+        if (created_addresses) {
+            zval_ptr_dtor(&addresses_array);
+        }
+        valkey_glide_cleanup_client_config(&client_config);
+        return FAILURE;
     }
 
     /* Issue the connection request. */
@@ -1475,8 +1485,12 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
     valkey_glide->glide_client = conn_resp->conn_ptr;
     valkey_glide->client_pid   = getpid();
     valkey_glide->resolver_cb  = resolver_cb;
+    valkey_glide_client_cache_attach(valkey_glide, client_config.client_side_cache);
     if (persistent_key) {
-        valkey_glide_persistent_store(valkey_glide, persistent_key, client_config.database_id);
+        valkey_glide_persistent_store(valkey_glide,
+                                      persistent_key,
+                                      client_config.database_id,
+                                      client_config.client_side_cache);
     }
     valkey_glide_prefix_track_client(valkey_glide->glide_client, valkey_glide);
 
