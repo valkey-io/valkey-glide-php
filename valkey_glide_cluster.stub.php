@@ -461,11 +461,9 @@ class ValkeyGlideCluster
      *                                          fail fast during recovery instead of waiting up to the request
      *                                          timeout. Must be between 0 and 4294967294. A PHP client sends
      *                                          one request at a time, so 0 is the setting that changes
-     *                                          behaviour. With 0, a request whose node connection drops is
-     *                                          not retried transparently after the reconnect; it fails with
-     *                                          "Connection in recovery". When the core falls back to
-     *                                          reconnecting to the initial nodes, requests fail fast whatever
-     *                                          this setting is, and requests already buffered fail too.
+     *                                          behaviour. When the core falls back to reconnecting to the
+     *                                          initial nodes, requests fail fast whatever this setting is,
+     *                                          and requests already buffered fail too.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],

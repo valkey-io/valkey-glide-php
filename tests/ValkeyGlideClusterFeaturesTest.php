@@ -608,7 +608,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // A persistent client is only reused for the same recovery requests queue size
         $new_client = function ($size) {
             $params = [
-                'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                'addresses'                    => $this->getClusterAddresses(),
                 'use_tls'                      => $this->getTLS(),
                 'credentials'                  => $this->getAuth(),
                 'persistent'                   => true,
@@ -862,7 +862,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         foreach ([0, 500] as $size) {
             $params = [
-                'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                'addresses'                    => $this->getClusterAddresses(),
                 'use_tls'                      => $this->getTLS(),
                 'credentials'                  => $this->getAuth(),
                 'recovery_requests_queue_size' => $size,
@@ -889,7 +889,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $this->assertThrowsMatch(
                 $size,
                 fn($size) => new ValkeyGlideCluster(
-                    addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                    addresses: $this->getClusterAddresses(),
                     recovery_requests_queue_size: $size
                 ),
                 '/^recovery_requests_queue_size must be an integer between 0 and 4294967294\.$/'
@@ -910,7 +910,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $this->assertTrue(valkey_glide_logger_set_config('info', $log_file));
             foreach ($sizes as $i => $size) {
                 $params = [
-                    'addresses'                    => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                    'addresses'                    => $this->getClusterAddresses(),
                     'use_tls'                      => $this->getTLS(),
                     'credentials'                  => $this->getAuth(),
                     'client_name'                  => "$tag-$i",
