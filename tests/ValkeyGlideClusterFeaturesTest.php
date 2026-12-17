@@ -945,6 +945,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             ksort($logged);
             $this->assertEquals($sizes, $logged);
         } finally {
+            // Back to the default (warn, console), so later tests don't log to a deleted file
+            valkey_glide_logger_set_config('warn', null);
             foreach (glob("$log_file*") as $file) {
                 unlink($file);
             }
