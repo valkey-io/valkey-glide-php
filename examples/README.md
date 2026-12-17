@@ -8,7 +8,7 @@ Before running these examples, ensure you have:
 
 1. **Valkey GLIDE PHP extension installed** - See the main README.md for installation instructions
 2. **Valkey server running** - Use the provided Docker setup or install locally
-3. **PHP 8.1+** with the extension loaded
+3. **PHP 8.2+** with the extension loaded
 
 ## Quick Start
 
