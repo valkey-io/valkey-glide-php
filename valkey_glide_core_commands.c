@@ -802,6 +802,12 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
         valkey_glide_set_last_error(valkey_glide, "OPT_SLAVE_FAILOVER: client is closed");
         return false;
     }
+    /* A pending command may hold this handle while a credential provider callable runs */
+    if (valkey_glide_credential_in_callable()) {
+        valkey_glide_set_last_error(
+            valkey_glide, "OPT_SLAVE_FAILOVER cannot be changed inside a credentialProvider call");
+        return false;
+    }
     /* Standalone clients have no read routing to change; PHPRedis Redis also rejects this option */
     if (!instanceof_function(valkey_glide->std.ce, get_valkey_glide_cluster_ce())) {
         return false;
@@ -852,6 +858,30 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
     if (valkey_glide->client_pid != getpid()) {
         connection_request__connection_request__free_unpacked(conn_req, NULL);
         zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_FORK_ERROR, 0);
+        return false;
+    }
+
+    /* The new core client signs an IAM token at once: renew custom IAM credentials that are due.
+     * The provider callable can close or reconnect this object, update its saved request (CLIENT
+     * SETNAME) or change the state checked below */
+    const void* handle  = valkey_glide->glide_client;
+    bool        proceed = valkey_glide_credential_refresh_if_due(handle);
+    valkey_glide_run_deferred_closes();
+    connection_request__connection_request__free_unpacked(conn_req, NULL);
+    if (!proceed) {
+        return false;
+    }
+    if (valkey_glide->glide_client != handle) {
+        valkey_glide_set_last_error(valkey_glide,
+                                    valkey_glide->glide_client
+                                        ? "OPT_SLAVE_FAILOVER: client was reconnected"
+                                        : "OPT_SLAVE_FAILOVER: client is closed");
+        return false;
+    }
+    conn_req = connection_request__connection_request__unpack(
+        NULL, valkey_glide->connection_request_len, valkey_glide->connection_request);
+    if (!conn_req) {
+        valkey_glide_set_last_error(valkey_glide, "OPT_SLAVE_FAILOVER: invalid connection request");
         return false;
     }
 
@@ -3128,6 +3158,21 @@ void execute_refresh_iam_token(zval* object, zval* return_value, zend_class_entr
                              "Invalid client object or client connection handle is NULL",
                              0);
         return;
+    }
+
+    /* A custom credential provider is called first, so the new token is signed
+     * with the credentials it returns now */
+    if (valkey_glide->credential_provider) {
+        bool fetched =
+            valkey_glide_credential_provider_fetch(valkey_glide->credential_provider, true);
+        if (!fetched || !valkey_glide->glide_client) {
+            /* The callable failed, or closed the client */
+            valkey_glide_run_deferred_closes();
+            if (!EG(exception)) {
+                zend_throw_exception(get_valkey_glide_exception_ce(), "Client is closed", 0);
+            }
+            return;
+        }
     }
 
     /* Call FFI function */
