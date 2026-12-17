@@ -556,6 +556,34 @@ class IamAuthTest extends ValkeyGlideBaseTest
      * Freeing the provider during close() runs its callable's destructor, which must not
      * reconnect the object while close() still releases its resolver and saved request.
      */
+    public function testCredentialProviderClosedDuringConnect()
+    {
+        $this->skipIfTlsDisabled();
+        $client = new ValkeyGlide();
+        $calls = 0;
+        $args = $this->credentialProviderArgs(function () use (&$client, &$calls) {
+            $calls++;
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $this->assertThrowsMatch(null, fn () => $client->connect(...$args), '/closed while connecting/');
+        $this->assertEquals(1, $calls);
+        $this->assertFalse($client->ping());
+        // The failed connect leaves the object usable
+        $client->connect(...$this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS));
+        $this->assertConnected($client);
+    }
+    public function testClusterCredentialProviderClosedDuringConnect()
+    {
+        $this->skipIfTlsDisabled();
+        $client = (new ReflectionClass(ValkeyGlideCluster::class))->newInstanceWithoutConstructor();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        }, cluster: true);
+        $this->assertThrowsMatch(null, fn () => $client->__construct(...$args), '/closed while connecting/');
+        $this->assertFalse($client->ping('allPrimaries'));
+    }
     public function testClusterCredentialProviderCannotReconnectWhileClosing()
     {
         $this->skipIfTlsDisabled();

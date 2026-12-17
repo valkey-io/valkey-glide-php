@@ -1784,6 +1784,21 @@ void valkey_glide_run_deferred_closes(void) {
     }
 }
 
+bool valkey_glide_connect_cancelled(valkey_glide_object*                valkey_glide,
+                                    const ConnectionResponse*           conn_resp,
+                                    AddressResolverCallback             resolver_cb,
+                                    valkey_glide_credential_provider_t* provider) {
+    if (!valkey_glide->closed_while_connecting) {
+        return false;
+    }
+    close_glide_client(conn_resp->conn_ptr);
+    valkey_glide_resolver_release(resolver_cb);
+    valkey_glide_credential_provider_free(provider);
+    free_connection_response((ConnectionResponse*) conn_resp);
+    zend_throw_exception(get_valkey_glide_exception_ce(), "Client was closed while connecting", 0);
+    return true;
+}
+
 void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
     const void* glide_client = NULL;
     /* Freeing the provider below can run its callable's destructor */
