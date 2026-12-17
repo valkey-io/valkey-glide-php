@@ -525,6 +525,8 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         provider_free_now(provider);
     } else {
         provider->in_call = false;
+        /* The minimum wait before the next call counts from the end of this one */
+        provider->last_attempt_ms = monotonic_ms();
     }
     /* Releasing the callable can run its destructor, which can throw. The provider is gone
      * here, and callable_depth still defers closes */

@@ -554,6 +554,22 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $client->close();
     }
 
+    public function testCredentialProviderSlowCallIsNotRenewedAgainAtOnce()
+    {
+        $this->skipIfTlsDisabled();
+        $calls = 0;
+        // Each call takes longer than the minimum wait, and its credentials expire within the
+        // refresh interval, so a renewal is due as soon as the wait allows
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            usleep(1100000);
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
+        });
+        $this->assertConnected($client);
+        $this->assertConnected($client);
+        $this->assertEquals(1, $calls, 'The provider was called again right after a slow call');
+        $client->close();
+    }
     public function testCredentialProviderFailureAfterConnectKeepsClient()
     {
         $this->skipIfTlsDisabled();
