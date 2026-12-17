@@ -173,6 +173,13 @@ static int valkey_glide_cluster_create_connection(
             zend_string_release(persistent_key);
         }
         return FAILURE;
+    } else if (valkey_glide_connect_cancelled(valkey_glide, conn_resp, resolver_cb, provider)) {
+        efree(request_bytes);
+        valkey_glide_cleanup_client_config(&client_config.base);
+        if (persistent_key) {
+            zend_string_release(persistent_key);
+        }
+        return FAILURE;
     } else {
         VALKEY_LOG_INFO("cluster_construct", "ValkeyGlide cluster client created successfully");
         valkey_glide->glide_client        = conn_resp->conn_ptr;
@@ -619,7 +626,8 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
         return;
     }
     /* Call helper function to create cluster connection */
-    valkey_glide->connecting = true;
+    valkey_glide->connecting              = true;
+    valkey_glide->closed_while_connecting = false;
     valkey_glide_cluster_create_connection(valkey_glide,
                                            common_params,
                                            periodic_checks_ht,
@@ -642,6 +650,9 @@ PHP_METHOD(ValkeyGlideCluster, close) {
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
     bool closing          = valkey_glide->closing;
     valkey_glide->closing = true;
+    if (valkey_glide->connecting) {
+        valkey_glide->closed_while_connecting = true;
+    }
 
     valkey_glide_clear_batch_state(valkey_glide);
 

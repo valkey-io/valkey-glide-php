@@ -1659,6 +1659,13 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
         return FAILURE;
     }
 
+    if (valkey_glide_connect_cancelled(valkey_glide, conn_resp, resolver_cb, provider)) {
+        valkey_glide_cleanup_client_config(&client_config);
+        if (persistent_key) {
+            zend_string_release(persistent_key);
+        }
+        return FAILURE;
+    }
     VALKEY_LOG_INFO("valkey_glide_create_connection", "ValkeyGlide client connected successfully");
     valkey_glide->glide_client        = conn_resp->conn_ptr;
     valkey_glide->client_pid          = getpid();
@@ -1855,7 +1862,8 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
         }
         RETURN_FALSE;
     }
-    valkey_glide->connecting = true;
+    valkey_glide->connecting              = true;
+    valkey_glide->closed_while_connecting = false;
     /* Establish connection with validated parameters */
     int result               = valkey_glide_create_connection(valkey_glide,
                                                 addresses,
@@ -1943,6 +1951,9 @@ PHP_METHOD(ValkeyGlide, close) {
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
     bool closing          = valkey_glide->closing;
     valkey_glide->closing = true;
+    if (valkey_glide->connecting) {
+        valkey_glide->closed_while_connecting = true;
+    }
 
     valkey_glide_clear_batch_state(valkey_glide);
 
