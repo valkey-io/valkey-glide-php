@@ -383,10 +383,15 @@ $client->connect(
 );
 ```
 
-The provider is called on connect and by `refreshIamToken()`, and the client signs its IAM
-tokens with the last credentials it returned. When those credentials have an `expiresAt`, call
-`refreshIamToken()` to replace them before it passes. A client with a credential provider is
-never persistent, cannot use `address_resolver` and cannot be used with `ValkeyGlideMonitor`.
+The provider runs on connect, before a command once half the refresh interval has passed (or
+when the credentials expire within one interval), while `subscribe()`, `psubscribe()` or
+`ssubscribe()` waits for messages, and in `refreshIamToken()`. PHP code can only run in your
+script, so the provider is not called while the script is otherwise idle: the client signs
+new tokens with the last credentials until they expire. If a renewal before a command fails,
+the previous credentials stay, a warning is logged, and the next attempt waits at least 1
+second. Inside the provider, `multi()`, `pipeline()` and `setOption(OPT_SLAVE_FAILOVER)` are
+refused. A client with a credential provider is never persistent, cannot use
+`address_resolver` and cannot be used with `ValkeyGlideMonitor`.
 
 ### With TLS
 

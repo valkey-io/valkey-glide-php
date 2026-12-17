@@ -47,13 +47,26 @@ void valkey_glide_credential_provider_gc(valkey_glide_credential_provider_t* pro
                                          zend_get_gc_buffer*                 buffer);
 
 /*
- * Call the callable now and replace the snapshot. The callable runs as resolved when the provider
- * was created, so it keeps the scope of the code that connected. A provider whose callable is
- * still running, for example suspended in another Fiber, is not called again. A failure throws
- * ValkeyGlideException and the previous snapshot stays. Returns whether a new snapshot was
- * installed. The provider may have been freed on return when the callable closed its client.
+ * Call the callable now and replace the snapshot. With throw_on_error a failure
+ * throws ValkeyGlideException; otherwise the failure is logged, the exception
+ * is cleared (unless the callable called exit()) and the previous snapshot
+ * stays. Returns whether a new snapshot was installed. The provider may have
+ * been freed on return when the callable closed its client.
  */
-bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider);
+bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
+                                            bool                                throw_on_error);
+
+/*
+ * Before a core call: renew the snapshot of the provider of the client that
+ * owns glide_client if it is due. Never throws. Costs one compare when this
+ * thread has no provider. Returns false when the callable called exit(): the
+ * caller then skips the core call and returns.
+ */
+bool valkey_glide_credential_refresh_if_due(const void* glide_client);
+
+/* Whether the client that owns glide_client has a provider whose callable can still run, so a
+ * long wait must wake up to renew its snapshot. */
+bool valkey_glide_credential_client_has_provider(const void* glide_client);
 
 /* The provider now belongs to a client, which frees it with valkey_glide_credential_provider_free()
  */
