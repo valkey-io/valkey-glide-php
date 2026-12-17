@@ -35,7 +35,7 @@ New Features:
 - Password API updates
 
 Requirements:
-- PHP 8.1 or higher
+- PHP 8.2 or higher
 - Rust toolchain for compilation
 - protobuf-c library
 - Git (for submodule handling during build)
@@ -148,7 +148,7 @@ Requirements:
  <dependencies>
   <required>
    <php>
-    <min>8.1.0</min>
+    <min>8.2.0</min>
    </php>
    <pearinstaller>
     <min>1.10.0</min>

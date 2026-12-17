@@ -8,7 +8,7 @@ inputs:
   php-version:
     description: PHP version to use for testing
     required: true
-    default: "8.1"
+    default: "8.2"
 
 runs:
   using: composite

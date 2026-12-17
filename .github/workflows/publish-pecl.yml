@@ -339,7 +339,7 @@ jobs:
             Download the tarball below and follow the installation instructions.
 
             ### Requirements
-            - PHP 8.1+
+            - PHP 8.2+
             - Git, Rust toolchain, build tools
 
             See README.md for detailed installation instructions.
