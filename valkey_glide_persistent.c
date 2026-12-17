@@ -402,6 +402,14 @@ bool valkey_glide_persistent_begin(
         cache_track_config(config, identity);
         return false;
     }
+    /* So is a custom IAM credential provider, and the request does not identify it */
+    if (config->credentials && config->credentials->iam_config &&
+        config->credentials->iam_config->credential_provider) {
+        VALKEY_LOG_WARN("persistent_client",
+                        "Credential provider configured; client will not be persistent");
+        cache_track_config(config, identity);
+        return false;
+    }
 
     zend_string*   key = persistent_key(is_cluster, persistent_id, persistent_id_len, identity);
     zend_resource* res = zend_hash_find_ptr(&EG(persistent_list), key);
