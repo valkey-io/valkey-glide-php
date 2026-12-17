@@ -1143,7 +1143,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // Ensure 100% sampling (OTEL may already be initialized from previous tests)
         ValkeyGlide::setOtelSamplePercentage(100);
 
-
         // Execute commands that should generate spans
         $client->set('otel:cluster:test', 'value');
         $value = $client->get('otel:cluster:test');
@@ -2150,7 +2149,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE_SLAVES));
         $this->assertTrue(str_contains($client->getLastError(), 'closed'));
     }
-
 
     public function testOptSlaveFailoverKeepsWatchOnOtherPrimaries()
     {
@@ -3204,20 +3202,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         return $this->requireLocalServers($this->localPrimaryPids(), 'the cluster primaries');
     }
 
-    /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
-     * and its Timeout error type (2) as the code */
-    private function assertThrowsTimeout(callable $call): void
-    {
-        try {
-            $call();
-        } catch (ValkeyGlideException $e) {
-            $this->assertStringContains('timed out', $e->getMessage());
-            $this->assertEquals(2, $e->getCode());
-            return;
-        }
-        $this->fail('No ValkeyGlideException thrown');
-    }
-
     public function testThrowOnIoErrorOption()
     {
         $client = $this->newClusterInstance();
@@ -3283,20 +3267,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $client->close();
             $this->valkey_glide->del($key, $list);
         }
-    }
-
-    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
-     * $message */
-    private function assertThrowsWithCode(callable $call, int $code, string $message): void
-    {
-        try {
-            $call();
-        } catch (ValkeyGlideException $e) {
-            $this->assertStringContains($message, $e->getMessage());
-            $this->assertEquals($code, $e->getCode());
-            return;
-        }
-        $this->fail('No ValkeyGlideException thrown');
     }
 
     /*

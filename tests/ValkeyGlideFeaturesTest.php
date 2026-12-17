@@ -289,7 +289,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => 'localhost', 'port' => 6381]
         ];
 
-
         if (!$this->getTLS()) {
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
@@ -306,7 +305,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => '127.0.0.1', 'port' => 6380],
             ['host' => 'localhost', 'port' => 6381]
         ];
-
 
         if (!$this->getTLS()) {
             $valkey_glide = new ValkeyGlide();
@@ -462,7 +460,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => $this->getHost(), 'port' => $this->getPort()]
         ];
 
-
         if (!$this->getTLS()) {
             $advancedConfig = [
                 'connection_timeout' => 5000,
@@ -566,7 +563,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 'tls_config' => ['use_insecure_tls' => true]
             ];
         }
-
 
         $valkey_glide = new ValkeyGlide();
         $valkey_glide->connect(
@@ -979,7 +975,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $log_file_with_date = $logFile . $this->findLogSuffix($logFile);
             // Verify log file was created and contains data
             $this->verifyLogFileCreated($log_file_with_date);
-
 
             // Verify expected messages appear (info level and above)
             $this->verifyLogContains($log_file_with_date, $errorMsg, true);
@@ -1401,7 +1396,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 ->build())
             ->flushIntervalMs(100)
             ->build();
-
 
         // Create client with OpenTelemetry configuration
         $client = new ValkeyGlide();
@@ -3271,20 +3265,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             : null, 'the server');
     }
 
-    /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
-     * and its Timeout error type (2) as the code */
-    private function assertThrowsTimeout(callable $call): void
-    {
-        try {
-            $call();
-        } catch (ValkeyGlideException $e) {
-            $this->assertStringContains('timed out', $e->getMessage());
-            $this->assertEquals(2, $e->getCode());
-            return;
-        }
-        $this->fail('No ValkeyGlideException thrown');
-    }
-
     public function testThrowOnIoErrorOption()
     {
         $client = $this->newInstance();
@@ -3393,20 +3373,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->close();
             $this->valkey_glide->del($key);
         }
-    }
-
-    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
-     * $message */
-    private function assertThrowsWithCode(callable $call, int $code, string $message): void
-    {
-        try {
-            $call();
-        } catch (ValkeyGlideException $e) {
-            $this->assertStringContains($message, $e->getMessage());
-            $this->assertEquals($code, $e->getCode());
-            return;
-        }
-        $this->fail('No ValkeyGlideException thrown');
     }
 
     /*

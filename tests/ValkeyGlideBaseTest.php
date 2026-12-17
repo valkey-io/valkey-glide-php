@@ -124,6 +124,10 @@ abstract class ValkeyGlideBaseTest extends TestSuite
     protected function whileStopped(array $pids, callable $fn): mixed
     {
         $list = implode(' ', $pids);
+        /* If this process dies without running finally (SIGKILL, a fatal error, exit()), a
+         * detached shell resumes the servers after 30 s; finally stops it once they are resumed.
+         * $fn must finish well inside those 30 s */
+        $guard = (int) exec("sh -c 'sleep 30; kill -CONT $list' > /dev/null 2>&1 & echo \$!");
         exec("kill -STOP $list", $output, $status);
         try {
             $deadline = hrtime(true) + 1_000_000_000;
@@ -135,7 +139,38 @@ abstract class ValkeyGlideBaseTest extends TestSuite
             return $this->assertEquals([], $running) ? $fn() : null;
         } finally {
             exec("kill -CONT $list");
+            if ($guard > 0) {
+                exec("kill $guard > /dev/null 2>&1");
+            }
         }
+    }
+
+    /* Asserts that $call throws ValkeyGlideException for a request timeout: the core's message,
+     * and its Timeout error type (2) as the code */
+    protected function assertThrowsTimeout(callable $call): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains('timed out', $e->getMessage());
+            $this->assertEquals(2, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
+    }
+
+    /* Asserts that $call throws ValkeyGlideException with $code and a message containing
+     * $message */
+    protected function assertThrowsWithCode(callable $call, int $code, string $message): void
+    {
+        try {
+            $call();
+        } catch (ValkeyGlideException $e) {
+            $this->assertStringContains($message, $e->getMessage());
+            $this->assertEquals($code, $e->getCode());
+            return;
+        }
+        $this->fail('No ValkeyGlideException thrown');
     }
     public function __construct($host, $port, $auth, $tls)
     {
