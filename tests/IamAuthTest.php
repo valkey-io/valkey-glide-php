@@ -529,38 +529,30 @@ class IamAuthTest extends ValkeyGlideBaseTest
     public function testCredentialProviderBacksOffAfterFailure()
     {
         $this->skipIfTlsDisabled();
-
-        $started = [];
-        $failed = [];
-        $client = $this->connectWithProvider(function () use (&$started, &$failed) {
-            $started[] = hrtime(true);
-            if (count($started) > 1) {
-                $failed[] = hrtime(true);
+        $starts = [];
+        $ends = [];
+        // Call 1 is the connect. Calls 2 and 3 fail and the rest succeed. Each credential set expires
+        // within the refresh interval, so a renewal is due again as soon as the wait allows
+        $client = $this->connectWithProvider(function () use (&$starts, &$ends) {
+            $starts[] = hrtime(true);
+            $ends[] = hrtime(true);
+            if (count($starts) === 2 || count($starts) === 3) {
                 throw new RuntimeException('vault unavailable');
             }
-            // Due as soon as the minimum gap has passed
             return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
         });
-
-        usleep(1100000);
-        $this->assertConnected($client);
-        usleep(1200000);
-        $this->assertConnected($client);
-
-        $this->assertTrue(count($started) >= 2);
-        // The wait after the first failure is 2 s, twice the minimum gap
-        if (count($started) >= 3) {
-            $waited = ($started[2] - $failed[0]) / 1e9;
-            $this->assertTrue($waited >= 1.95, "The provider was called again after $waited s");
+        $deadline = hrtime(true) + 15e9;
+        while (count($starts) < 5 && hrtime(true) < $deadline) {
+            $this->assertConnected($client);
+            usleep(100000);
         }
-
-        // Once the wait is over, the next command calls the provider again
-        $remaining = 2.3 - (hrtime(true) - $failed[0]) / 1e9;
-        if ($remaining > 0) {
-            usleep((int) ($remaining * 1000000));
-        }
-        $this->assertConnected($client);
-        $this->assertTrue(count($started) >= 3, 'The provider was not called again after the wait');
+        $this->assertCount(5, $starts, 'The provider was not called again after each wait');
+        $wait = fn (int $call) => ($starts[$call] - $ends[$call - 1]) / 1e9;
+        // 2 s after the first failure, 4 s after the second
+        $this->assertTrue($wait(2) >= 1.95, "The provider was called again after {$wait(2)} s");
+        $this->assertTrue($wait(3) >= 3.95, "The provider was called again after {$wait(3)} s");
+        // A success resets the wait to the minimum of 1 s, not the 4 s it would be without the reset
+        $this->assertTrue($wait(4) >= 0.95 && $wait(4) < 3, "The provider was called again after {$wait(4)} s");
         $client->close();
     }
 
