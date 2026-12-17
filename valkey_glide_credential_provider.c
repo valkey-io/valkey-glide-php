@@ -39,11 +39,10 @@ typedef struct credential_entry {
     struct credential_entry* next;
 } credential_entry_t;
 
-static pthread_mutex_t     registry_mutex = PTHREAD_MUTEX_INITIALIZER;
-static credential_entry_t* registry       = NULL;
-/* Read and written by every PHP thread under ZTS, outside the mutex */
-static _Atomic(pid_t)   registry_pid     = 0;
-static atomic_uintptr_t next_provider_id = 1;
+static pthread_mutex_t     registry_mutex     = PTHREAD_MUTEX_INITIALIZER;
+static credential_entry_t* registry           = NULL;
+static atomic_uintptr_t    next_provider_id   = 1;
+static pthread_once_t      fork_handlers_once = PTHREAD_ONCE_INIT;
 
 /* Clear a credential buffer so the secret does not stay in memory */
 static void secret_clear(char* secret, size_t len) {
@@ -68,26 +67,35 @@ static void entry_free(credential_entry_t* entry) {
     free(entry);
 }
 
-/* PHP thread only, before using the registry. A forked child gets the registry
- * as it was in the parent, and the mutex may have been held by a core thread
- * that does not exist in the child: start over. The parent's entries belong to
- * clients the child never uses, so they are not freed, but their secrets are
- * cleared. The child has one thread, so the list needs no lock. */
-static void registry_after_fork(void) {
-    pid_t pid      = getpid();
-    pid_t previous = atomic_load(&registry_pid);
-    if (previous != pid) {
-        if (previous != 0) {
-            for (credential_entry_t* entry = registry; entry; entry = entry->next) {
-                secret_clear(entry->access_key_id, entry->access_key_id_len);
-                secret_clear(entry->secret_access_key, entry->secret_access_key_len);
-                secret_clear(entry->session_token, entry->session_token_len);
-            }
-            pthread_mutex_init(&registry_mutex, NULL);
-            registry = NULL;
-        }
-        atomic_store(&registry_pid, pid);
+/* fork() holds the registry lock, so the child never inherits it held by a core thread that
+ * does not exist in the child */
+static void registry_fork_prepare(void) {
+    pthread_mutex_lock(&registry_mutex);
+}
+
+static void registry_fork_parent(void) {
+    pthread_mutex_unlock(&registry_mutex);
+}
+
+/* The child gets the registry as it was in the parent. Its entries belong to clients the child
+ * never uses, so they are not freed, but their secrets are cleared. */
+static void registry_fork_child(void) {
+    for (credential_entry_t* entry = registry; entry; entry = entry->next) {
+        secret_clear(entry->access_key_id, entry->access_key_id_len);
+        secret_clear(entry->secret_access_key, entry->secret_access_key_len);
+        secret_clear(entry->session_token, entry->session_token_len);
     }
+    registry = NULL;
+    pthread_mutex_unlock(&registry_mutex);
+}
+
+static void registry_install_fork_handlers(void) {
+    pthread_atfork(registry_fork_prepare, registry_fork_parent, registry_fork_child);
+}
+
+/* PHP thread only, before using the registry */
+static void registry_prepare(void) {
+    pthread_once(&fork_handlers_once, registry_install_fork_handlers);
 }
 
 /* Must hold registry_mutex */
@@ -109,7 +117,7 @@ static int64_t wall_clock_ms(void) {
  * keeps the current snapshot if entry has expired by now: checked under the lock, as the core
  * reads it, so an expired snapshot never replaces a valid one */
 static bool registry_store(credential_entry_t* entry) {
-    registry_after_fork();
+    registry_prepare();
     pthread_mutex_lock(&registry_mutex);
     if (entry->expires_at_ms > 0 && entry->expires_at_ms <= wall_clock_ms()) {
         pthread_mutex_unlock(&registry_mutex);
@@ -125,7 +133,7 @@ static bool registry_store(credential_entry_t* entry) {
 }
 
 static void registry_remove(uintptr_t id) {
-    registry_after_fork();
+    registry_prepare();
     pthread_mutex_lock(&registry_mutex);
     credential_entry_t** link = registry_find(id);
     credential_entry_t*  old  = *link;
