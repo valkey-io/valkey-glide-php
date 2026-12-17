@@ -75,16 +75,23 @@ switch ($scenario) {
         $publisher = new ValkeyGlide();
         $publisher->connect(...connect_args($host, $port, $certs));
         $client = null;
+        $published = false;
         $client = connect_with_provider(
             $host,
             $port,
             $certs,
-            function () use (&$calls, &$client, $publisher, $channel, $credentials, $scenario) {
-                // Call 1 is connect; later calls are renewals while subscribe() waits
-                if (++$calls === 2) {
-                    if ($scenario === 'subscribe_close') {
+            function () use (&$calls, &$client, &$published, $publisher, $channel, $credentials, $scenario) {
+                // Call 1 is connect; later calls are renewals. One can come before SUBSCRIBE is
+                // sent when connecting is slow, so publish only once the channel has a subscriber
+                $calls++;
+                if ($scenario === 'subscribe_close') {
+                    if ($calls === 2) {
                         $client->close();
-                    } else {
+                    }
+                } elseif ($calls >= 2 && !$published) {
+                    $numsub = $publisher->pubsub('numsub', [$channel]);
+                    if ((int) end($numsub) > 0) {
+                        $published = true;
                         $publisher->publish($channel, 'renewed');
                     }
                 }

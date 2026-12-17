@@ -1628,6 +1628,8 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertEquals(0, $status);
         $this->assertStringContains("other client ping: true\n", $out);
         $this->assertStringContains("set returned true\n", $out);
+        // The destructor ran during the renewal, while the SET was still in progress
+        $this->assertTrue(strpos($out, 'other client ping') < strpos($out, 'set returned'));
         $this->assertStringContains("done\n", $out);
     }
 
