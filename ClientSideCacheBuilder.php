@@ -92,10 +92,11 @@ class ClientSideCacheBuilder
      * Every connection the client opens sends CLIENT TRACKING ON BCAST, so the
      * server pushes an invalidation for each key modified on that node, by any
      * client and in any database, and the cached entry is removed. A FLUSHDB or
-     * FLUSHALL empties the whole cache. SWAPDB may send no invalidation (Valkey
-     * 8.1 sends none), so entries can be stale after it. The server must allow
-     * CLIENT TRACKING (an ACL user needs +client|tracking); otherwise connecting
-     * fails with a timeout. On such a client reset(), and HELLO 2 or CLIENT
+     * FLUSHALL empties the whole cache. SWAPDB empties the whole cache on Valkey
+     * 7.2.17+, 8.0.14+, 8.1.13+, 9.0.9+, 9.1.5+, 9.2.2+ and later; on earlier
+     * releases it sends no invalidation, so entries can be stale after it. The
+     * server must allow CLIENT TRACKING (an ACL user needs +client|tracking);
+     * otherwise connecting fails with a timeout. On such a client reset(), and HELLO 2 or CLIENT
      * TRACKING through rawcommand(), are refused, since they would stop
      * invalidation.
      *
