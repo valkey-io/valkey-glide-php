@@ -594,16 +594,13 @@ typedef struct {
     char*            cursor;
     zval*            scan_iter;
 } scan_data_t;
-/* After a failed SCAN page (no response, an error reply or a malformed reply), leave the caller's
- * iterator or cursor unchanged, as PHPRedis does, so retrying the call resumes the scan. Resetting
- * it to "0" would end the scan instead, because a "0" iterator means the scan is finished.
- * In scan_iter mode the processor owns args and its cursor copy, so free them here; otherwise the
- * caller owns and later frees the cursor. */
-static void scan_page_failed(scan_data_t* args) {
-    if (args->scan_iter) {
+/* Replace the caller's cursor with "0" after a failed SCAN. The caller owns
+ * and later frees the cursor, so it must stay an allocated string. */
+static void scan_cursor_done(scan_data_t* args) {
+    if (args->cursor) {
         efree(args->cursor);
-        efree(args);
     }
+    args->cursor = estrdup("0");
 }
 
 int process_s_scan_result_async(CommandResponse* response, void* output, zval* return_value) {
@@ -612,18 +609,30 @@ int process_s_scan_result_async(CommandResponse* response, void* output, zval* r
 
 
     if (!response) {
-        if (!args->scan_iter) {
+        if (args->scan_iter) {
+            zval_ptr_dtor(args->scan_iter);
+            ZVAL_STRINGL(args->scan_iter, "0", 1);
+            efree(args->cursor);
+            efree(args);
+        } else {
             VALKEY_LOG_ERROR("scan_processing",
                              "No response received in process_s_scan_result_async");
+            scan_cursor_done(args);
         }
-        scan_page_failed(args);
 
         ZVAL_NULL(return_value);
         return 0;
     }
 
     if (response->response_type != Array || response->array_value_len < 2) {
-        scan_page_failed(args);
+        if (args->scan_iter) {
+            zval_ptr_dtor(args->scan_iter);
+            ZVAL_STRINGL(args->scan_iter, "0", 1);
+            efree(args->cursor);
+            efree(args);
+        } else {
+            scan_cursor_done(args);
+        }
         ZVAL_NULL(return_value);
 
         return 0;
@@ -636,7 +645,15 @@ int process_s_scan_result_async(CommandResponse* response, void* output, zval* r
         new_cursor_str = cursor_resp->string_value;
     } else {
         /* Handle unexpected cursor type */
-        scan_page_failed(args);
+
+        if (args->scan_iter) {
+            zval_ptr_dtor(args->scan_iter);
+            ZVAL_STRINGL(args->scan_iter, "0", 1);
+            efree(args->cursor);
+            efree(args);
+        } else {
+            scan_cursor_done(args);
+        }
         ZVAL_NULL(return_value);
         return 0;
     }
@@ -645,7 +662,14 @@ int process_s_scan_result_async(CommandResponse* response, void* output, zval* r
     CommandResponse* elements_resp = &response->array_value[1];
     if (elements_resp->response_type != Array) {
         array_init(return_value);
-        scan_page_failed(args);
+        if (args->scan_iter) {
+            zval_ptr_dtor(args->scan_iter);
+            ZVAL_STRINGL(args->scan_iter, "0", 1);
+            efree(args->cursor);
+            efree(args);
+        } else {
+            scan_cursor_done(args);
+        }
 
         return 0;
     }
@@ -827,6 +851,8 @@ int execute_s_generic_command(valkey_glide_object* valkey_glide,
             process_result = process_s_mixed_result_async;
             break;
         case S_RESPONSE_SCAN:
+            /* Callers pass a scan_iter (scan() and the keyed scans): on failure the processor
+             * resets that iterator and frees scan_data and its cursor copy */
             process_result = process_s_scan_result_async;
 
             scan_data            = emalloc(sizeof(scan_data_t));
@@ -858,13 +884,14 @@ int execute_s_generic_command(valkey_glide_object* valkey_glide,
         if (result->command_error) {
             valkey_glide_record_command_error(valkey_glide, result);
         }
-        /* Always run the processor: on the SCAN path it frees the emalloc'd
-         * scan_data, which would otherwise leak on error, and leaves the iterator unchanged.
+        /* Always run the processor: on the SCAN path it resets the scan iterator
+         * and frees the emalloc'd scan_data, which would otherwise leak on error.
          * The processors handle a NULL response by returning a false/empty value. */
         status = process_result(
             result->command_error ? NULL : result->response, scan_data, return_value);
     } else if (scan_data) {
-        /* No result: still run the SCAN processor, so it frees scan_data and its cursor copy */
+        /* No result: still run the SCAN processor, so it resets the iterator and frees
+         * scan_data and its cursor copy */
         status = process_result(NULL, scan_data, return_value);
     }
     free_command_result(result);
@@ -2181,7 +2208,7 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
         }
         /* Make sure we have a valid cursor - accept NULL or string */
         if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
-            php_error_docref(NULL, E_WARNING, "Cursor must be string");
+            php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
             return 0;
         }
 
@@ -2333,7 +2360,7 @@ int execute_scan_command_generic(
     }
     /* Make sure we have a valid cursor - accept NULL or string */
     if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
-        php_error_docref(NULL, E_WARNING, "Cursor must be string");
+        php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
         return 0;
     }
 

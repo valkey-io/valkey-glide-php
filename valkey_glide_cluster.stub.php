@@ -1009,11 +1009,6 @@ class ValkeyGlideCluster
     public function hMset(string $key, array $key_values): ValkeyGlideCluster|bool;
 
     /**
-     * A "0" iterator means the scan is finished: hscan() returns false and leaves the iterator
-     * unchanged. Pass NULL to start a new scan. On failure hscan() also returns false and leaves the
-     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
-     * therefore stop when hscan() returns false, not only when the iterator is "0".
-     *
      * @see ValkeyGlide::hscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
@@ -1635,11 +1630,6 @@ class ValkeyGlideCluster
     public function srem(string $key, mixed $value, mixed ...$other_values): ValkeyGlideCluster|int|false;
 
     /**
-     * A "0" iterator means the scan is finished: sscan() returns false and leaves the iterator
-     * unchanged. Pass NULL to start a new scan. On failure sscan() also returns false and leaves the
-     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
-     * therefore stop when sscan() returns false, not only when the iterator is "0".
-     *
      * @see ValkeyGlide::sscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
@@ -1972,11 +1962,6 @@ class ValkeyGlideCluster
     public function zRevRank(string $key, mixed $member): ValkeyGlideCluster|int|false;
 
     /**
-     * A "0" iterator means the scan is finished: zscan() returns false and leaves the iterator
-     * unchanged. Pass NULL to start a new scan. On failure zscan() also returns false and leaves the
-     * iterator unchanged, so the scan can be resumed; getLastError() reports the error. A loop must
-     * therefore stop when zscan() returns false, not only when the iterator is "0".
-     *
      * @see ValkeyGlide::zscan
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
