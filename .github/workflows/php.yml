@@ -956,7 +956,7 @@ jobs:
       - name: Install git and dependencies
         run: |
           yum update
-          yum install -y git tar php php-devel gcc make autoconf automake libtool pkgconfig openssl openssl-devel unzip
+          yum install -y git tar php php-devel gcc make autoconf automake libtool pkgconfig openssl openssl-devel unzip procps-ng
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo IMAGE=amazonlinux:latest | sed -r 's/:/-/g' >> $GITHUB_ENV
       # Replace `:` in the variable otherwise it can't be used in `upload-artifact`

@@ -2463,6 +2463,49 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         }
     }
 
+    /* With OPT_THROW_ON_IO_ERROR a timed-out scan page throws, and the cursor still resumes it */
+    public function testScanTimeoutThrowsWithThrowOnIoError()
+    {
+        $pids = $this->localPrimaryPids();
+        if ($pids === null) {
+            $this->markTestSkipped('Needs the cluster primaries to run on this host');
+            return;
+        }
+        [$pattern, $expected] = $this->createScanKeys();
+        $client = $this->newClientForStoppedPrimaries();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $cursor = new ClusterScanCursor();
+            $keys = $client->scan($cursor, $pattern, 10);
+            $failedId = $cursor->getNextCursor();
+            $cursor = new ClusterScanCursor($failedId);
+            $this->assertFalse($cursor->isFinished());
+
+            $thrown = null;
+            try {
+                $this->whileStopped($pids, fn () => $client->scan($cursor, $pattern, 10));
+            } catch (ValkeyGlideException $e) {
+                $thrown = $e;
+            }
+            $this->assertTrue($thrown !== null, 'The timed-out page must throw');
+            $this->assertStringContains('timed out', $thrown?->getMessage() ?? '');
+            /* The core's Timeout error type */
+            $this->assertEquals(2, $thrown?->getCode());
+            $this->assertEquals($failedId, $cursor->getNextCursor());
+
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            while (!$cursor->isFinished()) {
+                $keys = array_merge($keys, $client->scan($cursor, $pattern, 10));
+                $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            }
+            sort($keys);
+            $this->assertEquals($expected, array_values(array_unique($keys)));
+        } finally {
+            $this->valkey_glide->del($expected);
+            $client->close();
+        }
+    }
+
     /* With SCAN_RETRY, a failed round after an empty one hands back the cursor of the failed round */
     public function testScanRetryFailureKeepsCursorResumable()
     {
@@ -2544,27 +2587,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertEquals($expected, array_values(array_unique($keys)));
     }
 
-    /* Process ids of the cluster primaries by port, or null unless ps shows each as a server
-     * process on this host listening on that port */
-    protected function localPrimaryPids(): ?array
-    {
-        if (!function_exists('exec')) {
-            return null;
-        }
-        $pids = [];
-        foreach ($this->valkey_glide->info('allPrimaries', 'server') as $node) {
-            if (!isset($node['process_id'])) {
-                continue;
-            }
-            $command = (string) exec('ps -o command= -p ' . (int) $node['process_id']);
-            if (!str_contains($command, '-server') || !str_contains($command, ':' . $node['tcp_port'])) {
-                return null;
-            }
-            $pids[(int) $node['tcp_port']] = (int) $node['process_id'];
-        }
-        return $pids ?: null;
-    }
-
     /* A client whose requests to a stopped primary time out after a second. Periodic topology
      * checks are off, so no background request reaches the stopped primaries. */
     protected function newClientForStoppedPrimaries(): ValkeyGlideCluster
@@ -2576,26 +2598,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             request_timeout: 1000,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
-    }
-
-    /* Run $fn while the processes are stopped with SIGSTOP, then resume them. A signalled process
-     * stops asynchronously, so wait until ps reports each one as stopped. If one is not stopped
-     * within a second, fail without running $fn and return null. */
-    protected function whileStopped(array $pids, callable $fn): mixed
-    {
-        $list = implode(' ', $pids);
-        exec("kill -STOP $list", $output, $status);
-        try {
-            $deadline = hrtime(true) + 1_000_000_000;
-            $running = $pids;
-            while ($status === 0 && $running && hrtime(true) < $deadline) {
-                usleep(1000);
-                $running = array_filter($running, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'));
-            }
-            return $this->assertEquals([], $running) ? $fn() : null;
-        } finally {
-            exec("kill -CONT $list");
-        }
     }
 
     protected function scanPages($client, string $pattern, int $count): array

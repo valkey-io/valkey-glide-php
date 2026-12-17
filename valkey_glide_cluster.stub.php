@@ -227,6 +227,19 @@ class ValkeyGlideCluster
     public const OPT_SCAN = UNKNOWN;
 
     /**
+     * Runtime option: throw ValkeyGlideException when a request times out or loses
+     * its connection (GLIDE-only, off by default; setOption() takes a bool).
+     * The code is the core's error type: 2 for a timeout, 3 for a lost connection.
+     * Off, or for any other error, the command returns false and getLastError()
+     * holds the error. Commands that already throw (publish(), fcall(), ...) keep
+     * their exception and get that code.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
+     */
+    public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int

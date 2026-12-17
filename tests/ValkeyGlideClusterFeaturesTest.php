@@ -1270,7 +1270,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // Ensure 100% sampling (OTEL may already be initialized from previous tests)
         ValkeyGlide::setOtelSamplePercentage(100);
 
-
         // Execute commands that should generate spans
         $client->set('otel:cluster:test', 'value');
         $value = $client->get('otel:cluster:test');
@@ -2277,7 +2276,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE_SLAVES));
         $this->assertTrue(str_contains($client->getLastError(), 'closed'));
     }
-
 
     public function testOptSlaveFailoverKeepsWatchOnOtherPrimaries()
     {
@@ -3306,6 +3304,143 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $this->assertEquals($value, $retrieved);
         } finally {
             $client->del($key);
+            $client->close();
+        }
+    }
+
+    /* A cluster client with a 150 ms request timeout. Periodic topology checks are off, so no
+     * background request reaches the stopped primaries. */
+    private function newClusterClientWithShortTimeout(): ValkeyGlideCluster
+    {
+        return new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            request_timeout: 150,
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        );
+    }
+
+    /* The primaries' process ids, to stop them so requests time out; skips the test unless they
+     * run on this host */
+    private function stoppablePrimaries(): array
+    {
+        return $this->requireLocalServers($this->localPrimaryPids(), 'the cluster primaries');
+    }
+
+    public function testThrowOnIoErrorOption()
+    {
+        $client = $this->newClusterInstance();
+        $this->assertEquals(100, ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR);
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true));
+        $this->assertTrue($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false));
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $client->close();
+    }
+
+    /* By default a timed-out request returns false and sets the last error (#523) */
+    public function testIoErrorReturnsFalseByDefault()
+    {
+        $pids = $this->stoppablePrimaries();
+        $route = ['type' => 'primarySlotKey', 'key' => '{io_error}'];
+        $client = $this->newClusterClientWithShortTimeout();
+        try {
+            /* A stopped primary can't reply, so the request times out after 150 ms */
+            $this->whileStopped($pids, function () use ($client, $route) {
+                $this->assertFalse($client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+            });
+        } finally {
+            $client->close();
+        }
+    }
+
+    /* With OPT_THROW_ON_IO_ERROR a timed-out request throws; server errors still return false */
+    public function testThrowOnIoErrorThrowsOnTimeout()
+    {
+        $key = '{io_error}' . uniqid();
+        $list = $key . ':list';
+        $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $pids = $this->stoppablePrimaries();
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $route, $key) {
+                $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+                $this->assertThrowsTimeout(fn () => $client->set($key, 'while stopped'));
+                $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+                /* A later call that sends no request does not throw for the earlier timeout */
+                $this->assertIsArray($client->getStatistics());
+            });
+            $client->close();
+
+            /* A server error reply is not an I/O error */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertTrue($other->set($key, 'after'));
+                $this->assertEquals('after', $other->get($key));
+                $this->assertEquals(1, $other->rPush($list, 'a'));
+                $this->assertFalse($other->get($list));
+                $this->assertStringContains('WRONGTYPE', $other->getLastError());
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $client->close();
+            $this->valkey_glide->del($key, $list);
+        }
+    }
+
+    /*
+     * spublish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $key = '{io_error}' . uniqid();
+        $channel = $key . ':channel';
+        $pids = $this->stoppablePrimaries();
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $channel, $key) {
+                $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
+                $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
+                $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
+            });
+
+            $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false);
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsWithCode(fn () => $client->spublish($channel, 'message'), 0, 'timed out');
+            });
+            $client->close();
+
+            /* With the option on, failures that record no I/O error keep code 0 */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->spublish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', [$key]),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
             $client->close();
         }
     }

@@ -11,6 +11,25 @@ defined('VALKEY_GLIDE_PHP_TESTRUN') or die("Use TestValkeyGlide.php to run tests
  */
 trait ValkeyGlideClusterClientTrait
 {
+    /* From ValkeyGlideBaseTest */
+    abstract protected function localServerPids(array $pids): ?array;
+
+    /* Process ids of the cluster primaries by port, or null unless ps shows each as a server
+     * process on this host listening on that port */
+    protected function localPrimaryPids(): ?array
+    {
+        if (!function_exists('exec')) {
+            return null;
+        }
+        $pids = [];
+        foreach ($this->valkey_glide->info('allPrimaries', 'server') as $node) {
+            if (isset($node['process_id'])) {
+                $pids[(int) $node['tcp_port']] = (int) $node['process_id'];
+            }
+        }
+        return $this->localServerPids($pids);
+    }
+
     /**
      * Get cluster seed addresses.
      *
