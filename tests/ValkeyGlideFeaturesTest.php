@@ -3437,12 +3437,16 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $credentials['username'] = $user;
             }
         }
+        $advanced = ['connection_timeout' => self::CONNECTION_TIMEOUT_MS];
+        if ($this->getTLS()) {
+            $advanced['tls_config'] = ['use_insecure_tls' => true];
+        }
         $client->$method(
             persistent_id: $persistent_id,
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: (bool) $this->getTLS(),
             credentials: $credentials,
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+            advanced_config: $advanced
         );
     }
 
@@ -3466,7 +3470,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             'publish' => fn () => $client->publish('closed_client_channel', 'message'),
         ];
         foreach ($commands as $name => $command) {
-            $this->assertThrowsGlideException('client is closed', $command, $name);
+            $this->assertThrowsGlideException('Client is closed', $command, $name);
         }
 
         /* These do not use the client */
@@ -3495,7 +3499,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $this->connectLikeNewInstance($client, 'pconnect', $persistent_id);
         $this->assertTrue($client->set($key, 'before'));
         $this->assertTrue($client->close());
-        $this->assertThrowsGlideException('client is closed', fn () => $client->get($key));
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->get($key));
 
         $this->connectLikeNewInstance($client, 'pconnect', $persistent_id);
         $this->assertEquals('before', $client->get($key));
@@ -3505,7 +3509,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
     /*
      * A failed connect() after close() leaves the client closed: no connect has succeeded since
-     * close(), so a command still throws "client is closed", not "client is not connected".
+     * close(), so a command still throws "Client is closed", not "Client is not connected".
      */
     public function testCommandAfterFailedReconnectThrowsClosed()
     {
@@ -3522,19 +3526,19 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $failed = true;
         }
         $this->assertTrue($failed, 'connect() to a closed port must fail');
-        $this->assertThrowsGlideException('client is closed', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->get('key'));
     }
 
     public function testCommandBeforeConnectThrows()
     {
         $client = new ValkeyGlide();
-        $this->assertThrowsGlideException('client is not connected', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('Client is not connected', fn () => $client->get('key'));
         $this->assertNull($client->getLastError());
         $this->assertIsArray($client->getStatistics());
 
         /* close() without a connection marks the client closed */
         $this->assertTrue($client->close());
-        $this->assertThrowsGlideException('client is closed', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->get('key'));
     }
 
     /* Every way of calling a method reaches the check, as with the fork guard */
@@ -3568,7 +3572,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             'Closure::fromCallable' => fn () => Closure::fromCallable([$client, 'exists'])('key'),
         ];
         foreach ($calls as $name => $call) {
-            $this->assertThrowsGlideException('client is closed', $call, $name);
+            $this->assertThrowsGlideException('Client is closed', $call, $name);
         }
     }
 }

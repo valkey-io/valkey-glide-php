@@ -3465,7 +3465,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             'publish' => fn () => $client->publish('closed_client_channel', 'message'),
         ];
         foreach ($commands as $name => $command) {
-            $this->assertThrowsGlideException('client is closed', $command, $name);
+            $this->assertThrowsGlideException('Client is closed', $command, $name);
         }
 
         /* These do not use the client */
@@ -3490,7 +3490,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client->close();
     }
 
-    /* An object whose constructor never connected throws "client is not connected" */
+    /* An object whose constructor never connected throws "Client is not connected" */
     public function testCommandBeforeConnectThrows()
     {
         $client = new class () extends ValkeyGlideCluster {
@@ -3499,8 +3499,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 /* Does not call parent::__construct(), so there is no client */
             }
         };
-        $this->assertThrowsGlideException('client is not connected', fn () => $client->get('key'));
-        $this->assertThrowsGlideException('client is not connected', fn () => $client->ping('allPrimaries'));
+        $this->assertThrowsGlideException('Client is not connected', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('Client is not connected', fn () => $client->ping('allPrimaries'));
         $this->assertNull($client->getLastError());
         $this->assertIsArray($client->getStatistics());
     }

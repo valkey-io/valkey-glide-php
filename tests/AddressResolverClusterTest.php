@@ -403,7 +403,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         );
         $this->assertFalse($armed, 'The resolver must have run');
         $this->assertEquals('OPT_SLAVE_FAILOVER: client is closed', $client->getLastError());
-        $this->assertThrowsGlideException('client is closed', fn () => $client->ping('allPrimaries'));
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->ping('allPrimaries'));
     }
 
     /**
@@ -461,7 +461,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         $clientA->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE);
         $this->assertNull($clientB, 'Resolver A must have closed client B');
         /* B's destructor must have closed client A */
-        $this->assertThrowsGlideException('client is closed', fn () => $clientA->ping('allPrimaries'));
+        $this->assertThrowsGlideException('Client is closed', fn () => $clientA->ping('allPrimaries'));
     }
 
     /**

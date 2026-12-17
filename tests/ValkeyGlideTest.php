@@ -6141,7 +6141,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
      * The notice is emitted before argument validation, so a call with invalid arguments still
      * gets it. A call without a client throws before the handler runs, so it gets no notice.
      */
-    public function testFtAliasDeprecationNoticeBeforeValidation()
+    public function testFtAliasDeprecationNoticeBeforeArgumentValidation()
     {
         [$failed, $msgs] = $this->callCollectingDeprecations(function () {
             try {
@@ -6164,7 +6164,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             }
         });
         $this->assertTrue($e instanceof ValkeyGlideException);
-        $this->assertEquals('client is not connected', $e?->getMessage());
+        $this->assertEquals('Client is not connected', $e?->getMessage());
         $this->assertCount(0, $msgs);
     }
 
