@@ -514,7 +514,8 @@ class ValkeyGlide
      *                                   Example: ['enabled' => true, 'backend' => COMPRESSION_BACKEND_ZSTD, 'compression_level' => 3, 'min_compression_size' => 64]
      * @param array|null $client_side_cache Client-side cache configuration array from ClientSideCache::toArray():
      *                                      ['cache_id' => string, 'max_cache_kb' => int, 'entry_ttl_ms' => int,
-     *                                       'eviction_policy' => ?int, 'enable_metrics' => bool]
+     *                                       'eviction_policy' => ?int, 'enable_metrics' => bool,
+     *                                       'server_assisted' => bool]
      * @param callable|null $address_resolver Custom address resolver callback:
      *                                        fn(string $host, int $port): array returning
      *                                        ['host' => string, 'port' => int]. It is only called

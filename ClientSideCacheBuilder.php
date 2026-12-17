@@ -15,6 +15,7 @@ class ClientSideCacheBuilder
     private ?int $entryTtlMs = null;
     private ?int $evictionPolicy = null;
     private bool $enableMetrics = false;
+    private bool $serverAssisted = false;
 
     /**
      * Sets the maximum cache size in kilobytes.
@@ -86,6 +87,29 @@ class ClientSideCacheBuilder
     }
 
     /**
+     * Enables server-assisted invalidation.
+     *
+     * Every connection the client opens sends CLIENT TRACKING ON BCAST, so the
+     * server pushes an invalidation for each key modified on that node, by any
+     * client and in any database, and the cached entry is removed. A FLUSHDB or
+     * FLUSHALL empties the whole cache. SWAPDB empties the whole cache on Valkey
+     * 7.2.17+, 8.0.14+, 8.1.13+, 9.0.9+, 9.1.5+, 9.2.2+ and later; on earlier
+     * releases it sends no invalidation, so entries can be stale after it. The
+     * server must allow CLIENT TRACKING (an ACL user needs +client|tracking);
+     * otherwise connecting fails with a timeout. On such a client reset(), and HELLO 2 or CLIENT
+     * TRACKING through rawcommand(), are refused, since they would stop
+     * invalidation.
+     *
+     * @param bool $serverAssisted Whether to enable server-assisted invalidation.
+     * @return self This builder instance for method chaining.
+     */
+    public function serverAssisted(bool $serverAssisted = true): self
+    {
+        $this->serverAssisted = $serverAssisted;
+        return $this;
+    }
+
+    /**
      * Gets the maximum cache size in kilobytes.
      *
      * @return int The maximum cache size in KB.
@@ -129,6 +153,16 @@ class ClientSideCacheBuilder
     public function getEnableMetrics(): bool
     {
         return $this->enableMetrics;
+    }
+
+    /**
+     * Gets whether server-assisted invalidation is enabled.
+     *
+     * @return bool True if server-assisted invalidation is enabled.
+     */
+    public function getServerAssisted(): bool
+    {
+        return $this->serverAssisted;
     }
 
     /**

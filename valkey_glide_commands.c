@@ -1042,6 +1042,12 @@ int execute_reset_command(zval* object, int argc, zval* return_value, zend_class
         return 0;
     }
 
+    /* RESET would stop server-assisted cache invalidation */
+    if (valkey_glide->server_assisted_cache) {
+        valkey_glide_refuse_tracking_command(valkey_glide);
+        return 0;
+    }
+
     /* RESET drops authentication, the database and the protocol version */
     valkey_glide_mark_connection_state_changed(valkey_glide);
     valkey_glide_client_cache_view_changed(valkey_glide);

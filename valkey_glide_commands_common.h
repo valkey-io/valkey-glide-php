@@ -157,9 +157,14 @@ bool      valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* val
 void      valkey_glide_update_saved_request_database(valkey_glide_object* valkey_glide,
                                                      zend_long            dbindex);
 bool      valkey_glide_is_tracked_connection_command(zend_string* name, zend_string* sub);
-void      valkey_glide_track_connection_command(valkey_glide_object* valkey_glide,
-                                                zend_string**        args,
-                                                int                  argc);
+bool      valkey_glide_refuse_tracking_change(valkey_glide_object* valkey_glide,
+                                              zend_string*         name,
+                                              zend_string*         sub);
+/* Set the last error for a command refused on a server-assisted cache client */
+void valkey_glide_refuse_tracking_command(valkey_glide_object* valkey_glide);
+void valkey_glide_track_connection_command(valkey_glide_object* valkey_glide,
+                                           zend_string**        args,
+                                           int                  argc);
 
 /* Return the protobuf message representing the connection request. periodic_checks_manual is NULL
  * unless a cluster client sets a periodic checks interval, which then takes the place of
