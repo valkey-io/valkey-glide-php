@@ -59,10 +59,22 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
             'port' => $this->getPort()
         ]];
 
+        /* Pass the credentials when connecting: the RESP3 handshake fails on a server that
+         * requires a password before a later auth() could run */
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
+
         if ($this->getTLS()) {
             $client->connect(
                 addresses: $addresses,
                 use_tls: true,
+                credentials: $credentials,
                 advanced_config: [
                     'tls_config' => ['use_insecure_tls' => true],
                     'connection_timeout' => self::CONNECTION_TIMEOUT_MS,
@@ -72,13 +84,10 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         } else {
             $client->connect(
                 addresses: $addresses,
+                credentials: $credentials,
                 advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
                 client_side_cache: $cacheConfig
             );
-        }
-
-        if ($this->getAuth()) {
-            $this->assertTrue($client->auth($this->getAuth()));
         }
 
         return $client;
