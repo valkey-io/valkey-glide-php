@@ -1615,7 +1615,8 @@ class IamAuthTest extends ValkeyGlideBaseTest
 
         [$status, $out] = $this->runProviderScenario('subscribe_close');
         $this->assertEquals(0, $status);
-        $this->assertStringContains("provider calls: 2\n", $out);
+        // The client was closed while subscribe() waited, which ends the wait
+        $this->assertStringContains("subscribe returned true\n", $out);
         $this->assertStringContains("messages: \n", $out);
         $this->assertStringContains("done\n", $out);
     }
