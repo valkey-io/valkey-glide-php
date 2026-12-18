@@ -931,12 +931,8 @@ static inline bool valkey_glide_set_compression(zval* value) {
     return zval_get_long(value) == VALKEY_GLIDE_COMPRESSION_NONE;
 }
 
-/* Option methods - matching PHPRedis setOption/getOption API. getOption(1) answers with
- * SERIALIZER_NONE, as PHPRedis code reading OPT_SERIALIZER expects, unless OPT_REPLY_LITERAL was
- * turned on through the deprecated option 1: then it answers true with a deprecation notice.
- * Before, it answered the OPT_REPLY_LITERAL bool, so it now answers 0 instead of false when
- * nothing was set or OPT_REPLY_LITERAL is off, and 0 instead of true when OPT_REPLY_LITERAL was
- * turned on through 8. A strict SERIALIZER_NONE check such as Laravel's needs the int. */
+/* Option methods - matching PHPRedis setOption/getOption API. See valkey_glide_get_option_1() for
+ * what getOption(1) answers. */
 #define SETOPTION_METHOD_IMPL(class_name)                                     \
     PHP_METHOD(class_name, setOption) {                                       \
         zend_long option;                                                     \
@@ -995,6 +991,9 @@ static inline bool valkey_glide_set_compression(zval* value) {
             case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
                 valkey_glide->psubscribe_phpredis = zend_is_true(value);      \
                 RETURN_TRUE;                                                  \
+            case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
+                valkey_glide->report_serializer = zend_is_true(value);        \
+                RETURN_TRUE;                                                  \
             default:                                                          \
                 RETURN_FALSE;                                                 \
         }                                                                     \
@@ -1013,6 +1012,38 @@ static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_objec
     return valkey_glide->legacy_reply_literal && valkey_glide->opt_reply_literal;
 }
 
+/* getOption(1). While OPT_REPLY_LITERAL is on through the deprecated option 1, it answers true with
+ * that option's deprecation notice. Otherwise, with OPT_REPORT_SERIALIZER on, it answers
+ * SERIALIZER_NONE, as PHPRedis code reading OPT_SERIALIZER expects (Laravel's check is strict, so
+ * it needs the int). With OPT_REPORT_SERIALIZER off it keeps answering the OPT_REPLY_LITERAL bool,
+ * and emits E_DEPRECATED since that answer becomes SERIALIZER_NONE in the next major release. The
+ * notice fires on the read, the only place the old answer is used: setOption(1, int) and
+ * OPT_REPLY_LITERAL (8) don't depend on it. The OPT_SERIALIZER and SERIALIZER_NONE class constants
+ * are not defined until then: Laravel reads getOption(Redis::OPT_SERIALIZER) once
+ * Redis::OPT_SERIALIZER is defined, which registerPHPRedisAliases() would otherwise make it. */
+static inline void valkey_glide_get_option_1(const valkey_glide_object* valkey_glide,
+                                             zval*                      return_value) {
+    if (valkey_glide_legacy_reply_literal_on(valkey_glide)) {
+        valkey_glide_legacy_reply_literal_deprecated();
+        RETURN_TRUE;
+    }
+    /* TODO(#N): answer SERIALIZER_NONE by default and drop OPT_REPORT_SERIALIZER */
+    if (valkey_glide->report_serializer) {
+        RETURN_LONG(VALKEY_GLIDE_SERIALIZER_NONE);
+    }
+    /* Read before the notice: an error handler may change OPT_REPLY_LITERAL */
+    bool reply_literal = valkey_glide->opt_reply_literal;
+    php_error_docref(NULL,
+                     E_DEPRECATED,
+                     "getOption(1) returns the OPT_REPLY_LITERAL setting, and will return 0 "
+                     "(PHPRedis SERIALIZER_NONE) in the next major release. Read "
+                     "OPT_REPLY_LITERAL (8), or set OPT_REPORT_SERIALIZER to get 0 now");
+    if (EG(exception)) {
+        return;
+    }
+    RETURN_BOOL(reply_literal);
+}
+
 #define GETOPTION_METHOD_IMPL(class_name)                                     \
     PHP_METHOD(class_name, getOption) {                                       \
         zend_long option;                                                     \
@@ -1029,11 +1060,8 @@ static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_objec
                                                                               \
         switch (option) {                                                     \
             case VALKEY_GLIDE_OPT_SERIALIZER:                                 \
-                if (!valkey_glide_legacy_reply_literal_on(valkey_glide)) {    \
-                    RETURN_LONG(VALKEY_GLIDE_SERIALIZER_NONE);                \
-                }                                                             \
-                valkey_glide_legacy_reply_literal_deprecated();               \
-                RETURN_TRUE;                                                  \
+                valkey_glide_get_option_1(valkey_glide, return_value);        \
+                return;                                                       \
             case VALKEY_GLIDE_OPT_REPLY_LITERAL:                              \
                 RETURN_BOOL(valkey_glide->opt_reply_literal);                 \
             case VALKEY_GLIDE_OPT_PREFIX:                                     \
@@ -1049,6 +1077,8 @@ static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_objec
                 RETURN_BOOL(valkey_glide->throw_on_io_error);                 \
             case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
                 RETURN_BOOL(valkey_glide->psubscribe_phpredis);               \
+            case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
+                RETURN_BOOL(valkey_glide->report_serializer);                 \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER: {                           \
                 /* A reused persistent client has no connection_request */    \
                 zend_class_entry* cluster_ce = get_valkey_glide_cluster_ce(); \
