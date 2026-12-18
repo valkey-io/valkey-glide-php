@@ -1750,6 +1750,8 @@ int execute_object_command_impl(valkey_glide_object* valkey_glide,
     if (result->response) {
         ret_val = process_object_command_result(
             result->response, subcommand, subcommand_len, return_value);
+    } else {
+        valkey_glide_record_command_error(valkey_glide, result);
     }
 
     /* Clean up */

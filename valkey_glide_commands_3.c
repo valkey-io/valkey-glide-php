@@ -680,6 +680,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
                 execute_command(valkey_glide->glide_client, FunctionDelete, 1, cmd_args, args_len);
 
             if (!result || result->command_error || !result->response) {
+                valkey_glide_record_command_error(valkey_glide, result);
                 if (result) {
                     free_command_result(result);
                 }
@@ -710,6 +711,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
                 execute_command(valkey_glide->glide_client, FunctionRestore, 1, cmd_args, args_len);
 
             if (!result || result->command_error || !result->response) {
+                valkey_glide_record_command_error(valkey_glide, result);
                 if (result) {
                     free_command_result(result);
                 }
@@ -868,6 +870,7 @@ static int process_script_operation(valkey_glide_object* valkey_glide,
 
             // Check if command succeeded
             if (!result || result->command_error) {
+                valkey_glide_record_command_error(valkey_glide, result);
                 if (result) {
                     free_command_result(result);
                 }
@@ -1640,6 +1643,7 @@ int execute_restore_command(zval* object, int argc, zval* return_value, zend_cla
             if (result) {
                 if (result->command_error) {
                     /* Command failed */
+                    valkey_glide_record_command_error(valkey_glide, result);
                     free_command_result(result);
                     return 0;
                 }
@@ -1943,11 +1947,8 @@ int execute_config_command(zval* object, int argc, zval* return_value, zend_clas
             if (result) {
                 if (result->command_error) {
                     /* Command failed */
-                    free_command_result(result);
-                    return 0;
-                }
-
-                if (result->response) {
+                    valkey_glide_record_command_error(valkey_glide, result);
+                } else if (result->response) {
                     enum RequestType* command_type_ptr = emalloc(sizeof(enum RequestType));
                     *command_type_ptr                  = command_type;
                     status                             = process_config_command_respose(
@@ -1978,12 +1979,16 @@ int execute_config_command(zval* object, int argc, zval* return_value, zend_clas
 
 
 /* Execute a CLIENT command using the Valkey Glide client */
-int execute_client_command_internal(
-    const void* glide_client, zval* args, int args_count, zval* return_value, zval* route) {
+int execute_client_command_internal(valkey_glide_object* valkey_glide,
+                                    zval*                args,
+                                    int                  args_count,
+                                    zval*                return_value,
+                                    zval*                route) {
     /* Check if client and args are valid */
-    if (!glide_client || !args || args_count <= 0 || !return_value) {
+    if (!valkey_glide || !valkey_glide->glide_client || !args || args_count <= 0 || !return_value) {
         return 0;
     }
+    const void* glide_client = valkey_glide->glide_client;
 
     /* Use helper function to convert arguments (skip first argument which is the command) */
     uintptr_t*     cmd_args          = NULL;
@@ -2044,6 +2049,7 @@ int execute_client_command_internal(
     if (result) {
         if (result->command_error) {
             /* Command failed */
+            valkey_glide_record_command_error(valkey_glide, result);
             free_command_result(result);
             return 0;
         }
@@ -2278,8 +2284,7 @@ int execute_client_command(zval* object, int argc, zval* return_value, zend_clas
     }
 
     /* Execute the client command using the Glide client */
-    if (execute_client_command_internal(
-            valkey_glide->glide_client, z_args, arg_count, return_value, route)) {
+    if (execute_client_command_internal(valkey_glide, z_args, arg_count, return_value, route)) {
         /* Return value already set in execute_client_command */
         return 1;
     }
