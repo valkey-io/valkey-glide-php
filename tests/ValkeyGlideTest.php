@@ -74,9 +74,12 @@ defined('VALKEY_GLIDE_PHP_TESTRUN') or die('Use TestValkeyGlide.php to run tests
 
 require_once __DIR__ . '/ValkeyGlideBaseTest.php';
 require_once __DIR__ . '/TestConstants.php';
+require_once __DIR__ . '/ValkeyGlidePrefixCheckTrait.php';
 
 class ValkeyGlideTest extends ValkeyGlideBaseTest
 {
+    use ValkeyGlidePrefixCheckTrait;
+
     /**
      * Generate a random string of specified length
      *
@@ -12986,6 +12989,20 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
 
         $client->close();
         $raw->del('ppkey', "{$p}ppkey", 'other:ppkey');
+    }
+
+    /* ===== OPT_PREFIX on every key-taking command (#403), see ValkeyGlidePrefixCheckTrait ===== */
+
+    /* Every public method is classified for the prefix check */
+    public function testPrefixCommandListIsComplete()
+    {
+        $this->checkPrefixCommandListIsComplete();
+    }
+
+    /* Every method but JSON sends its keys and channels with OPT_PREFIX, directly and in a batch */
+    public function testPrefixAppliedToEveryKeyCommand()
+    {
+        $this->checkPrefixAppliedToCalls($this->prefixKeyCalls());
     }
 
     public function testBlockingPopWithIntegerKeys()
