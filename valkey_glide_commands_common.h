@@ -897,22 +897,40 @@ void execute_script_command(zval* object, int argc, zval* return_value, zend_cla
         }                                                                                   \
     } while (0)
 
-/* The deprecated OPT_REPLY_LITERAL value 1 is PHPRedis's OPT_SERIALIZER, whose values are ints, so
- * setOption treats it as OPT_REPLY_LITERAL only when the value is a bool. Returns false when the
- * option should be rejected, including when an error handler throws on the deprecation notice. */
-static inline bool valkey_glide_legacy_reply_literal(zval* value) {
-    if (Z_TYPE_P(value) != IS_TRUE && Z_TYPE_P(value) != IS_FALSE) {
-        return false;
-    }
+static inline void valkey_glide_legacy_reply_literal_deprecated(void) {
     php_error_docref(NULL,
                      E_DEPRECATED,
                      "Option 1 is deprecated, use OPT_REPLY_LITERAL (8), the PHPRedis value");
-    return !EG(exception);
 }
 
-/* Option methods - matching PHPRedis setOption/getOption API. getOption(1) answers with the
- * OPT_REPLY_LITERAL setting without a deprecation notice, since PHPRedis code reads OPT_SERIALIZER
- * that way. */
+/* The deprecated OPT_REPLY_LITERAL value 1 is PHPRedis's OPT_SERIALIZER, whose values are ints, so
+ * setOption treats it as OPT_REPLY_LITERAL only when the value is a bool. Any other value sets
+ * OPT_SERIALIZER, converted to an int as PHPRedis does: SERIALIZER_NONE succeeds and any other
+ * serializer fails. Returns false when the option should be rejected, including when an error
+ * handler throws on the deprecation notice. */
+static inline bool valkey_glide_set_option_1(valkey_glide_object* valkey_glide, zval* value) {
+    if (Z_TYPE_P(value) != IS_TRUE && Z_TYPE_P(value) != IS_FALSE) {
+        if (zval_get_long(value) != VALKEY_GLIDE_SERIALIZER_NONE) {
+            return false;
+        }
+        valkey_glide->legacy_reply_literal = false;
+        return true;
+    }
+    valkey_glide_legacy_reply_literal_deprecated();
+    if (EG(exception)) {
+        return false;
+    }
+    valkey_glide->opt_reply_literal    = Z_TYPE_P(value) == IS_TRUE;
+    valkey_glide->legacy_reply_literal = true;
+    return true;
+}
+
+/* Option methods - matching PHPRedis setOption/getOption API. getOption(1) answers with
+ * SERIALIZER_NONE, as PHPRedis code reading OPT_SERIALIZER expects, unless OPT_REPLY_LITERAL was
+ * turned on through the deprecated option 1: then it answers true with a deprecation notice.
+ * Before, it answered the OPT_REPLY_LITERAL bool, so it now answers 0 instead of false when
+ * nothing was set or OPT_REPLY_LITERAL is off, and 0 instead of true when OPT_REPLY_LITERAL was
+ * turned on through 8. A strict SERIALIZER_NONE check such as Laravel's needs the int. */
 #define SETOPTION_METHOD_IMPL(class_name)                                     \
     PHP_METHOD(class_name, setOption) {                                       \
         zend_long option;                                                     \
@@ -931,7 +949,8 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
                                                                               \
         switch (option) {                                                     \
             case VALKEY_GLIDE_OPT_REPLY_LITERAL:                              \
-                valkey_glide->opt_reply_literal = zend_is_true(value);        \
+                valkey_glide->opt_reply_literal    = zend_is_true(value);     \
+                valkey_glide->legacy_reply_literal = false;                   \
                 RETURN_TRUE;                                                  \
             case VALKEY_GLIDE_OPT_PREFIX:                                     \
                 RETURN_BOOL(valkey_glide_set_prefix(valkey_glide, value));    \
@@ -958,12 +977,8 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
                     default:                                                  \
                         RETURN_FALSE;                                         \
                 }                                                             \
-            case VALKEY_GLIDE_OPT_REPLY_LITERAL_LEGACY:                       \
-                if (!valkey_glide_legacy_reply_literal(value)) {              \
-                    RETURN_FALSE;                                             \
-                }                                                             \
-                valkey_glide->opt_reply_literal = zend_is_true(value);        \
-                RETURN_TRUE;                                                  \
+            case VALKEY_GLIDE_OPT_SERIALIZER:                                 \
+                RETURN_BOOL(valkey_glide_set_option_1(valkey_glide, value));  \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER:                             \
                 RETURN_BOOL(valkey_glide_set_failover(valkey_glide, value));  \
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
@@ -985,6 +1000,11 @@ static inline zend_long valkey_glide_scan_option(const valkey_glide_object* valk
            (valkey_glide->scan_false_at_end ? VALKEY_GLIDE_SCAN_FINISHED_FALSE : 0);
 }
 
+/* OPT_REPLY_LITERAL is on and was last set through the deprecated option 1 */
+static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_object* valkey_glide) {
+    return valkey_glide->legacy_reply_literal && valkey_glide->opt_reply_literal;
+}
+
 #define GETOPTION_METHOD_IMPL(class_name)                                     \
     PHP_METHOD(class_name, getOption) {                                       \
         zend_long option;                                                     \
@@ -1000,7 +1020,12 @@ static inline zend_long valkey_glide_scan_option(const valkey_glide_object* valk
         }                                                                     \
                                                                               \
         switch (option) {                                                     \
-            case VALKEY_GLIDE_OPT_REPLY_LITERAL_LEGACY:                       \
+            case VALKEY_GLIDE_OPT_SERIALIZER:                                 \
+                if (!valkey_glide_legacy_reply_literal_on(valkey_glide)) {    \
+                    RETURN_LONG(VALKEY_GLIDE_SERIALIZER_NONE);                \
+                }                                                             \
+                valkey_glide_legacy_reply_literal_deprecated();               \
+                RETURN_TRUE;                                                  \
             case VALKEY_GLIDE_OPT_REPLY_LITERAL:                              \
                 RETURN_BOOL(valkey_glide->opt_reply_literal);                 \
             case VALKEY_GLIDE_OPT_PREFIX:                                     \

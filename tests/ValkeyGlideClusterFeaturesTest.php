@@ -1893,8 +1893,9 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testOptReplyLiteralLegacyValue()
     {
         // 1 was OPT_REPLY_LITERAL before it moved to the PHPRedis value 8. setOption() still accepts it
-        // with a bool value and emits E_DEPRECATED; an int value is PHPRedis OPT_SERIALIZER and is
-        // rejected. getOption(1) stays quiet, since PHPRedis code reads OPT_SERIALIZER that way.
+        // with a bool value and emits E_DEPRECATED; an int value is PHPRedis OPT_SERIALIZER. While
+        // OPT_REPLY_LITERAL was turned on through option 1, getOption(1) answers true and emits
+        // E_DEPRECATED; otherwise it answers SERIALIZER_NONE, so Laravel never sees a serializer.
         $deprecations = [];
         set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
             $deprecations[] = $errstr;
@@ -1904,18 +1905,72 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         try {
             $this->assertTrue($this->valkey_glide->setOption(1, true));
             $this->assertTrue($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
-            $this->assertTrue($this->valkey_glide->getOption(1));
             $this->assertEquals(1, count($deprecations));
+            $this->assertTrue($this->valkey_glide->getOption(1));
+            $this->assertEquals(2, count($deprecations));
 
             $this->assertFalse($this->valkey_glide->setOption(1, 1)); // Redis::SERIALIZER_PHP
-            $this->assertFalse($this->valkey_glide->setOption(1, 0)); // Redis::SERIALIZER_NONE
             $this->assertTrue($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
-            $this->assertEquals(1, count($deprecations));
+            $this->assertTrue($this->valkey_glide->getOption(1));
+            $this->assertEquals(3, count($deprecations));
 
             $this->assertTrue($this->valkey_glide->setOption(1, false));
             $this->assertFalse($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
-            $this->assertFalse($this->valkey_glide->getOption(1));
-            $this->assertEquals(2, count($deprecations));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+            $this->assertEquals(4, count($deprecations));
+
+            // Setting OPT_SERIALIZER, or OPT_REPLY_LITERAL through its PHPRedis value, ends the legacy use
+            $this->assertTrue($this->valkey_glide->setOption(1, true));
+            $this->assertTrue($this->valkey_glide->setOption(1, ValkeyGlideCluster::SERIALIZER_NONE));
+            $this->assertTrue($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+
+            $this->assertTrue($this->valkey_glide->setOption(1, true));
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_REPLY_LITERAL, false));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+
+            $this->assertTrue($this->valkey_glide->setOption(1, true));
+            $this->assertTrue($this->valkey_glide->setOption(1, null)); // null is 0, as in PHPRedis
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+            $this->assertEquals(7, count($deprecations));
+        } finally {
+            restore_error_handler();
+            $this->valkey_glide->setOption(ValkeyGlideCluster::OPT_REPLY_LITERAL, false);
+        }
+    }
+
+    public function testOptSerializer()
+    {
+        $this->assertEquals(1, ValkeyGlideCluster::OPT_SERIALIZER); // Same as PHPRedis
+        $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === 0); // Same as PHPRedis
+
+        $deprecations = [];
+        set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
+            $deprecations[] = $errstr;
+            return true;
+        }, E_DEPRECATED);
+
+        try {
+            // getOption() answers with an int, which PHPRedis code compares strictly
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_SERIALIZER));
+
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_SERIALIZER, ValkeyGlideCluster::SERIALIZER_NONE));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_SERIALIZER));
+
+            // Values are converted to an int as in PHPRedis
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_SERIALIZER, '0'));
+
+            // GLIDE has no other serializer: 1 is Redis::SERIALIZER_PHP, 2 Redis::SERIALIZER_IGBINARY
+            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_SERIALIZER, 1));
+            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_SERIALIZER, 2));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_SERIALIZER));
+
+            // OPT_REPLY_LITERAL set through its PHPRedis value does not change OPT_SERIALIZER
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_REPLY_LITERAL, true));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_SERIALIZER));
+            $this->assertTrue($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
+
+            $this->assertEquals([], $deprecations);
         } finally {
             restore_error_handler();
             $this->valkey_glide->setOption(ValkeyGlideCluster::OPT_REPLY_LITERAL, false);
@@ -1935,6 +1990,18 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 $client->setOption(1, true);
             }, '/Option 1 is deprecated/');
             $this->assertFalse($this->valkey_glide->getOption(ValkeyGlideCluster::OPT_REPLY_LITERAL));
+            $this->assertTrue(ValkeyGlideCluster::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+
+            // getOption(1) throws the same way while OPT_REPLY_LITERAL is on through option 1
+            set_error_handler(fn (): bool => true, E_DEPRECATED);
+            try {
+                $this->assertTrue($this->valkey_glide->setOption(1, true));
+            } finally {
+                restore_error_handler();
+            }
+            $this->assertThrowsMatch($this->valkey_glide, function (ValkeyGlideCluster $client) {
+                $client->getOption(1);
+            }, '/Option 1 is deprecated/');
         } finally {
             restore_error_handler();
             $this->valkey_glide->setOption(ValkeyGlideCluster::OPT_REPLY_LITERAL, false);

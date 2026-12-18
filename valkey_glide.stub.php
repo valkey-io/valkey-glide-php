@@ -375,6 +375,32 @@ class ValkeyGlide
     public const OPT_REPLY_LITERAL = UNKNOWN;
 
     /**
+     * Runtime option: value serializer (PHPRedis OPT_SERIALIZER).
+     * GLIDE never serializes values, so SERIALIZER_NONE is the only serializer:
+     * setOption() accepts it and returns false for any other, and getOption()
+     * returns it. A bool value is the deprecated value 1 of OPT_REPLY_LITERAL;
+     * while OPT_REPLY_LITERAL was turned on that way, getOption() returns true
+     * instead and emits E_DEPRECATED. Code that checks for SERIALIZER_NONE, such
+     * as Laravel's PhpRedis connection, then takes it for an active serializer
+     * (Laravel would store arrays as "Array"), so use OPT_REPLY_LITERAL (8) instead.
+     * Before, getOption(1) returned the OPT_REPLY_LITERAL bool in every state.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_SERIALIZER
+     *
+     */
+    public const OPT_SERIALIZER = UNKNOWN;
+
+    /**
+     * OPT_SERIALIZER value: values are sent and returned as strings, unserialized.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_SERIALIZER_NONE
+     *
+     */
+    public const SERIALIZER_NONE = UNKNOWN;
+
+    /**
      * Runtime option: Key prefix (PHPRedis OPT_PREFIX).
      * When set, the prefix is prepended to every key argument, including keys of
      * multi-key commands, the KEYS portion of FCALL/EVAL/EVALSHA, the KEYS
