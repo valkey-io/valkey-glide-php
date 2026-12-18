@@ -1,6 +1,6 @@
 name: Task
 description: Create a task to manage work
-title: "[Task]"
+title: "chore(<scope>): <description>"
 labels: ["task"]
 body:
   - type: textarea

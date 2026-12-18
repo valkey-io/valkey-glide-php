@@ -12,11 +12,17 @@ namespace ValkeyGlide\Cache;
  * uses Time-To-Live (TTL) based expiration, where entries are automatically
  * removed after a specified duration.
  *
- * Cached entries expire based on TTL. Server-side key changes are not propagated
- * to the cache, so values may become stale before TTL expires.
+ * Cached entries expire based on TTL. Unless server-assisted invalidation is
+ * enabled, server-side key changes are not propagated to the cache, so values may
+ * become stale before TTL expires.
  * Expiration is lazy — entries are removed when accessed after their TTL, not
  * proactively in the background.
  * Supported read commands: GET, HGETALL, SMEMBERS.
+ *
+ * For server-assisted invalidation, see ClientSideCacheBuilder::serverAssisted().
+ *
+ * Entries are keyed by key name only: a client that changes database with
+ * select() can read entries cached from its previous database.
  *
  * In order for 2 clients to share the same cache, they must be created with the
  * same ClientSideCache instance.
@@ -52,6 +58,7 @@ class ClientSideCache
     private int $entryTtlMs;
     private ?int $evictionPolicy;
     private bool $enableMetrics;
+    private bool $serverAssisted;
 
     /**
      * Creates a new ClientSideCache from a builder.
@@ -65,6 +72,7 @@ class ClientSideCache
         $this->entryTtlMs = $builder->getEntryTtlMs();
         $this->evictionPolicy = $builder->getEvictionPolicy();
         $this->enableMetrics = $builder->getEnableMetrics();
+        $this->serverAssisted = $builder->getServerAssisted();
     }
 
     /**
@@ -128,6 +136,16 @@ class ClientSideCache
     }
 
     /**
+     * Gets whether server-assisted invalidation is enabled.
+     *
+     * @return bool True if the server invalidates cached entries.
+     */
+    public function getServerAssisted(): bool
+    {
+        return $this->serverAssisted;
+    }
+
+    /**
      * Converts the configuration to an associative array suitable for passing
      * to ValkeyGlide::connect() or ValkeyGlideCluster::__construct().
      *
@@ -140,6 +158,7 @@ class ClientSideCache
             'max_cache_kb' => $this->maxCacheKb,
             'entry_ttl_ms' => $this->entryTtlMs,
             'enable_metrics' => $this->enableMetrics,
+            'server_assisted' => $this->serverAssisted,
         ];
 
         if ($this->evictionPolicy !== null) {

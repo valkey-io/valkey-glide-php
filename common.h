@@ -262,6 +262,9 @@ typedef struct {
 #define VALKEY_GLIDE_CB_DEFAULT_COUNT_TIMEOUTS false
 #define VALKEY_GLIDE_CB_DEFAULT_CONSECUTIVE_SUCCESSES 3
 #define VALKEY_GLIDE_ERROR_TYPE_CIRCUIT_BREAKER_OPEN 4
+/* RequestErrorType codes of the core for an I/O failure (glide-core errors.rs) */
+#define VALKEY_GLIDE_ERROR_TYPE_TIMEOUT 2
+#define VALKEY_GLIDE_ERROR_TYPE_DISCONNECT 3
 
 typedef struct {
     uint32_t window_size_ms;
@@ -281,6 +284,7 @@ typedef struct {
     int eviction_policy; /* Eviction policy: use CONNECTION_REQUEST__EVICTION_POLICY__* constants */
     bool has_eviction_policy; /* true if user explicitly set eviction_policy */
     bool enable_metrics;      /* Whether to enable cache metrics */
+    bool server_assisted;     /* Invalidate entries via CLIENT TRACKING (RESP3 only) */
 } valkey_glide_client_side_cache_config_t;
 
 typedef struct {
@@ -333,7 +337,8 @@ typedef struct {
     bool                                               use_tls;
     bool                                               lazy_connect; /* false if not set */
     bool                                               search_coordinator;
-    zval* address_resolver; /* NULL if not set - PHP callable */
+    zval*   address_resolver;             /* NULL if not set - PHP callable */
+    int64_t recovery_requests_queue_size; /* -1 if not set; cluster only */
 } valkey_glide_base_client_configuration_t;
 
 typedef struct {
@@ -380,6 +385,8 @@ typedef struct {
     zend_bool lazy_connect_is_null;
     zend_bool search_coordinator;
     zend_bool search_coordinator_is_null;
+    zend_long recovery_requests_queue_size; /* cluster only */
+    zend_bool recovery_requests_queue_size_is_null;
     zend_bool database_id_is_null;
     zval*     address_resolver; /* PHP callable or NULL */
     /* Connection timeout in milliseconds from PHPRedis-style $timeout; it takes the place of
@@ -446,7 +453,9 @@ typedef enum {
     VALKEY_GLIDE_OPT_PREFIX               = 2, /* Key prefix applied to every key argument */
     VALKEY_GLIDE_OPT_SCAN                 = 4, /* SCAN behaviour: SCAN_RETRY and SCAN_PREFIX bits */
     VALKEY_GLIDE_OPT_SLAVE_FAILOVER       = 5, /* Cluster read routing; same value as PHPRedis */
-    VALKEY_GLIDE_OPT_REPLY_LITERAL = 8 /* Return "OK" string instead of true for Ok responses */
+    VALKEY_GLIDE_OPT_REPLY_LITERAL = 8, /* Return "OK" string instead of true for Ok responses */
+    /* Throw on a request timeout or lost connection; GLIDE-only, far from PHPRedis's values */
+    VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR = 100
 } valkey_glide_option_t;
 
 /* Persistent client entry (valkey_glide_persistent.c) */
@@ -484,6 +493,7 @@ typedef struct {
     bool         scan_retry;         /* OPT_SCAN SCAN_RETRY: skip empty SCAN pages */
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
+    bool server_assisted_cache; /* client_side_cache has server_assisted: keep CLIENT TRACKING on */
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */
@@ -507,6 +517,14 @@ typedef struct {
 
     pid_t client_pid; /* process that created glide_client (fork detection) */
 
+    bool throw_on_io_error; /* OPT_THROW_ON_IO_ERROR */
+    /* Core error type (Timeout or Disconnect) and message of the last request of the current
+     * method call that timed out or lost its connection; 0 and NULL if none. Captured when the
+     * error is noted, so a later error recorded by a destructor or a deferred close cannot
+     * change what the call throws. */
+    uint8_t      pending_io_error;
+    zend_string* pending_io_message;
+
     zend_object std; /* MUST be last - PHP allocates extra memory after this */
 } valkey_glide_object;
 
@@ -518,6 +536,7 @@ void valkey_glide_batch_efree_result(void* result_ptr);
 void valkey_glide_set_last_error(valkey_glide_object* valkey_glide, const char* msg);
 void valkey_glide_clear_last_error(valkey_glide_object* valkey_glide);
 void valkey_glide_record_command_error(valkey_glide_object* valkey_glide, CommandResult* result);
+void valkey_glide_note_io_error(const void* glide_client, CommandResult* result);
 
 /* For convenience we store the salt as a printable hex string which requires 2
  * characters per byte + 1 for the NULL terminator */

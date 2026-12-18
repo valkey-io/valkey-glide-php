@@ -134,7 +134,7 @@ jobs:
                     "ext-valkey_glide": "*"
                   },
                   "require": {
-                    "php": ">=8.1"
+                    "php": ">=8.2"
                   }
                 }
               }

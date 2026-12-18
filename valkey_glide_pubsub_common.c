@@ -476,6 +476,7 @@ struct CommandResult* pubsub_command(const void*          connection,
     } else {
         result = command(connection, 0, command_type, arg_count, args, args_len, NULL, 0, 0);
     }
+    valkey_glide_note_io_error(connection, result);
     /* A lazy client's resolver may have closed clients while it ran; drain before a
      * subscribe() blocks */
     valkey_glide_run_deferred_closes();
@@ -575,6 +576,16 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
             info->in_flight = NULL;
             free_pubsub_message(msg);
         }
+
+        // A callback that threw ends the loop, so the exception reaches the subscribe() caller
+        // instead of the loop waiting for a message that may never come. The cleanup below
+        // still unsubscribes.
+        if (EG(exception)) {
+            mutex_lock(&info->queue_mutex);
+            info->is_active = false;
+            mutex_unlock(&info->queue_mutex);
+            break;
+        }
     }
 
     // Drops not reported yet because of the once-per-second limit
@@ -588,11 +599,17 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
             "pubsub", "Subscriber queue full: %zu message(s) dropped in total", dropped);
     }
 
-    // A client closed from the callback has no connection to unsubscribe on
+    // A client closed from the callback has no connection to unsubscribe on. A failure is
+    // logged, as unsubscribe() does: the local state is cleared either way
     if (!info->client_closed) {
         struct CommandResult* unsub_result =
             command((const void*) connection, 0, unsub_type, 0, NULL, NULL, NULL, 0, 0);
-        if (unsub_result) {
+        if (!unsub_result) {
+            VALKEY_LOG_ERROR("pubsub", "Unsubscribe at the end of subscribe() got no response");
+        } else {
+            if (unsub_result->command_error && unsub_result->command_error->command_error_message) {
+                VALKEY_LOG_ERROR("pubsub", unsub_result->command_error->command_error_message);
+            }
             free_command_result(unsub_result);
         }
     }
@@ -679,6 +696,9 @@ static int execute_subscribe_command(const void*      connection,
     ZEND_HASH_FOREACH_END();
 
     subscribe_blocking_loop((uintptr_t) connection, unsubscribe_type);
+    if (EG(exception)) {
+        return 0;
+    }
 
     ZVAL_TRUE(return_value);
     return 1;

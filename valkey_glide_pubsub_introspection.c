@@ -97,6 +97,7 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
                     NULL,
                     0,
                     0);
+        valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
         if (args)
@@ -152,6 +153,7 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
                     NULL,
                     0,
                     0);
+        valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
         if (args)
@@ -194,6 +196,7 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
                     NULL,
                     0,
                     0);
+        valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
 

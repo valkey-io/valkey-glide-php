@@ -1,7 +1,7 @@
 ---
 name: 🚀 Feature Request
 description: Suggest an idea for this project
-title: "(topic): (short issue description)"
+title: "feat(<scope>): <description>"
 labels: [feature-request, needs-triage]
 body:
   - type: textarea

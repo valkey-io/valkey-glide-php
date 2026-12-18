@@ -1154,6 +1154,7 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
                                          NULL,  /* options */
                                          0      /* span_ptr */
     );
+    valkey_glide_note_io_error(valkey_glide->glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
 
@@ -2373,6 +2374,10 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
                 return 0;
             }
         }
+    }
+    if (valkey_glide_refuse_tracking_change(
+            valkey_glide, Z_STR(z_args[0]), arg_count > 1 ? Z_STR(z_args[1]) : NULL)) {
+        return 0;
     }
     {
         const char* sub     = arg_count > 1 ? Z_STRVAL(z_args[1]) : NULL;

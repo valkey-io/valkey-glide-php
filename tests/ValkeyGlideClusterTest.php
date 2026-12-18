@@ -2463,6 +2463,49 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         }
     }
 
+    /* With OPT_THROW_ON_IO_ERROR a timed-out scan page throws, and the cursor still resumes it */
+    public function testScanTimeoutThrowsWithThrowOnIoError()
+    {
+        $pids = $this->localPrimaryPids();
+        if ($pids === null) {
+            $this->markTestSkipped('Needs the cluster primaries to run on this host');
+            return;
+        }
+        [$pattern, $expected] = $this->createScanKeys();
+        $client = $this->newClientForStoppedPrimaries();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $cursor = new ClusterScanCursor();
+            $keys = $client->scan($cursor, $pattern, 10);
+            $failedId = $cursor->getNextCursor();
+            $cursor = new ClusterScanCursor($failedId);
+            $this->assertFalse($cursor->isFinished());
+
+            $thrown = null;
+            try {
+                $this->whileStopped($pids, fn () => $client->scan($cursor, $pattern, 10));
+            } catch (ValkeyGlideException $e) {
+                $thrown = $e;
+            }
+            $this->assertTrue($thrown !== null, 'The timed-out page must throw');
+            $this->assertStringContains('timed out', $thrown?->getMessage() ?? '');
+            /* The core's Timeout error type */
+            $this->assertEquals(2, $thrown?->getCode());
+            $this->assertEquals($failedId, $cursor->getNextCursor());
+
+            $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            while (!$cursor->isFinished()) {
+                $keys = array_merge($keys, $client->scan($cursor, $pattern, 10));
+                $cursor = new ClusterScanCursor($cursor->getNextCursor());
+            }
+            sort($keys);
+            $this->assertEquals($expected, array_values(array_unique($keys)));
+        } finally {
+            $this->valkey_glide->del($expected);
+            $client->close();
+        }
+    }
+
     /* With SCAN_RETRY, a failed round after an empty one hands back the cursor of the failed round */
     public function testScanRetryFailureKeepsCursorResumable()
     {
@@ -2544,27 +2587,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertEquals($expected, array_values(array_unique($keys)));
     }
 
-    /* Process ids of the cluster primaries by port, or null unless ps shows each as a server
-     * process on this host listening on that port */
-    protected function localPrimaryPids(): ?array
-    {
-        if (!function_exists('exec')) {
-            return null;
-        }
-        $pids = [];
-        foreach ($this->valkey_glide->info('allPrimaries', 'server') as $node) {
-            if (!isset($node['process_id'])) {
-                continue;
-            }
-            $command = (string) exec('ps -o command= -p ' . (int) $node['process_id']);
-            if (!str_contains($command, '-server') || !str_contains($command, ':' . $node['tcp_port'])) {
-                return null;
-            }
-            $pids[(int) $node['tcp_port']] = (int) $node['process_id'];
-        }
-        return $pids ?: null;
-    }
-
     /* A client whose requests to a stopped primary time out after a second. Periodic topology
      * checks are off, so no background request reaches the stopped primaries. */
     protected function newClientForStoppedPrimaries(): ValkeyGlideCluster
@@ -2576,26 +2598,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             request_timeout: 1000,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
-    }
-
-    /* Run $fn while the processes are stopped with SIGSTOP, then resume them. A signalled process
-     * stops asynchronously, so wait until ps reports each one as stopped. If one is not stopped
-     * within a second, fail without running $fn and return null. */
-    protected function whileStopped(array $pids, callable $fn): mixed
-    {
-        $list = implode(' ', $pids);
-        exec("kill -STOP $list", $output, $status);
-        try {
-            $deadline = hrtime(true) + 1_000_000_000;
-            $running = $pids;
-            while ($status === 0 && $running && hrtime(true) < $deadline) {
-                usleep(1000);
-                $running = array_filter($running, fn (int $pid) => !str_starts_with((string) exec("ps -o state= -p $pid"), 'T'));
-            }
-            return $this->assertEquals([], $running) ? $fn() : null;
-        } finally {
-            exec("kill -CONT $list");
-        }
     }
 
     protected function scanPages($client, string $pattern, int $count): array
@@ -2982,6 +2984,68 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         );
 
         $this->assertConnected($client);
+        $client->close();
+    }
+
+    /**
+     * Test that a server-assisted client-side cache is invalidated by writes
+     * from another client on every shard, and that RESET is refused.
+     */
+    public function testClientSideCacheServerAssistedInvalidation()
+    {
+        $client = new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            read_from: ValkeyGlide::READ_FROM_PRIMARY,
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            client_side_cache: [
+                'cache_id' => 'cluster_server_assisted_' . uniqid(),
+                'max_cache_kb' => 1024,
+                'entry_ttl_ms' => 0,
+                'server_assisted' => true,
+            ],
+        );
+        $writer = $this->newInstance();
+
+        /* Hash tags spread the keys over different slots */
+        $keys = [];
+        foreach (['a', 'b', 'c', 'd', 'e', 'f'] as $tag) {
+            $keys[] = '{' . $tag . '}csc_cluster_' . uniqid();
+        }
+        foreach ($keys as $key) {
+            $this->assertTrue($writer->set($key, 'old'));
+        }
+        /* The SET's own invalidation can cancel the first GET's cache fill, so GET again
+         * until every key is cached */
+        for ($waited = 0; $waited < 200; $waited++) {
+            foreach ($keys as $key) {
+                $this->assertEquals('old', $client->get($key));
+            }
+            if ($client->getCacheEntryCount() === count($keys)) {
+                break;
+            }
+            usleep(10000);
+        }
+        $this->assertEquals(count($keys), $client->getCacheEntryCount());
+
+        foreach ($keys as $key) {
+            $this->assertTrue($writer->set($key, 'new'));
+        }
+        for ($waited = 0; $client->getCacheEntryCount() > 0 && $waited < 200; $waited++) {
+            usleep(10000);
+        }
+        $this->assertEquals(0, $client->getCacheEntryCount());
+        foreach ($keys as $key) {
+            $this->assertEquals('new', $client->get($key));
+        }
+
+        $client->clearLastError();
+        $this->assertFalse($client->reset());
+        $this->assertStringContains('server-assisted', (string) $client->getLastError());
+
+        $writer->del(...$keys);
+        $writer->close();
         $client->close();
     }
 }

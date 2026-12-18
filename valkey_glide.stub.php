@@ -401,6 +401,19 @@ class ValkeyGlide
     public const OPT_SCAN = UNKNOWN;
 
     /**
+     * Runtime option: throw ValkeyGlideException when a request times out or loses
+     * its connection (GLIDE-only, off by default; setOption() takes a bool).
+     * The code is the core's error type: 2 for a timeout, 3 for a lost connection.
+     * Off, or for any other error, the command returns false and getLastError()
+     * holds the error. Commands that already throw (publish(), fcall(), ...) keep
+     * their exception and get that code.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
+     */
+    public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int
@@ -514,7 +527,8 @@ class ValkeyGlide
      *                                   Example: ['enabled' => true, 'backend' => COMPRESSION_BACKEND_ZSTD, 'compression_level' => 3, 'min_compression_size' => 64]
      * @param array|null $client_side_cache Client-side cache configuration array from ClientSideCache::toArray():
      *                                      ['cache_id' => string, 'max_cache_kb' => int, 'entry_ttl_ms' => int,
-     *                                       'eviction_policy' => ?int, 'enable_metrics' => bool]
+     *                                       'eviction_policy' => ?int, 'enable_metrics' => bool,
+     *                                       'server_assisted' => bool]
      * @param callable|null $address_resolver Custom address resolver callback:
      *                                        fn(string $host, int $port): array returning
      *                                        ['host' => string, 'port' => int]. It is only called

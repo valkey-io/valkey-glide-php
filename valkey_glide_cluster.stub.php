@@ -227,6 +227,19 @@ class ValkeyGlideCluster
     public const OPT_SCAN = UNKNOWN;
 
     /**
+     * Runtime option: throw ValkeyGlideException when a request times out or loses
+     * its connection (GLIDE-only, off by default; setOption() takes a bool).
+     * The code is the core's error type: 2 for a timeout, 3 for a lost connection.
+     * Off, or for any other error, the command returns false and getLastError()
+     * holds the error. Commands that already throw (publish(), fcall(), ...) keep
+     * their exception and get that code.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
+     */
+    public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int
@@ -418,7 +431,8 @@ class ValkeyGlideCluster
      *                                          Example: ['enabled' => true, 'backend' => COMPRESSION_BACKEND_ZSTD, 'compression_level' => 3, 'min_compression_size' => 64]
      * @param array|null $client_side_cache     Client-side cache configuration array from ClientSideCache::toArray():
      *                                          ['cache_id' => string, 'max_cache_kb' => int, 'entry_ttl_ms' => int,
-     *                                          'eviction_policy' => ?int, 'enable_metrics' => bool]
+     *                                          'eviction_policy' => ?int, 'enable_metrics' => bool,
+     *                                          'server_assisted' => bool]
      * @param callable|null $address_resolver   Custom address resolver callback:
      *                                          fn(string $host, int $port): array returning
      *                                          ['host' => string, 'port' => int]. It is only called
@@ -453,6 +467,17 @@ class ValkeyGlideCluster
      *                                          not spread. Requires the valkey-search coordinator to be enabled
      *                                          on every shard; a shard without it fails the query with an
      *                                          "Index not found" error.
+     * @param int|null $recovery_requests_queue_size Maximum number of requests the core buffers while the
+     *                                          cluster connection recovers (reconnect or slot refresh); they
+     *                                          are retried once recovery completes. Requests beyond the cap
+     *                                          fail immediately with "Connection in recovery". null keeps
+     *                                          the core default (1000); 0 disables the queue, so requests
+     *                                          fail fast during recovery instead of waiting up to the request
+     *                                          timeout. Must be between 0 and 4294967294. A PHP client sends
+     *                                          one request at a time, so 0 is the setting that changes
+     *                                          behaviour. When the core falls back to reconnecting to the
+     *                                          initial nodes, requests fail fast whatever this setting is,
+     *                                          and requests already buffered fail too.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
@@ -488,6 +513,7 @@ class ValkeyGlideCluster
         ?string $lib_name = null,
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
+        ?int $recovery_requests_queue_size = null,
     ) {
     }
 
