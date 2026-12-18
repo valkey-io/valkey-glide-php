@@ -359,6 +359,34 @@ echo "Value: " . $value . "\n";
 $client->close();
 ```
 
+To get AWS credentials from your own source (for example HashiCorp Vault or a custom STS
+assume-role flow) instead of the default AWS credential chain, set a credential provider:
+
+```php
+$client->connect(
+    addresses: [['host' => 'my-cluster.xxxxx.use1.cache.amazonaws.com', 'port' => 6379]],
+    use_tls: true,
+    credentials: [
+        'username' => 'my-iam-user',
+        'iamConfig' => [
+            ValkeyGlide::IAM_CONFIG_CLUSTER_NAME => 'my-cluster',
+            ValkeyGlide::IAM_CONFIG_REGION => 'us-east-1',
+            ValkeyGlide::IAM_CONFIG_SERVICE => ValkeyGlide::IAM_SERVICE_ELASTICACHE,
+            ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER => fn () => [
+                'accessKeyId' => $vault->accessKeyId(),         // required
+                'secretAccessKey' => $vault->secretAccessKey(), // required
+                'sessionToken' => $vault->sessionToken(),       // optional
+                'expiresAt' => $vault->expiresAtMillis(),       // optional, Unix epoch ms; null for no expiry
+            ],
+        ]
+    ]
+);
+```
+
+The provider is called once on connect, and the client signs its IAM tokens with the
+credentials it returns. A client with a credential provider is never persistent, cannot use
+`address_resolver` and cannot be used with `ValkeyGlideMonitor`.
+
 ### With TLS
 
 ```php

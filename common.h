@@ -15,6 +15,7 @@
 
 #include "include/glide_bindings.h"
 #include "valkey_glide_address_resolver.h"
+#include "valkey_glide_credential_provider.h"
 
 /**
  * Validate that a client metadata string (lib_name or client_info_tag) contains
@@ -164,6 +165,7 @@ typedef struct {
     char*                       region;
     valkey_glide_service_type_t service_type;
     int                         refresh_interval_seconds; /* 0 means use default (300s) */
+    zval* credential_provider; /* PHP callable (borrowed), NULL for the default AWS chain */
 } valkey_glide_iam_config_t;
 
 typedef struct {
@@ -502,6 +504,17 @@ typedef struct {
 
     AddressResolverCallback resolver_cb; /* NULL if no address resolver */
 
+    /* Custom IAM credential provider (iamConfig credentialProvider), NULL if none */
+    valkey_glide_credential_provider_t* credential_provider;
+
+    /* Set while connect() (or the cluster constructor) or close() runs. PHP code that runs then
+     * (credential provider, address resolver, autoloader, destructors) must not connect this
+     * object again */
+    bool connecting;
+    bool closing;
+    /* close() ran while connecting, before this object had a client to close */
+    bool closed_while_connecting;
+
     /* Persistent client (persistent_id / $persistent), NULL if not persistent */
     valkey_glide_persistent_client_t* persistent;
     zend_string*                      persistent_key;
@@ -534,6 +547,15 @@ void valkey_glide_batch_own_result(valkey_glide_object* valkey_glide,
                                    void (*free_result)(void* result_ptr));
 void valkey_glide_batch_efree_result(void* result_ptr);
 void valkey_glide_set_last_error(valkey_glide_object* valkey_glide, const char* msg);
+/* Throw and return true if connect() must not run on this object now: it is still connecting or
+ * closing. class_name starts the message */
+bool valkey_glide_connect_busy(valkey_glide_object* valkey_glide, const char* class_name);
+/* If close() ran during connect (inside the connection's credential provider), drop the new
+ * client, throw and return true. Frees conn_resp, the resolver and the provider then */
+bool valkey_glide_connect_cancelled(valkey_glide_object*                valkey_glide,
+                                    const ConnectionResponse*           conn_resp,
+                                    AddressResolverCallback             resolver_cb,
+                                    valkey_glide_credential_provider_t* provider);
 void valkey_glide_clear_last_error(valkey_glide_object* valkey_glide);
 void valkey_glide_record_command_error(valkey_glide_object* valkey_glide, CommandResult* result);
 void valkey_glide_note_io_error(const void* glide_client, CommandResult* result);
