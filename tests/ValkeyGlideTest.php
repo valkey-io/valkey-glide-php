@@ -7833,6 +7833,14 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertTrue($client->rawcommand('SET', '{tostr}a', $reconnecting($client, 'x')));
         $this->assertEquals('x', $this->valkey_glide->get('{tostr}a'));
         $this->assertEquals(2, $client->del(['{tostr}a', $reconnecting($client, '{tostr}b')]));
+
+        /* close() drops an open batch, so the command runs at once on the new connection */
+        $this->assertTrue($client->multi()->rawcommand('SET', '{tostr}a', $reconnecting($client, 'y')));
+        $this->assertEquals('y', $this->valkey_glide->get('{tostr}a'));
+        $this->assertTrue($client->multi()->mset(['{tostr}b' => $reconnecting($client, 'z')]));
+        $this->assertEquals('z', $this->valkey_glide->get('{tostr}b'));
+        $this->assertFalse($client->exec());
+        $this->assertEquals(2, $client->del('{tostr}a', '{tostr}b'));
         $this->assertTrue($client->set('{tostr}a', 'v'));
         $this->assertEquals(1, $client->del('{tostr}a'));
     }

@@ -1978,16 +1978,12 @@ int execute_config_command(zval* object, int argc, zval* return_value, zend_clas
 
 
 /* Execute a CLIENT command using the Valkey Glide client */
-int execute_client_command_internal(valkey_glide_object* valkey_glide,
-                                    zval*                args,
-                                    int                  args_count,
-                                    zval*                return_value,
-                                    zval*                route) {
+int execute_client_command_internal(
+    const void* glide_client, zval* args, int args_count, zval* return_value, zval* route) {
     /* Check if client and args are valid */
-    if (!valkey_glide || !valkey_glide->glide_client || !args || args_count <= 0 || !return_value) {
+    if (!glide_client || !args || args_count <= 0 || !return_value) {
         return 0;
     }
-    const void* glide_client = valkey_glide->glide_client;
 
     /* Use helper function to convert arguments (skip first argument which is the command) */
     uintptr_t*     cmd_args          = NULL;
@@ -2002,15 +1998,6 @@ int execute_client_command_internal(valkey_glide_object* valkey_glide,
                                           &args_len,
                                           &allocated_strings,
                                           &allocated_count)) {
-            return 0;
-        }
-        /* The conversion can run __toString(), which may have closed the client: read the
-         * handle after it */
-        glide_client = valkey_glide->glide_client;
-        if (!glide_client) {
-            cleanup_allocated_strings(allocated_strings, allocated_count);
-            efree(cmd_args);
-            efree(args_len);
             return 0;
         }
     }
@@ -2126,15 +2113,9 @@ static int execute_rawcommand_command_internal(valkey_glide_object* valkey_glide
         }
     }
 
-    /* The conversion can run __toString(), which may have closed the client: read the handle
-     * after it */
-    glide_client = valkey_glide->glide_client;
-
     /* Execute the command with or without routing */
-    CommandResult* result = NULL;
-    if (!glide_client) {
-        /* Closed: nothing to send */
-    } else if (route) {
+    CommandResult* result;
+    if (route) {
         /* Use cluster routing */
         result = execute_command_with_route(glide_client,
                                             CustomCommand, /* command type for raw commands */
@@ -2203,21 +2184,29 @@ int execute_client_command(zval* object, int argc, zval* return_value, zend_clas
     }
 
     /* CLIENT SETNAME, TRACKING, REPLY, ... change the connection's state */
-    int  sub_idx       = (is_cluster && !valkey_glide->is_in_batch_mode && arg_count >= 2) ? 1 : 0;
-    bool changes_state = false;
-    if (arg_count > sub_idx) {
-        /* Convert in place, so the check sees the subcommand that is sent */
-        if (Z_TYPE(z_args[sub_idx]) != IS_STRING) {
-            convert_to_string(&z_args[sub_idx]);
+    bool was_batch = valkey_glide->is_in_batch_mode;
+    int  sub_idx   = (is_cluster && !was_batch && arg_count >= 2) ? 1 : 0;
+    /* Convert the subcommand and its arguments in place first, so the check sees the subcommand
+     * that is sent. Conversion can run user code (__toString(), an error handler) that closes
+     * the client or connects it again; doing it all here means that code runs before anything
+     * below reads the client, its batch state or its persistent state. */
+    for (int i = sub_idx; i < arg_count; i++) {
+        if (Z_TYPE(z_args[i]) != IS_STRING) {
+            convert_to_string(&z_args[i]);
             if (EG(exception)) {
                 return 0;
             }
         }
-        if (valkey_glide_command_changes_connection_state(
-                "CLIENT", 6, Z_STRVAL(z_args[sub_idx]), Z_STRLEN(z_args[sub_idx]))) {
-            changes_state = true;
-            valkey_glide_mark_connection_state_changed(valkey_glide);
-        }
+    }
+    /* Closed, or in cluster mode a batch opened or dropped, which moves the subcommand */
+    if (!valkey_glide->glide_client ||
+        (is_cluster && valkey_glide->is_in_batch_mode != was_batch)) {
+        return 0;
+    }
+    if (arg_count > sub_idx &&
+        valkey_glide_command_changes_connection_state(
+            "CLIENT", 6, Z_STRVAL(z_args[sub_idx]), Z_STRLEN(z_args[sub_idx]))) {
+        valkey_glide_mark_connection_state_changed(valkey_glide);
     }
 
     /* Check if we're in batch mode */
@@ -2299,15 +2288,13 @@ int execute_client_command(zval* object, int argc, zval* return_value, zend_clas
     }
 
     /* Execute the client command using the Glide client */
-    int status =
-        execute_client_command_internal(valkey_glide, z_args, arg_count, return_value, route);
-    /* Converting the arguments can run __toString(), which may have closed the client and
-     * reused a persistent one, whose mark that resets: set it again */
-    if (changes_state && valkey_glide->glide_client) {
-        valkey_glide_mark_connection_state_changed(valkey_glide);
+    if (execute_client_command_internal(
+            valkey_glide->glide_client, z_args, arg_count, return_value, route)) {
+        /* Return value already set in execute_client_command */
+        return 1;
     }
-    /* Return value already set in execute_client_command */
-    return status ? 1 : 0;
+
+    return 0;
 }
 
 /* Whether a rawcommand() route sends the command to every primary. A cluster UNWATCH routed
@@ -2386,11 +2373,14 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
     }
 
     /* SELECT, AUTH, CLIENT SETNAME, SUBSCRIBE, ... change the connection's state.
-     * Convert the name and subcommand in place first, so the check sees the
-     * bytes that are sent (a Stringable converts once). The client is marked before the
+     * Convert every argument in place first, so the check sees the
+     * bytes that are sent (a Stringable converts once). Conversion can run user code
+     * (__toString(), an error handler) that closes the client or connects it again; doing it all
+     * here means that code runs before the checks below and before anything reads the client,
+     * its batch state or its persistent state. The client is marked before the
      * batch branch below on purpose: a command refused there, or queued and then discarded,
      * still stops a persistent client from being reused, which is the safe direction. */
-    for (int i = 0; i < arg_count && i < 2; i++) {
+    for (int i = 0; i < arg_count; i++) {
         if (Z_TYPE(z_args[i]) != IS_STRING) {
             convert_to_string(&z_args[i]);
             if (EG(exception)) {
@@ -2398,17 +2388,18 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
             }
         }
     }
+    if (!valkey_glide->glide_client) {
+        return 0;
+    }
     if (valkey_glide_refuse_tracking_change(
             valkey_glide, Z_STR(z_args[0]), arg_count > 1 ? Z_STR(z_args[1]) : NULL)) {
         return 0;
     }
-    bool changes_state = false;
     {
         const char* sub     = arg_count > 1 ? Z_STRVAL(z_args[1]) : NULL;
         size_t      sub_len = arg_count > 1 ? Z_STRLEN(z_args[1]) : 0;
         if (valkey_glide_command_changes_connection_state(
                 Z_STRVAL(z_args[0]), Z_STRLEN(z_args[0]), sub, sub_len)) {
-            changes_state = true;
             valkey_glide_mark_connection_state_changed(valkey_glide);
         }
         if (valkey_glide_command_changes_cache_view(Z_STRVAL(z_args[0]), Z_STRLEN(z_args[0]))) {
@@ -2457,14 +2448,7 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
         valkey_glide->raw_subscribed = true;
 
     /* Execute the raw command using the Glide client */
-    int status =
-        execute_rawcommand_command_internal(valkey_glide, z_args, arg_count, return_value, route);
-    /* Converting the arguments can run __toString(), which may have closed the client and
-     * reused a persistent one, whose mark that resets: set it again */
-    if (changes_state && valkey_glide->glide_client) {
-        valkey_glide_mark_connection_state_changed(valkey_glide);
-    }
-    if (status) {
+    if (execute_rawcommand_command_internal(valkey_glide, z_args, arg_count, return_value, route)) {
         /* Return value already set in execute_rawcommand_command. A raw WATCH or UNWATCH
          * changes the watch state just like watch() and unwatch() */
         if (Z_TYPE(z_args[0]) == IS_STRING) {
