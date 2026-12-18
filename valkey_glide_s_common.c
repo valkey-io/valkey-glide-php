@@ -2036,7 +2036,7 @@ static const char* scan_iter_cursor(zval* z_iter) {
  * page of a scan left is finished only with OPT_SCAN SCAN_FINISHED_FALSE; otherwise it still
  * starts a new scan, as before, and raises E_DEPRECATED; the caller must check EG(exception)
  * in case a user error handler threw for it.
- * TODO(#N): in 2.0 the "0" string is always finished; drop the option and the notice */
+ * TODO(#572): in 2.0 the "0" string is always finished; drop the option and the notice */
 static bool scan_iter_finished(valkey_glide_object* valkey_glide, zval* z_iter) {
     if (Z_TYPE_P(z_iter) == IS_LONG) {
         return Z_LVAL_P(z_iter) == 0;

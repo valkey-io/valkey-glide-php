@@ -459,7 +459,7 @@ class ValkeyGlide
      * unchanged, as PHPRedis does, so a loop that stops on false ends after
      * the last page. Pass null to start a new scan.
      *
-     * TODO(#N): in 2.0 this is the only behaviour and the constant is removed.
+     * TODO(#572): in 2.0 this is the only behaviour and the constant is removed.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_SCAN_FINISHED_FALSE
@@ -472,7 +472,7 @@ class ValkeyGlide
      * a new scan and raises E_DEPRECATED. Its value is 8, so it is not one of
      * the bitmasks getOption() returns.
      *
-     * TODO(#N): removed in 2.0, where a finished "0" iterator returns false.
+     * TODO(#572): removed in 2.0, where a finished "0" iterator returns false.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_SCAN_FINISHED_RESTART

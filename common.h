@@ -470,7 +470,7 @@ typedef struct valkey_glide_persistent_client valkey_glide_persistent_client_t;
 /* GLIDE only, not in PHPRedis: whether a finished "0" string iterator makes scan(), sScan(),
  * hScan() and zScan() return false. RESTART is 8, outside the getOption() bitmask, so it can't be
  * mistaken for a bitmask such as SCAN_RETRY | SCAN_FINISHED_FALSE (5).
- * TODO(#N): remove both in 2.0, where it always does */
+ * TODO(#572): remove both in 2.0, where it always does */
 #define VALKEY_GLIDE_SCAN_FINISHED_FALSE 4   /* Return false for a finished "0" iterator */
 #define VALKEY_GLIDE_SCAN_FINISHED_RESTART 8 /* Start a new scan from "0", deprecated (default) */
 

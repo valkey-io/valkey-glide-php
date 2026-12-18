@@ -9078,7 +9078,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     /* By default scan() with the finished '0' iterator still starts a new scan, as before, and
      * raises E_DEPRECATED. The int 0 returns false without a notice (#523).
-     * TODO(#N): in 2.0 the '0' iterator returns false; drop this test */
+     * TODO(#572): in 2.0 the '0' iterator returns false; drop this test */
     public function testScanFinishedIteratorDeprecated()
     {
         $key = '{scanfindep}:' . uniqid();
@@ -9133,7 +9133,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     /* By default sScan(), hScan() and zScan() with the finished '0' iterator still start a new scan,
      * as before, and raise E_DEPRECATED. The int 0 returns false without a notice (#523).
-     * TODO(#N): in 2.0 the '0' iterator returns false; drop this test */
+     * TODO(#572): in 2.0 the '0' iterator returns false; drop this test */
     public function testKeyedScanFinishedIteratorDeprecated()
     {
         $set = '{keyedscanfindep}s';
