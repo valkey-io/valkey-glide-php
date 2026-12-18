@@ -8969,8 +8969,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del('{scanbatch}s', '{scanbatch}h', '{scanbatch}z');
     }
 
-    /* scan() with the '0' iterator the last page left returns false, as in PHPRedis, so the
-     * usual PHPRedis loop ends instead of starting a new pass (#523) */
+    /* With OPT_SCAN SCAN_FINISHED_FALSE, scan() with the '0' iterator the last page left returns
+     * false, as in PHPRedis, so the usual PHPRedis loop ends instead of starting a new pass (#523) */
     public function testScanFinishedIteratorReturnsFalse()
     {
         $prefix = '{scanfin}:' . uniqid() . ':';
@@ -8982,26 +8982,35 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
         foreach ([null, ValkeyGlide::SCAN_RETRY] as $mode) {
             $client = $this->newInstance();
+            $this->assertTrue($client->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_FINISHED_FALSE));
             if ($mode !== null) {
                 $this->assertTrue($client->setOption(ValkeyGlide::OPT_SCAN, $mode));
             }
+            $this->assertEquals(
+                ValkeyGlide::SCAN_FINISHED_FALSE | ($mode ?? 0),
+                $client->getOption(ValkeyGlide::OPT_SCAN)
+            );
 
             $seen = [];
             $calls = 0;
             $it = null;
-            while (($page = $client->scan($it, "{$prefix}*", 10)) !== false) {
-                $this->assertIsArray($page);
-                /* SCAN can return a key more than once */
-                foreach ($page as $key) {
-                    $seen[$key] = true;
+            [, $notices] = $this->callCollectingDeprecations(function () use ($client, $prefix, &$it, &$seen, &$calls) {
+                while (($page = $client->scan($it, "{$prefix}*", 10)) !== false) {
+                    $this->assertIsArray($page);
+                    /* SCAN can return a key more than once */
+                    foreach ($page as $key) {
+                        $seen[$key] = true;
+                    }
+                    /* Far more calls than one pass of the key space needs */
+                    if (++$calls === 10000) {
+                        break;
+                    }
                 }
-                /* Far more calls than one pass of the key space needs */
-                if (++$calls === 10000) {
-                    break;
-                }
-            }
+            });
 
             $this->assertLT(10000, $calls);
+            /* The option is set, so the finished iterator raised no deprecation notice */
+            $this->assertEquals([], $notices);
             $this->assertEquals('0', $it);
             $this->assertNull($client->getLastError());
             $seen = array_keys($seen);
@@ -9028,8 +9037,153 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del(...array_keys($keys));
     }
 
-    /* sScan(), hScan() and zScan() with a '0' iterator return false without an error and leave
-     * the iterator alone (#523) */
+    /* Call $cmd on a new client with a finished '0' iterator, while an E_DEPRECATED handler starts a
+     * batch on that client or closes it. The SCAN must not be queued with a pointer to the iterator
+     * (#523) */
+    private function checkScanNoticeHandlerChangesClient(string $cmd, array $args): void
+    {
+        foreach (['multi', 'pipeline', 'close'] as $action) {
+            $client = $this->newInstance();
+            set_error_handler(function () use ($client, $action): bool {
+                $client->$action();
+                return true;
+            }, E_DEPRECATED);
+            try {
+                $it = '0';
+                $call = function () use ($client, $cmd, $args, &$it) {
+                    return $args ? $client->$cmd($args[0], $it) : $client->$cmd($it);
+                };
+                if ($action === 'close') {
+                    $this->assertFalse($call());
+                } else {
+                    $this->assertThrows(ValkeyGlideException::class, $call);
+                }
+                $this->assertEquals('0', $it);
+            } finally {
+                restore_error_handler();
+            }
+            unset($call);
+
+            if ($action !== 'close') {
+                /* Nothing was queued */
+                if ($client instanceof ValkeyGlideCluster) {
+                    $this->assertTrue($client->discard());
+                } else {
+                    $this->assertEquals([], $client->exec());
+                }
+                $client->close();
+            }
+        }
+    }
+
+    /* By default scan() with the finished '0' iterator still starts a new scan, as before, and
+     * raises E_DEPRECATED. The int 0 returns false without a notice (#523).
+     * TODO(#N): in 2.0 the '0' iterator returns false; drop this test */
+    public function testScanFinishedIteratorDeprecated()
+    {
+        $key = '{scanfindep}:' . uniqid();
+        $this->valkey_glide->set($key, 'v');
+        $this->assertEquals(0, $this->valkey_glide->getOption(ValkeyGlide::OPT_SCAN));
+
+        /* The first call scans from the start again; the rest of the loop never passes '0' */
+        $it = '0';
+        $seen = [];
+        $calls = 0;
+        [, $notices] = $this->callCollectingDeprecations(function () use ($key, &$it, &$seen, &$calls) {
+            do {
+                $page = $this->valkey_glide->scan($it, $key, 1000);
+                $this->assertIsArray($page);
+                $seen = array_merge($seen, $page);
+            } while ($it != '0' && ++$calls < 10000);
+        });
+        $this->assertLT(10000, $calls);
+        $this->assertEquals([$key], array_values(array_unique($seen)));
+        $this->assertEquals(1, count($notices));
+        $this->assertStringContains('SCAN_FINISHED_FALSE', $notices[0]);
+
+        /* A handler that throws for the notice stops the call before it sends anything */
+        set_error_handler(function (int $errno, string $errstr): bool {
+            throw new ErrorException($errstr, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $it = '0';
+            $this->assertThrows(ErrorException::class, function () use (&$it) {
+                $this->valkey_glide->scan($it);
+            });
+            $this->assertEquals('0', $it);
+        } finally {
+            restore_error_handler();
+        }
+
+        /* The int 0 is a finished scan without the option too, and raises nothing */
+        $it = 0;
+        error_clear_last();
+        [$page, $notices] = $this->callCollectingDeprecations(function () use (&$it) {
+            return $this->valkey_glide->scan($it);
+        });
+        $this->assertFalse($page);
+        $this->assertEquals([], $notices);
+        $this->assertNull(error_get_last());
+        $this->assertTrue($it === 0);
+
+        $this->checkScanNoticeHandlerChangesClient('scan', []);
+
+        $this->valkey_glide->del($key);
+    }
+
+    /* By default sScan(), hScan() and zScan() with the finished '0' iterator still start a new scan,
+     * as before, and raise E_DEPRECATED. The int 0 returns false without a notice (#523).
+     * TODO(#N): in 2.0 the '0' iterator returns false; drop this test */
+    public function testKeyedScanFinishedIteratorDeprecated()
+    {
+        $set = '{keyedscanfindep}s';
+        $hash = '{keyedscanfindep}h';
+        $zset = '{keyedscanfindep}z';
+        $this->valkey_glide->del($set, $hash, $zset);
+        $this->valkey_glide->sAdd($set, 'a', 'b', 'c');
+        $this->valkey_glide->hSet($hash, 'f1', 'v1');
+        $this->valkey_glide->zAdd($zset, 1, 'm1');
+
+        $expected = [
+            'sScan' => [$set, ['a', 'b', 'c']],
+            'hScan' => [$hash, ['f1' => 'v1']],
+            'zScan' => [$zset, ['m1' => 1.0]],
+        ];
+
+        foreach ($expected as $cmd => [$key, $members]) {
+            /* A small key fits in one page, which ends the new scan */
+            $it = '0';
+            [$page, $notices] = $this->callCollectingDeprecations(function () use ($cmd, $key, &$it) {
+                return $this->valkey_glide->$cmd($key, $it);
+            });
+            $this->assertIsArray($page);
+            if ($cmd === 'sScan') {
+                sort($page);
+            }
+            /* Weak: zScan() returns scores as strings */
+            $this->assertEqualsWeak($members, $page);
+            $this->assertEquals('0', $it);
+            $this->assertEquals(1, count($notices));
+            $this->assertStringContains('SCAN_FINISHED_FALSE', $notices[0]);
+
+            $it = 0;
+            error_clear_last();
+            [$page, $notices] = $this->callCollectingDeprecations(function () use ($cmd, $key, &$it) {
+                return $this->valkey_glide->$cmd($key, $it);
+            });
+            $this->assertFalse($page);
+            $this->assertEquals([], $notices);
+            $this->assertNull(error_get_last());
+            $this->assertTrue($it === 0);
+
+            $this->checkScanNoticeHandlerChangesClient($cmd, [$key]);
+        }
+
+        $this->valkey_glide->del($set, $hash, $zset);
+    }
+
+    /* With OPT_SCAN SCAN_FINISHED_FALSE, sScan(), hScan() and zScan() with a '0' iterator return
+     * false without an error and leave the iterator alone (#523) */
     public function testKeyedScanFinishedIteratorReturnsFalse()
     {
         $set = '{keyedscanfin}s';
@@ -9040,6 +9194,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->hSet($hash, 'f1', 'v1');
         $this->valkey_glide->hSet($hash, 'f2', 'v2');
         $this->valkey_glide->zAdd($zset, 1, 'm1', 2, 'm2');
+        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_FINISHED_FALSE));
 
         $expected = [
             'sScan' => [$set, ['a', 'b', 'c']],
@@ -9050,7 +9205,11 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         foreach ($expected as $cmd => [$key, $members]) {
             $this->valkey_glide->clearLastError();
             $it = '0';
-            $this->assertFalse($this->valkey_glide->$cmd($key, $it));
+            [$page, $notices] = $this->callCollectingDeprecations(function () use ($cmd, $key, &$it) {
+                return $this->valkey_glide->$cmd($key, $it);
+            });
+            $this->assertFalse($page);
+            $this->assertEquals([], $notices);
             $this->assertNull($this->valkey_glide->getLastError());
             $this->assertEquals('0', $it);
 
@@ -9157,7 +9316,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertFalse($this->valkey_glide->sScan($wrong, $it));
         $this->assertStringContains('WRONGTYPE', $this->valkey_glide->getLastError());
         $this->assertEquals('0', $it);
+        /* With SCAN_FINISHED_FALSE the next call returns false too */
+        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_FINISHED_FALSE));
         $this->assertFalse($this->valkey_glide->sScan($set, $it));
+        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_FINISHED_RESTART));
 
         /* A failed first page: a loop that tests the iterator against "0" makes one call */
         $it = null;
