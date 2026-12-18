@@ -6081,27 +6081,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
-     * The extension's C code raises E_DEPRECATED (php_error_docref); PHP code such as the Search
-     * builders can only raise the E_USER_* levels (trigger_error), so both are collected.
-     * TODO(#491): remove with the legacy hSetEx/hPSetEx tests.
-     */
-    private function callCollectingDeprecations(callable $fn): array
-    {
-        $messages = [];
-        set_error_handler(function ($errno, $errstr) use (&$messages) {
-            $messages[] = $errstr;
-            return true;
-        }, E_DEPRECATED | E_USER_DEPRECATED);
-        try {
-            $result = $fn();
-        } finally {
-            restore_error_handler();
-        }
-        return [$result, $messages];
-    }
-
-    /**
      * valkey-search 1.3 does not implement FT.ALIAS*: the ftAlias*() methods still
      * send them, and emit E_DEPRECATED on every call.
      * TODO(#512): remove with the ftAlias*() methods.
@@ -6139,7 +6118,9 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     /**
      * The notice is emitted before argument validation, so a call with invalid arguments still
-     * gets it. A call without a client throws before the handler runs, so it gets no notice.
+     * gets it. A call without a client returns false after the closed-client notice and this one;
+     * with OPT_THROW_ON_IO_ERROR it throws before the handler runs, so it gets no notice.
+     * TODO(#N): drop the default case in 2.0, when the call throws without the option.
      */
     public function testFtAliasDeprecationNoticeBeforeArgumentValidation()
     {
@@ -6155,9 +6136,17 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertCount(1, $msgs);
         $this->assertStringContains('This method is deprecated', $msgs[0]);
 
+        [$result, $msgs] = $this->callCollectingDeprecations(fn() => (new ValkeyGlide())->ftAliasList());
+        $this->assertFalse($result);
+        $this->assertCount(2, $msgs);
+        $this->assertStringContains('Client is not connected: calling a command on it is deprecated', $msgs[0]);
+        $this->assertStringContains('This method is deprecated', $msgs[1]);
+
         [$e, $msgs] = $this->callCollectingDeprecations(function () {
+            $client = new ValkeyGlide();
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
             try {
-                (new ValkeyGlide())->ftAliasList();
+                $client->ftAliasList();
                 return null;
             } catch (Throwable $e) {
                 return $e;

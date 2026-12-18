@@ -179,6 +179,7 @@ class AddressResolverTest extends ValkeyGlideBaseTest
             address_resolver: $resolver,
         );
         $this->assertConnected($client);
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
         /* The client's resolver closure holds the only references */
         unset($resolver, $sentinel);
         $state->client = $client;

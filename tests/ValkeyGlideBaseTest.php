@@ -186,6 +186,27 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         }
         return $this->fail("$what: no exception");
     }
+
+    /**
+     * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
+     * The extension's C code raises E_DEPRECATED (php_error_docref); PHP code such as the Search
+     * builders can only raise the E_USER_* levels (trigger_error), so both are collected.
+     */
+    protected function callCollectingDeprecations(callable $fn): array
+    {
+        $messages = [];
+        set_error_handler(function ($errno, $errstr) use (&$messages) {
+            $messages[] = $errstr;
+            return true;
+        }, E_DEPRECATED | E_USER_DEPRECATED);
+        try {
+            $result = $fn();
+        } finally {
+            restore_error_handler();
+        }
+        return [$result, $messages];
+    }
+
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);
