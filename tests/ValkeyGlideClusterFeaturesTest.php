@@ -635,6 +635,40 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testPersistentClientKeyIncludesDisableManagementConnections()
+    {
+        // A persistent client is only reused for the same setting; null and false send the same
+        // connection request, so they share one
+        $new_client = function ($disable) {
+            $params = [
+                'addresses'                      => $this->getClusterAddresses(),
+                'use_tls'                        => $this->getTLS(),
+                'credentials'                    => $this->getAuth(),
+                'persistent'                     => true,
+                'disable_management_connections' => $disable,
+            ];
+            if ($this->getTLS()) {
+                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            }
+            return new ValkeyGlideCluster(...$params);
+        };
+        // Releasing the object keeps its client for the next construction
+        $client_id = fn($disable) => $new_client($disable)->rawcommand('test', 'CLIENT', 'ID');
+
+        try {
+            $id = $client_id(true);
+            $this->assertEquals($id, $client_id(true));
+            $off = $client_id(null);
+            $this->assertNotEquals($id, $off);
+            $this->assertEquals($off, $client_id(false));
+            $this->assertEquals($off, $client_id(null));
+        } finally {
+            foreach ([true, null] as $disable) {
+                $new_client($disable)->close();
+            }
+        }
+    }
+
     /**
      * Regression test for issue #344. With periodic checks enabled (the default) the
      * client used to send a manual interval of 0 seconds, so the core ran topology
@@ -950,6 +984,272 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             foreach (glob("$log_file*") as $file) {
                 unlink($file);
             }
+        }
+    }
+
+    /**
+     * Builds a cluster client for the disable_management_connections tests.
+     */
+    private function newManagementConnectionsClient(array $extra): ValkeyGlideCluster
+    {
+        $params = [
+            'addresses'   => $this->getClusterAddresses(),
+            'use_tls'     => $this->getTLS(),
+            'credentials' => $this->getAuth(),
+        ] + $extra;
+        if ($this->getTLS()) {
+            $params['advanced_config'] = ($params['advanced_config'] ?? []) +
+                ['tls_config' => ['use_insecure_tls' => true]];
+        }
+        return new ValkeyGlideCluster(...$params);
+    }
+
+    /**
+     * Sends a command to every node.
+     *
+     * @return array<string, string> The reply of each node, keyed by its address
+     */
+    private function rawcommandAllNodes(ValkeyGlideCluster $client, string ...$args): array
+    {
+        $reply = $client->rawcommand('allNodes', ...$args);
+        $this->assertIsArray($reply);
+        if (!array_is_list($reply)) {
+            return $reply;
+        }
+        // rawcommand() returns a multi-node reply as a list of address, reply pairs
+        $by_node = [];
+        for ($i = 0; $i + 1 < count($reply); $i += 2) {
+            $by_node[$reply[$i]] = $reply[$i + 1];
+        }
+        return $by_node;
+    }
+
+    /**
+     * Parses CLIENT LIST output.
+     *
+     * @return array<int, array<string, string>> The fields of each connection, keyed by its ID
+     */
+    private function parseClientList(string $list): array
+    {
+        $connections = [];
+        foreach (preg_split('/\R/', trim($list)) as $line) {
+            $fields = [];
+            foreach (explode(' ', $line) as $field) {
+                [$k, $v] = array_pad(explode('=', $field, 2), 2, '');
+                $fields[$k] = $v;
+            }
+            if (isset($fields['id'])) {
+                $connections[(int) $fields['id']] = $fields;
+            }
+        }
+        return $connections;
+    }
+
+    /**
+     * Lists, on every node, the connections whose name is $name.
+     *
+     * @return array<string, array<int, array<string, string>>> The connections of each node,
+     *                                                           keyed by node address, then by ID
+     */
+    private function namedConnections(ValkeyGlideCluster $observer, string $name): array
+    {
+        $by_node = [];
+        foreach ($this->rawcommandAllNodes($observer, 'CLIENT', 'LIST') as $node => $list) {
+            $by_node[$node] = array_filter(
+                $this->parseClientList($list),
+                fn($fields) => ($fields['name'] ?? '') === $name
+            );
+        }
+        return $by_node;
+    }
+
+    /**
+     * Returns "node/id" for every management connection on every node.
+     *
+     * @return string[]
+     */
+    private function managementConnectionIds(ValkeyGlideCluster $observer): array
+    {
+        $ids = [];
+        foreach ($this->namedConnections($observer, 'glide_management_connection') as $node => $conns) {
+            foreach (array_keys($conns) as $id) {
+                $ids[] = "$node/$id";
+            }
+        }
+        sort($ids);
+        return $ids;
+    }
+
+    public function testDisableManagementConnectionsKeepsOneConnectionPerNode()
+    {
+        $observer = $this->newManagementConnectionsClient([
+            'periodic_checks' => ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        ]);
+
+        try {
+            $nodes = count($this->rawcommandAllNodes($observer, 'CLIENT', 'LIST'));
+            // null and false keep a management connection per node
+            foreach ([null, false, true] as $disable) {
+                // The management connections of the observer and of earlier clients can still be
+                // opening or closing: wait until two reads in a row agree
+                $baseline = $this->managementConnectionIds($observer);
+                $deadline = microtime(true) + 5;
+                do {
+                    usleep(200000);
+                    $previous = $baseline;
+                    $baseline = $this->managementConnectionIds($observer);
+                } while ($baseline !== $previous && microtime(true) < $deadline);
+
+                $name = 'dmc-' . uniqid();
+                $client = $this->newManagementConnectionsClient([
+                    'client_name'                    => $name,
+                    'disable_management_connections' => $disable,
+                ]);
+                try {
+                    $this->assertTrue($client->set("dmc_key_$name", 'v'));
+                    $this->assertEquals('v', $client->get("dmc_key_$name"));
+                    $this->assertEquals(1, $client->del("dmc_key_$name"));
+
+                    // The client's management connections can open after the constructor returns
+                    $expected = $disable ? 0 : $nodes;
+                    $deadline = microtime(true) + 3;
+                    do {
+                        $named = array_map('count', $this->namedConnections($observer, $name));
+                        $new = count(array_diff($this->managementConnectionIds($observer), $baseline));
+                        if ($new === $expected && array_sum($named) === $nodes) {
+                            break;
+                        }
+                        usleep(100000);
+                    } while (microtime(true) < $deadline);
+                    if ($disable) {
+                        // Give a management connection the time it would take to show up
+                        usleep(500000);
+                        $new = count(array_diff($this->managementConnectionIds($observer), $baseline));
+                    }
+
+                    // One user connection, named after the client, on every node
+                    $this->assertEquals(array_fill_keys(array_keys($named), 1), $named);
+                    $this->assertEquals($expected, $new);
+                } finally {
+                    $client->close();
+                }
+            }
+        } finally {
+            $observer->close();
+        }
+    }
+
+    public function testDisableManagementConnectionsSendsTopologyQueriesOnUserConnections()
+    {
+        // With the option on, periodic topology checks run on the client's own (named) connections,
+        // so CLIENT LIST shows CLUSTER SLOTS as the last command of some of them. With it off they
+        // run on the management connections, and the named connections never show it.
+        $observer = $this->newManagementConnectionsClient([
+            'periodic_checks' => ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        ]);
+
+        try {
+            foreach ([true, false] as $disable) {
+                $name = 'dmc-topology-' . uniqid();
+                $client = $this->newManagementConnectionsClient([
+                    'client_name'                    => $name,
+                    'periodic_checks'                => ['duration_in_sec' => 1],
+                    'disable_management_connections' => $disable,
+                ]);
+                try {
+                    $this->assertTrue($client->set("dmc_topology_$name", 'v'));
+                    $queried = 0;
+                    $deadline = microtime(true) + 4;
+                    do {
+                        usleep(200000);
+                        $queried = 0;
+                        foreach ($this->namedConnections($observer, $name) as $conns) {
+                            foreach ($conns as $fields) {
+                                $queried += ($fields['cmd'] ?? '') === 'cluster|slots' ? 1 : 0;
+                            }
+                        }
+                    } while (($disable ? $queried === 0 : true) && microtime(true) < $deadline);
+
+                    if ($disable) {
+                        $this->assertGT(0, $queried);
+                    } else {
+                        $this->assertEquals(0, $queried);
+                    }
+                    $this->assertEquals('v', $client->get("dmc_topology_$name"));
+                    $this->assertEquals(1, $client->del("dmc_topology_$name"));
+                } finally {
+                    $client->close();
+                }
+            }
+        } finally {
+            $observer->close();
+        }
+    }
+
+    public function testDisableManagementConnectionsWithBlockingCommand()
+    {
+        // A periodic check that picks the node a BLPOP blocks sends its CLUSTER SLOTS behind the
+        // BLPOP on the same connection; the query times out after the connection timeout, and the
+        // server runs it once the BLPOP returns. Each check queries random nodes, so the BLPOP is
+        // repeated until a query has queued behind it. The BLPOP must not be interrupted, and no
+        // connection of the client may be replaced.
+        $observer = $this->newManagementConnectionsClient([
+            'periodic_checks' => ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        ]);
+        $name = 'dmc-blocking-' . uniqid();
+        $client = $this->newManagementConnectionsClient([
+            'client_name'                    => $name,
+            'periodic_checks'                => ['duration_in_sec' => 1],
+            'disable_management_connections' => true,
+            'advanced_config'                => ['connection_timeout' => 250],
+        ]);
+        $key = "dmc_blocking_$name";
+        // The client's connection to the node that serves $key
+        $blocked_connection = function () use ($observer, $name, $key): array {
+            $conns = array_filter(
+                $this->parseClientList($observer->rawcommand($key, 'CLIENT', 'LIST')),
+                fn($fields) => ($fields['name'] ?? '') === $name
+            );
+            $this->assertEquals(1, count($conns));
+            return reset($conns) ?: [];
+        };
+        $ids = fn() => array_map('array_keys', $this->namedConnections($observer, $name));
+
+        try {
+            $ids_before = $ids();
+            $id_before = $blocked_connection()['id'] ?? null;
+            $queued = false;
+            for ($attempt = 0; $attempt < 10 && !$queued; $attempt++) {
+                $start = microtime(true);
+                $this->assertNull($client->blPop([$key], 2));
+                $this->assertGTE(1.9, microtime(true) - $start);
+                $queued = ($blocked_connection()['cmd'] ?? '') === 'cluster|slots';
+            }
+            $this->assertTrue($queued);
+            $this->assertEquals($id_before, $blocked_connection()['id'] ?? null);
+            $this->assertEquals($ids_before, $ids());
+
+            $this->assertEquals(1, $client->rPush($key, 'v'));
+            $this->assertEquals([$key, 'v'], $client->blPop([$key], 1));
+        } finally {
+            $client->close();
+            $observer->close();
+        }
+    }
+
+    public function testDisableManagementConnectionsRejectsNonBool()
+    {
+        foreach ([[], new stdClass()] as $value) {
+            $threw = false;
+            try {
+                new ValkeyGlideCluster(
+                    addresses: $this->getClusterAddresses(),
+                    disable_management_connections: $value
+                );
+            } catch (TypeError $e) {
+                $threw = str_contains($e->getMessage(), '$disable_management_connections');
+            }
+            $this->assertTrue($threw);
         }
     }
 

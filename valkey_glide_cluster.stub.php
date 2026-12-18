@@ -529,6 +529,25 @@ class ValkeyGlideCluster
      *                                          behaviour. When the core falls back to reconnecting to the
      *                                          initial nodes, requests fail fast whatever this setting is,
      *                                          and requests already buffered fail too.
+     * @param bool|null $disable_management_connections Keep one connection per node instead of two
+     *                                          (default: false). By default the core opens a user
+     *                                          connection and a separate management connection, which
+     *                                          carries only topology queries, to every node. When true,
+     *                                          it opens the user connection only and sends topology
+     *                                          queries (CLUSTER SLOTS for periodic checks and slot
+     *                                          refreshes) on it, each bounded by the connection timeout
+     *                                          ($advanced_config['connection_timeout'], or the
+     *                                          PHPRedis-style $timeout). A topology query waits behind a
+     *                                          blocking command (for example BLPOP) on the same node: a
+     *                                          periodic check or slot refresh that queries that node
+     *                                          waits up to the connection timeout while holding the
+     *                                          refresh lock, so a refresh triggered by MOVED can be
+     *                                          delayed, and only the other queried nodes' answers are
+     *                                          used (a periodic check on a 3-node cluster queries one
+     *                                          node, so that check finds no topology). Until the queued
+     *                                          query completes, later checks skip that node. Best
+     *                                          suited to clients that don't run blocking commands, or
+     *                                          that keep the connection timeout short.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
@@ -565,6 +584,7 @@ class ValkeyGlideCluster
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
         ?int $recovery_requests_queue_size = null,
+        ?bool $disable_management_connections = null,
     ) {
     }
 
