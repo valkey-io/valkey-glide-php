@@ -65,7 +65,6 @@ typedef struct pubsub_callback_info {
     bool             in_subscribe_mode;
     enum RequestType unsub_type;  // unsubscribe type of the running loop (in_subscribe_mode only)
     bool             client_closed;             // close() was called from the subscribe callback
-    bool             phpredis_order;            // pmessage args in PHPRedis order (psubscribe())
     uintptr_t        owner_thread;              // PHP thread whose request registered it (ZTS)
     struct pubsub_callback_info* next_removed;  // list used while freeing at request shutdown,
                                                 // or of entries detached by close()
@@ -111,13 +110,9 @@ void cond_destroy(cond_t* c);
 // Pubsub management functions
 void init_pubsub_callbacks(void);
 void cleanup_callback_info(pubsub_callback_info* info);
-// phpredis_order: call pmessage callbacks as ($client, $pattern, $channel, $message)
-void                  php_register_pubsub_callback(uintptr_t client_ptr,
-                                                   zval*     callback,
-                                                   zval*     client_obj,
-                                                   bool      phpredis_order);
-void                  php_unregister_pubsub_callback(uintptr_t client_ptr);
-void                  php_release_pubsub_callback(uintptr_t client_ptr);
+void php_register_pubsub_callback(uintptr_t client_ptr, zval* callback, zval* client_obj);
+void php_unregister_pubsub_callback(uintptr_t client_ptr);
+void php_release_pubsub_callback(uintptr_t client_ptr);
 struct CommandResult* pubsub_command(const void*          connection,
                                      enum RequestType     command_type,
                                      unsigned long        arg_count,

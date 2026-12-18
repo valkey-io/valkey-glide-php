@@ -1009,9 +1009,6 @@ static inline bool valkey_glide_set_compression(zval* value) {
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 valkey_glide->throw_on_io_error = zend_is_true(value);        \
                 RETURN_TRUE;                                                  \
-            case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
-                valkey_glide->psubscribe_phpredis = zend_is_true(value);      \
-                RETURN_TRUE;                                                  \
             case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
                 valkey_glide->report_serializer = zend_is_true(value);        \
                 RETURN_TRUE;                                                  \
@@ -1096,8 +1093,6 @@ static inline void valkey_glide_get_option_1(const valkey_glide_object* valkey_g
                 RETURN_LONG(VALKEY_GLIDE_COMPRESSION_NONE);                   \
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 RETURN_BOOL(valkey_glide->throw_on_io_error);                 \
-            case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
-                RETURN_BOOL(valkey_glide->psubscribe_phpredis);               \
             case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
                 RETURN_BOOL(valkey_glide->report_serializer);                 \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER: {                           \
