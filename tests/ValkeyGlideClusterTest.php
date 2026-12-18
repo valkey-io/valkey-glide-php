@@ -1923,6 +1923,18 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertFalse($result[0]);
     }
 
+    public function testScriptReturnsFalseOnFailure()
+    {
+        $this->assertFalse($this->valkey_glide->script('{k}', 'LOAD', 'return ('));
+        $this->assertFalse($this->valkey_glide->script('{k}', 'NOSUCHOP'));
+        $this->assertFalse($this->valkey_glide->script('{k}', 'LOAD'));
+        $this->assertFalse($this->valkey_glide->script('{k}', 'EXISTS'));
+        $this->assertFalse($this->valkey_glide->script('{k}'));
+
+        /* The client still works */
+        $this->assertEquals(sha1('return 1'), $this->valkey_glide->script('{k}', 'LOAD', 'return 1'));
+    }
+
     public function testEvalSHA()
     {
         if (version_compare($this->version, '2.5.0') < 0) {
@@ -2040,7 +2052,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         // Test non-existent script
         $nonExistentHash = str_repeat('0', 40);
         $result = $this->valkey_glide->scriptShow($nonExistentHash);
-        $this->assertNull($result);
+        $this->assertFalse($result);
     }
 
     public function testScriptKillThrowsException()

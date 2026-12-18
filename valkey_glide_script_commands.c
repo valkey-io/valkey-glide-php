@@ -18,17 +18,6 @@
         }                                                                  \
     } while (0)
 
-#define VALIDATE_SCRIPT_RESULT_OR_RETURN_NULL(valkey_glide, result)        \
-    do {                                                                   \
-        if (!(result) || (result)->command_error || !(result)->response) { \
-            valkey_glide_record_command_error(valkey_glide, result);       \
-            if (result) {                                                  \
-                free_command_result(result);                               \
-            }                                                              \
-            RETURN_NULL();                                                 \
-        }                                                                  \
-    } while (0)
-
 #define VALIDATE_SCRIPT_RESULT_NO_RESPONSE_OR_RETURN_FALSE(valkey_glide, result) \
     do {                                                                         \
         if (!(result) || (result)->command_error) {                              \
@@ -402,7 +391,7 @@ void execute_script_show_command(
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
 
     if (!valkey_glide->glide_client) {
-        RETURN_NULL();
+        RETURN_FALSE;
     }
 
     uintptr_t     cmd_args[1]     = {(uintptr_t) sha1};
@@ -411,7 +400,7 @@ void execute_script_show_command(
     CommandResult* result =
         execute_command(valkey_glide->glide_client, ScriptShow, 1, cmd_args, cmd_args_len);
 
-    VALIDATE_SCRIPT_RESULT_OR_RETURN_NULL(valkey_glide, result);
+    VALIDATE_SCRIPT_RESULT_OR_RETURN_FALSE(valkey_glide, result);
 
     command_response_to_zval(result->response, return_value, 0, false);
     free_command_result(result);
