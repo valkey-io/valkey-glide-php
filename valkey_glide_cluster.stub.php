@@ -280,10 +280,12 @@ class ValkeyGlideCluster
     public const SCAN_NOPREFIX = UNKNOWN;
 
     /**
-     * OPT_SCAN value (GLIDE only, not in PHPRedis): scan(), sScan(), hScan()
-     * and zScan() return false for the finished "0" iterator and leave it
+     * OPT_SCAN value (GLIDE only, not in PHPRedis): sScan(), hScan() and
+     * zScan() return false for the finished "0" iterator and leave it
      * unchanged, as PHPRedis does, so a loop that stops on false ends after
-     * the last page. Pass null to start a new scan.
+     * the last page. Pass null to start a new scan. It does not apply to
+     * scan(), which takes a ClusterScanCursor: stop when
+     * ClusterScanCursor::isFinished() returns true.
      *
      * TODO(#572): in 2.0 this is the only behaviour and the constant is removed.
      *
@@ -294,8 +296,9 @@ class ValkeyGlideCluster
     public const SCAN_FINISHED_FALSE = UNKNOWN;
 
     /**
-     * OPT_SCAN value (GLIDE only, the default): a finished "0" iterator starts
-     * a new scan and raises E_DEPRECATED. Its value is 8, so it is not one of
+     * OPT_SCAN value (GLIDE only, the default): for sScan(), hScan() and
+     * zScan(), a finished "0" iterator starts a new scan and raises
+     * E_DEPRECATED. Its value is 8, so it is not one of
      * the bitmasks getOption() returns.
      *
      * TODO(#572): removed in 2.0, where a finished "0" iterator returns false.
