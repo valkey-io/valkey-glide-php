@@ -560,4 +560,47 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         $this->assertTrue($reconnected);
         $client->close();
     }
+
+    /**
+     * close() drops the resolver callable after the client handle: a destructor that runs then
+     * and calls the client sees it closed.
+     */
+    public function testCommandFromResolverDestructorDuringCloseThrowsClosed()
+    {
+        $this->skipIfTlsEnabled();
+
+        $primaryAddress = $this->getReachableClusterAddress();
+        $realHost = $primaryAddress['host'];
+        $realPort = $primaryAddress['port'];
+        $state = new stdClass();
+        $state->client = null;
+        $state->message = null;
+        $sentinel = new class ($state) {
+            public function __construct(private stdClass $state)
+            {
+            }
+
+            public function __destruct()
+            {
+                try {
+                    $this->state->client->get('x');
+                } catch (ValkeyGlideException $e) {
+                    $this->state->message = $e->getMessage();
+                }
+            }
+        };
+        $resolver = function (string $host, int $port) use ($realHost, $realPort, $sentinel): array {
+            return ['host' => $realHost, 'port' => $realPort];
+        };
+
+        $client = $this->newClusterClient([$primaryAddress], $resolver);
+        $this->assertTrue($client->ping('allPrimaries'));
+        /* The client's resolver closure holds the only references */
+        unset($resolver, $sentinel);
+        $state->client = $client;
+
+        $client->close();
+        $state->client = null;
+        $this->assertEquals('Client is closed', $state->message);
+    }
 }
