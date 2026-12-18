@@ -85,12 +85,13 @@ try {
     $addresses = [['host' => $host, 'port' => $port]];
     $name = 'close-other-' . uniqid();
 
+    $config = ['connection_timeout' => 2000];
     $subscriber = new ValkeyGlide();
-    $subscriber->connect(addresses: $addresses);
+    $subscriber->connect(addresses: $addresses, advanced_config: $config);
     $other = new ValkeyGlide();
-    $other->connect(addresses: $addresses, client_name: $name);
+    $other->connect(addresses: $addresses, client_name: $name, advanced_config: $config);
     $admin = new ValkeyGlide();
-    $admin->connect(addresses: $addresses);
+    $admin->connect(addresses: $addresses, advanced_config: $config);
     file_put_contents($sync_file, 'ready');
 
     // The server may take a moment to drop a connection, but not until subscribe() returns

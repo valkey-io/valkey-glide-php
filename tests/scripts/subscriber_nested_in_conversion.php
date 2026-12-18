@@ -83,10 +83,11 @@ $error_file = $result_file . '.error';
 
 try {
     $addresses = [['host' => $host, 'port' => $port]];
+    $config = ['connection_timeout' => 2000];
     $outer = new ValkeyGlide();
-    $outer->connect(addresses: $addresses);
+    $outer->connect(addresses: $addresses, advanced_config: $config);
     $inner = new ValkeyGlide();
-    $inner->connect(addresses: $addresses);
+    $inner->connect(addresses: $addresses, advanced_config: $config);
 
     // Converting the key subscribes another client; its callback closes the outer client
     $key = new class ($inner, $outer, $channel, $sync_file) {

@@ -473,6 +473,9 @@ struct CommandResult* pubsub_command(const void*          connection,
                                      const unsigned long* args_len) {
     valkey_glide_prefixed_args_t prefixed;
     struct CommandResult*        result;
+    if (valkey_glide_client_blocked(connection)) {
+        return NULL;
+    }
     if (valkey_glide_prefix_client_args(
             connection, command_type, arg_count, args, args_len, &prefixed)) {
         result = command(
@@ -498,9 +501,8 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
 
     info->unsub_type        = unsub_type;
     info->in_subscribe_mode = true;
-    /* Callbacks run user code for as long as the subscription: release this call's pin, so a
-     * client they close is closed at once. Pins of outer calls stay. */
-    valkey_glide_client_unpin((const void*) connection);
+    /* A client the callbacks close is closed at once, unless an outer call holds it */
+    valkey_glide_call_suspend((const void*) connection, true);
 
     while (info->is_active && zend_hash_num_elements(info->subscribed_channels) > 0) {
         pubsub_message* msg = NULL;
@@ -599,7 +601,7 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
         }
     }
 
-    valkey_glide_client_pin((const void*) connection);
+    valkey_glide_call_suspend((const void*) connection, false);
     // Drops not reported yet because of the once-per-second limit
     mutex_lock(&info->queue_mutex);
     size_t dropped       = info->dropped_count;
@@ -875,7 +877,6 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
     }
 
     /* TODO(#573): in 2.0 the PHPRedis order is the only one; drop the option and this notice */
-    const void*          started = connection;
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, ZEND_THIS);
     bool phpredis_order = valkey_glide->psubscribe_phpredis;
@@ -893,6 +894,7 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
         /* The error handler may have closed the client, or closed it and connected again:
          * take the client the object has now, and check it again as the method did */
         connection = valkey_glide->glide_client;
+        valkey_glide_call_adopt(valkey_glide);
         if (!connection) {
             zend_throw_exception(get_valkey_glide_exception_ce(), "Client not connected", 0);
             RETURN_FALSE;
@@ -910,11 +912,6 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
     }
 
     php_register_pubsub_callback((uintptr_t) connection, callback, ZEND_THIS, phpredis_order);
-    /* The wrapper pinned the client the method started with, not one the handler connected */
-    bool pinned = connection != started;
-    if (pinned) {
-        valkey_glide_client_pin(connection);
-    }
     execute_subscribe_command(connection,
                               patterns,
                               timeout_ms,
@@ -923,9 +920,6 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               "psubscribe",
                               "PSubscribe command failed",
                               return_value);
-    if (pinned) {
-        valkey_glide_client_unpin(connection);
-    }
 }
 
 // SSubscribe implementation (sharded channels, cluster mode only)

@@ -130,16 +130,23 @@ void close_glide_client(const void* glide_client);
 void valkey_glide_close_client(valkey_glide_object* valkey_glide);
 
 /* Close the core clients that valkey_glide_close_client() deferred because a
- * resolver callable or a method was running. Does nothing while a callable still runs, and keeps
- * the clients that are still pinned. */
+ * resolver callable was running or a call holds them. Does nothing while a callable runs; skips
+ * clients that are still held. */
 void valkey_glide_run_deferred_closes(void);
 
-/* The method wrapper pins the client of each running method, so it is closed after the method
- * returns (see close_glide_client()). */
-bool valkey_glide_client_pinned(const void* glide_client);
-void valkey_glide_client_pin(const void* glide_client);
-void valkey_glide_client_unpin(const void* glide_client);
-void valkey_glide_clients_unpin_all(void);
+/* Running method calls, tracked by the method wrapper. A call's client stays open until the call
+ * returns, and its commands are refused once its object no longer holds that client (pop() returns
+ * whether one was). adopt() moves an object's innermost call to its current client; suspend() lets
+ * a subscribe() callback loop release its call's hold. */
+uint32_t valkey_glide_call_push(valkey_glide_object* valkey_glide, const void* glide_client);
+bool     valkey_glide_call_pop(uint32_t index);
+void     valkey_glide_call_adopt(valkey_glide_object* valkey_glide);
+void     valkey_glide_call_suspend(const void* glide_client, bool suspended);
+bool     valkey_glide_client_pinned(const void* glide_client);
+bool     valkey_glide_client_blocked(const void* glide_client);
+void     valkey_glide_calls_reset(void);
+/* Release cache_id (emalloc'd, taken over) once glide_client is no longer held */
+void valkey_glide_defer_cache_release(const void* glide_client, char* cache_id);
 
 /* Exception message for a client used after fork() */
 #define VALKEY_GLIDE_FORK_ERROR "Cannot use a client created before fork() in the child process"

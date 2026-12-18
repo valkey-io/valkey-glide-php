@@ -920,8 +920,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * A channel whose conversion closes the client: the subscribe commands return false, the
-     * others finish, and the client is closed afterwards.
+     * A channel whose conversion closes the client: the call sends nothing, fails as on a closed
+     * client, and the client is closed afterwards.
      */
     public function testPubSubChannelConversionClosesClient()
     {
@@ -948,7 +948,10 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         foreach ($calls as $name => $call) {
             $client = $this->newInstance();
             $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
-            @$call($client);
+            try {
+                @$call($client);
+            } catch (ValkeyGlideException $e) {
+            }
             $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
         }
     }
@@ -962,9 +965,11 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         if ($this->getTLS() || $this->getAuth()) {
             $this->markTestSkipped('The subscriber script connects without TLS or auth');
         }
+        /* The script polls up to 2 s for each connection to go */
         [$result, $error, $exit_code] = $this->runCallbackSubscriber(
             'subscriber_close_at_once_in_callback.php',
-            'test_close_at_once_cb_' . uniqid()
+            'test_close_at_once_cb_' . uniqid(),
+            10
         );
         $this->assertNull($error);
         $this->assertEquals('closed at once', $result);
@@ -973,7 +978,7 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
 
     /**
      * psubscribe() whose deprecation handler closes and reconnects the client, and a pattern that
-     * then closes the new client: the call returns false and the client is closed afterwards.
+     * then closes the new client: the call fails without crashing and the client is closed.
      */
     public function testPubSubPsubscribeClientReplacedInNotice()
     {
@@ -996,14 +1001,21 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         $port = $this->getPort();
         set_error_handler(function () use ($client, $host, $port) {
             $client->close();
-            $client->connect(addresses: [['host' => $host, 'port' => $port]]);
+            $client->connect(
+                addresses: [['host' => $host, 'port' => $port]],
+                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
+            );
             return true;
         }, E_DEPRECATED);
+        $thrown = null;
         try {
-            $this->assertFalse($client->psubscribe([$pattern], fn () => null));
+            $client->psubscribe([$pattern], fn () => null);
+        } catch (ValkeyGlideException $e) {
+            $thrown = $e;
         } finally {
             restore_error_handler();
         }
+        $this->assertNotNull($thrown);
         $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
         $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
     }
@@ -1464,7 +1476,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     {
         $result = $this->psubscribeWithReconnectingHandler('plain');
         $this->assertEquals(
-            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'discarded' => 0],
+            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'first_closed' => true,
+                'discarded' => 0],
             $result
         );
     }
@@ -1475,7 +1488,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     {
         $result = $this->psubscribeWithReconnectingHandler('persistent');
         $this->assertEquals(
-            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'discarded' => 1],
+            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'first_closed' => true,
+                'discarded' => 1],
             $result
         );
     }

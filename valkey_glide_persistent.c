@@ -307,18 +307,22 @@ void valkey_glide_client_cache_attach(valkey_glide_object*                      
     }
 }
 
+void valkey_glide_cache_release_id(const char* cache_id) {
+    if (!request_cache_uses) {
+        return;
+    }
+    size_t       cache_id_len = strlen(cache_id);
+    cache_use_t* use          = zend_hash_str_find_ptr(request_cache_uses, cache_id, cache_id_len);
+    if (use && --use->users <= 0) {
+        zend_hash_str_del(request_cache_uses, cache_id, cache_id_len);
+    }
+}
+
 static void cache_release(valkey_glide_object* valkey_glide) {
     if (!valkey_glide->cache_id) {
         return;
     }
-    size_t       cache_id_len = strlen(valkey_glide->cache_id);
-    cache_use_t* use =
-        request_cache_uses
-            ? zend_hash_str_find_ptr(request_cache_uses, valkey_glide->cache_id, cache_id_len)
-            : NULL;
-    if (use && --use->users <= 0) {
-        zend_hash_str_del(request_cache_uses, valkey_glide->cache_id, cache_id_len);
-    }
+    valkey_glide_cache_release_id(valkey_glide->cache_id);
     efree(valkey_glide->cache_id);
     valkey_glide->cache_id = NULL;
 }
@@ -626,15 +630,20 @@ static void persistent_release(valkey_glide_object* valkey_glide, bool closing) 
 }
 
 void valkey_glide_release_client(valkey_glide_object* valkey_glide, bool closing) {
+    bool pinned = valkey_glide_client_pinned(valkey_glide->glide_client);
+    if (pinned && valkey_glide->cache_id) {
+        /* The core keeps the cache while the held client lives */
+        valkey_glide_defer_cache_release(valkey_glide->glide_client, valkey_glide->cache_id);
+        valkey_glide->cache_id = NULL;
+    }
     cache_release(valkey_glide);
     if (!valkey_glide->glide_client) {
         return;
     }
 
     /* The object no longer answers for the handle; a kept client is tracked
-     * again by the object that reuses it. A pinned client stays tracked until it is closed, so
-     * the running method's prefix and errors still reach the object */
-    if (!valkey_glide_client_pinned(valkey_glide->glide_client)) {
+     * again by the object that reuses it. A held client stays tracked until its call returns */
+    if (!pinned) {
         valkey_glide_prefix_untrack_client(valkey_glide->glide_client);
     }
 

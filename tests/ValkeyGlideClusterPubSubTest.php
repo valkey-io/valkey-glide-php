@@ -118,8 +118,8 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
     }
 
     /**
-     * A channel whose conversion closes the client: the subscribe commands return false, the
-     * others finish, and the client is closed afterwards.
+     * A channel whose conversion closes the client: the call sends nothing, fails as on a closed
+     * client, and the client is closed afterwards.
      */
     public function testPubSubChannelConversionClosesClient()
     {
@@ -149,7 +149,10 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         foreach ($calls as $name => $call) {
             $client = $this->newInstance();
             $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
-            @$call($client);
+            try {
+                @$call($client);
+            } catch (ValkeyGlideException $e) {
+            }
             $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping('{cc}'));
         }
     }

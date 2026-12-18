@@ -74,8 +74,9 @@
 
 /* psubscribe() with an E_DEPRECATED handler that closes the client and connects again: 'plain'
  * connects with connect() and sets OPT_PSUBSCRIBE_PHPREDIS_ORDER, 'persistent' uses pconnect().
- * The result file gets the callback's arguments after $client, the number of order notices and,
- * for 'persistent', persistent_clients_discarded_state before and after the object goes away. */
+ * The result file gets the callback's arguments after $client, the number of order notices,
+ * whether the first connection was gone while the subscription ran and, for 'persistent',
+ * persistent_clients_discarded_state before and after the object goes away. */
 $host = $argv[1];
 $port = (int)$argv[2];
 $pattern = $argv[3];
@@ -86,12 +87,15 @@ $error_file = $result_file . '.error';
 $addresses = [['host' => $host, 'port' => $port]];
 $persistent_id = 'test_psub_re_' . getmypid();
 
+$first_name = 'test_psub_re_first_' . getmypid();
 try {
+    $admin = new ValkeyGlide();
+    $admin->connect(addresses: $addresses, advanced_config: ['connection_timeout' => 2000]);
     $client = new ValkeyGlide();
     if ($mode === 'persistent') {
-        $client->pconnect(addresses: $addresses, persistent_id: $persistent_id);
+        $client->pconnect(addresses: $addresses, persistent_id: $persistent_id, client_name: $first_name);
     } else {
-        $client->connect(addresses: $addresses);
+        $client->connect(addresses: $addresses, client_name: $first_name);
     }
     $discarded_before = $client->getStatistics()['persistent_clients_discarded_state'];
 
@@ -114,8 +118,16 @@ try {
     file_put_contents($sync_file, '1');
 
     $received = null;
-    $client->psubscribe([$pattern], function ($client, ...$args) use (&$received) {
+    $first_closed = false;
+    $client->psubscribe([$pattern], function ($client, ...$args) use (&$received, &$first_closed, $admin, $first_name) {
         $received = $args;
+        /* The server may take a moment to drop the connection */
+        for ($i = 0; $i < 40 && !$first_closed; $i++) {
+            $first_closed = !str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$first_name ");
+            if (!$first_closed) {
+                usleep(50000);
+            }
+        }
         $client->punsubscribe();
     });
     restore_error_handler();
@@ -131,6 +143,7 @@ try {
     file_put_contents($result_file . '.tmp', json_encode([
         'received' => $received,
         'notices' => $notices,
+        'first_closed' => $first_closed,
         'discarded' => $discarded_after - $discarded_before,
     ]));
     rename($result_file . '.tmp', $result_file);
