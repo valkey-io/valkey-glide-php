@@ -632,6 +632,49 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
     }
 }
 
+// Convert channel or pattern arguments to strings the caller owns, without
+// changing the caller's array. The conversion can run user code (__toString(),
+// an error handler) that throws: NULL then, with nothing left to free
+zend_string** pubsub_strings_from_array(HashTable* items_ht, uint32_t* count) {
+    uint32_t      n       = zend_hash_num_elements(items_ht);
+    zend_string** strings = safe_emalloc(n, sizeof(zend_string*), 0);
+    uint32_t      i       = 0;
+    zval*         item_zv;
+    ZEND_HASH_FOREACH_VAL(items_ht, item_zv) {
+        zend_string* str = zval_try_get_string(item_zv);
+        if (!str) {
+            while (i > 0) {
+                zend_string_release(strings[--i]);
+            }
+            efree(strings);
+            return NULL;
+        }
+        strings[i++] = str;
+    }
+    ZEND_HASH_FOREACH_END();
+    *count = i;
+    return strings;
+}
+
+void pubsub_strings_free(zend_string** strings, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        zend_string_release(strings[i]);
+    }
+    efree(strings);
+}
+
+// The client handle as the object has it now. User code run since the method
+// read it (__toString(), an error handler, an autoloader) may have closed the
+// client: throw then, as the methods do for a client that is not connected
+const void* pubsub_current_client(zval* client_obj) {
+    valkey_glide_object* valkey_glide =
+        VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, client_obj);
+    if (!valkey_glide->glide_client) {
+        zend_throw_exception(get_valkey_glide_exception_ce(), "Client not connected", 0);
+    }
+    return valkey_glide->glide_client;
+}
+
 // Helper: Execute subscribe command
 static int execute_subscribe_command(const void*      connection,
                                      zval*            items_array,
@@ -640,23 +683,46 @@ static int execute_subscribe_command(const void*      connection,
                                      enum RequestType unsubscribe_type,
                                      const char*      command_name,
                                      const char*      error_prefix,
-                                     zval*            return_value) {
-    HashTable* items_ht   = Z_ARRVAL_P(items_array);
-    uint32_t   item_count = zend_hash_num_elements(items_ht);
+                                     zval*            return_value,
+                                     zval*            client_obj) {
+    char client_key[32];
+    snprintf(client_key, sizeof(client_key), "%lu", (unsigned long) connection);
+
+    uint32_t      item_count = 0;
+    zend_string** items      = pubsub_strings_from_array(Z_ARRVAL_P(items_array), &item_count);
+
+    // The callback is registered under this client, and the conversion may have
+    // closed it (close() drops the entry) or replaced it: then do not use it. An
+    // entry this call did not register (another thread's) is left alone
+    pubsub_callback_info* info = find_pubsub_callback(client_key);
+    bool                  ours = info && info->owner_thread == current_thread_id() &&
+                Z_OBJ(info->client_obj) == Z_OBJ_P(client_obj);
+    if (!items || !ours || pubsub_current_client(client_obj) != connection) {
+        if (items && !EG(exception)) {
+            zend_throw_exception(get_valkey_glide_exception_ce(), "Client not connected", 0);
+        }
+        if (items) {
+            pubsub_strings_free(items, item_count);
+        }
+        if (ours) {
+            php_unregister_pubsub_callback((uintptr_t) connection);
+        }
+        ZVAL_FALSE(return_value);
+        return 0;
+    }
+    // User code may also have closed the client and connected again at the same
+    // address, which resets a persistent client's mark: set it again
+    valkey_glide_mark_connection_state_changed(
+        VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, client_obj));
 
     uint32_t       total_args = item_count + 1;
     uintptr_t*     args       = emalloc(total_args * sizeof(uintptr_t));
     unsigned long* args_len   = emalloc(total_args * sizeof(unsigned long));
 
-    uint32_t i = 0;
-    zval*    item_zv;
-    ZEND_HASH_FOREACH_VAL(items_ht, item_zv) {
-        convert_to_string(item_zv);
-        args[i]     = (uintptr_t) Z_STRVAL_P(item_zv);
-        args_len[i] = Z_STRLEN_P(item_zv);
-        i++;
+    for (uint32_t i = 0; i < item_count; i++) {
+        args[i]     = (uintptr_t) ZSTR_VAL(items[i]);
+        args_len[i] = ZSTR_LEN(items[i]);
     }
-    ZEND_HASH_FOREACH_END();
 
     char timeout_str[32];
     int  timeout_len = snprintf(timeout_str, sizeof(timeout_str), "%lld", (long long) timeout_ms);
@@ -679,29 +745,27 @@ static int execute_subscribe_command(const void*      connection,
         zend_throw_exception(get_valkey_glide_exception_ce(), error_msg, 0);
         if (result)
             free_command_result(result);
+        pubsub_strings_free(items, item_count);
         ZVAL_FALSE(return_value);
         return 0;
     }
     free_command_result(result);
 
-    char client_key[32];
-    snprintf(client_key, sizeof(client_key), "%lu", (unsigned long) connection);
-    pubsub_callback_info* info = find_pubsub_callback(client_key);
+    info = find_pubsub_callback(client_key);
     if (!info) {
         VALKEY_LOG_ERROR(command_name, "Failed to find pubsub callback after command execution");
+        pubsub_strings_free(items, item_count);
         ZVAL_FALSE(return_value);
         return 0;
     }
 
     // Add channels to subscribed set
-    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(items_array), item_zv) {
-        convert_to_string(item_zv);
+    for (uint32_t i = 0; i < item_count; i++) {
         zval dummy;
         ZVAL_TRUE(&dummy);
-        zend_hash_str_add(
-            info->subscribed_channels, Z_STRVAL_P(item_zv), Z_STRLEN_P(item_zv), &dummy);
+        zend_hash_add(info->subscribed_channels, items[i], &dummy);
     }
-    ZEND_HASH_FOREACH_END();
+    pubsub_strings_free(items, item_count);
 
     subscribe_blocking_loop((uintptr_t) connection, unsubscribe_type);
     if (EG(exception)) {
@@ -728,27 +792,31 @@ static pubsub_callback_info* find_unsubscribe_target(const void*      connection
 }
 
 // Helper: Execute unsubscribe command
-static void execute_unsubscribe_command(const void*      connection,
+static bool execute_unsubscribe_command(const void*      connection,
+                                        zval*            client_obj,
                                         zval*            items_array,
                                         enum RequestType unsubscribe_type,
                                         const char*      command_name) {
     if (items_array) {
-        HashTable* items_ht   = Z_ARRVAL_P(items_array);
-        uint32_t   item_count = zend_hash_num_elements(items_ht);
+        uint32_t      item_count = 0;
+        zend_string** items      = pubsub_strings_from_array(Z_ARRVAL_P(items_array), &item_count);
+        if (!items) {
+            return false;
+        }
+        connection = pubsub_current_client(client_obj);
+        if (!connection) {
+            pubsub_strings_free(items, item_count);
+            return false;
+        }
 
         uint32_t       total_args = item_count + 1;
         uintptr_t*     args       = emalloc(total_args * sizeof(uintptr_t));
         unsigned long* args_len   = emalloc(total_args * sizeof(unsigned long));
 
-        uint32_t i = 0;
-        zval*    item_zv;
-        ZEND_HASH_FOREACH_VAL(items_ht, item_zv) {
-            convert_to_string(item_zv);
-            args[i]     = (uintptr_t) Z_STRVAL_P(item_zv);
-            args_len[i] = Z_STRLEN_P(item_zv);
-            i++;
+        for (uint32_t i = 0; i < item_count; i++) {
+            args[i]     = (uintptr_t) ZSTR_VAL(items[i]);
+            args_len[i] = ZSTR_LEN(items[i]);
         }
-        ZEND_HASH_FOREACH_END();
 
         args[item_count]     = (uintptr_t) "0";
         args_len[item_count] = 1;
@@ -770,12 +838,9 @@ static void execute_unsubscribe_command(const void*      connection,
         pubsub_callback_info* info = find_unsubscribe_target(connection, unsubscribe_type);
         if (info) {
             // Remove channels from subscribed set
-            ZEND_HASH_FOREACH_VAL(items_ht, item_zv) {
-                convert_to_string(item_zv);
-                zend_hash_str_del(
-                    info->subscribed_channels, Z_STRVAL_P(item_zv), Z_STRLEN_P(item_zv));
+            for (uint32_t i = 0; i < item_count; i++) {
+                zend_hash_del(info->subscribed_channels, items[i]);
             }
-            ZEND_HASH_FOREACH_END();
 
             if (zend_hash_num_elements(info->subscribed_channels) == 0) {
                 mutex_lock(&info->queue_mutex);
@@ -784,6 +849,7 @@ static void execute_unsubscribe_command(const void*      connection,
                 mutex_unlock(&info->queue_mutex);
             }
         }
+        pubsub_strings_free(items, item_count);
     } else {
         uintptr_t     args[1]     = {(uintptr_t) "0"};
         unsigned long args_len[1] = {1};
@@ -807,6 +873,7 @@ static void execute_unsubscribe_command(const void*      connection,
             mutex_unlock(&info->queue_mutex);
         }
     }
+    return true;
 }
 
 // Subscribe implementation
@@ -842,7 +909,8 @@ void valkey_glide_subscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conne
                               REQUEST_TYPE_UNSUBSCRIBE,
                               "subscribe",
                               "Subscribe command failed",
-                              return_value);
+                              return_value,
+                              ZEND_THIS);
 }
 
 // PSubscribe implementation
@@ -913,7 +981,8 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               REQUEST_TYPE_PUNSUBSCRIBE,
                               "psubscribe",
                               "PSubscribe command failed",
-                              return_value);
+                              return_value,
+                              ZEND_THIS);
 }
 
 // SSubscribe implementation (sharded channels, cluster mode only)
@@ -950,7 +1019,8 @@ void valkey_glide_ssubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               REQUEST_TYPE_SUNSUBSCRIBE,
                               "ssubscribe",
                               "SSubscribe command failed",
-                              return_value);
+                              return_value,
+                              ZEND_THIS);
 }
 
 // Unsubscribe implementation
@@ -962,7 +1032,10 @@ void valkey_glide_unsubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* con
     Z_PARAM_ARRAY_OR_NULL(channels)
     ZEND_PARSE_PARAMETERS_END();
 
-    execute_unsubscribe_command(connection, channels, REQUEST_TYPE_UNSUBSCRIBE, "unsubscribe");
+    if (!execute_unsubscribe_command(
+            connection, ZEND_THIS, channels, REQUEST_TYPE_UNSUBSCRIBE, "unsubscribe")) {
+        RETURN_FALSE;
+    }
 
     RETVAL_TRUE;
 }
@@ -976,7 +1049,10 @@ void valkey_glide_punsubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* co
     Z_PARAM_ARRAY_OR_NULL(patterns)
     ZEND_PARSE_PARAMETERS_END();
 
-    execute_unsubscribe_command(connection, patterns, REQUEST_TYPE_PUNSUBSCRIBE, "punsubscribe");
+    if (!execute_unsubscribe_command(
+            connection, ZEND_THIS, patterns, REQUEST_TYPE_PUNSUBSCRIBE, "punsubscribe")) {
+        RETURN_FALSE;
+    }
 
     RETVAL_TRUE;
 }
@@ -990,7 +1066,10 @@ void valkey_glide_sunsubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* co
     Z_PARAM_ARRAY_OR_NULL(channels)
     ZEND_PARSE_PARAMETERS_END();
 
-    execute_unsubscribe_command(connection, channels, REQUEST_TYPE_SUNSUBSCRIBE, "sunsubscribe");
+    if (!execute_unsubscribe_command(
+            connection, ZEND_THIS, channels, REQUEST_TYPE_SUNSUBSCRIBE, "sunsubscribe")) {
+        RETURN_FALSE;
+    }
 
     RETVAL_TRUE;
 }
@@ -1008,6 +1087,12 @@ static void execute_publish_command(INTERNAL_FUNCTION_PARAMETERS,
     Z_PARAM_STR(channel)
     Z_PARAM_STR(message)
     ZEND_PARSE_PARAMETERS_END();
+
+    // Z_PARAM_STR() calls __toString() on objects, which may have closed the client
+    connection = pubsub_current_client(ZEND_THIS);
+    if (!connection) {
+        RETURN_FALSE;
+    }
 
     uintptr_t     args[2];
     unsigned long args_len[2];

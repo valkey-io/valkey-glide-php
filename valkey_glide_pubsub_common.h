@@ -156,5 +156,11 @@ void valkey_glide_ssubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
 void valkey_glide_sunsubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connection);
 void valkey_glide_spublish_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connection);
 
+// Argument conversion that may run user code (__toString(), an error handler),
+// and the client handle as the object has it after that code ran
+zend_string** pubsub_strings_from_array(HashTable* items_ht, uint32_t* count);
+void          pubsub_strings_free(zend_string** strings, uint32_t count);
+const void*   pubsub_current_client(zval* client_obj);
+
 
 #endif  // VALKEY_GLIDE_PUBSUB_COMMON_H

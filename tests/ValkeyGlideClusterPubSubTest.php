@@ -1245,6 +1245,140 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         $this->assertTrue($threw, 'ssubscribe() with a non-callable callback should throw');
     }
 
+    /**
+     * A channel or pattern whose __toString() closes the client makes the pub/sub commands throw
+     * "Client not connected" instead of using the closed client.
+     */
+    public function testPubSubChannelToStringClosesClient()
+    {
+        $closing = function ($client, string $name) {
+            return new class ($client, $name) {
+                public function __construct(private $client, private string $name)
+                {
+                }
+
+                public function __toString(): string
+                {
+                    $this->client->close();
+                    return $this->name;
+                }
+            };
+        };
+        $expectNotConnected = function (string $label, callable $call) {
+            try {
+                $call();
+                $this->fail("$label should throw");
+            } catch (ValkeyGlideException $e) {
+                $this->assertEquals('Client not connected', $e->getMessage());
+            }
+        };
+
+        foreach (['subscribe', 'psubscribe', 'ssubscribe'] as $command) {
+            $client = $this->newInstance();
+            $expectNotConnected("$command()", function () use ($client, $closing, $command) {
+                $client->$command(['first', $closing($client, 'second')], function () {
+                });
+            });
+        }
+        foreach (['unsubscribe', 'punsubscribe', 'sunsubscribe'] as $command) {
+            $client = $this->newInstance();
+            $expectNotConnected("$command()", function () use ($client, $closing, $command) {
+                $client->$command([$closing($client, 'channel')]);
+            });
+        }
+        foreach (['publish', 'spublish'] as $command) {
+            $client = $this->newInstance();
+            $expectNotConnected("$command() channel", function () use ($client, $closing, $command) {
+                $client->$command($closing($client, 'channel'), 'message');
+            });
+            $client = $this->newInstance();
+            $expectNotConnected("$command() message", function () use ($client, $closing, $command) {
+                $client->$command('channel', $closing($client, 'message'));
+            });
+        }
+
+        foreach (['channels', 'shardchannels'] as $subcommand) {
+            $client = $this->newInstance();
+            $expectNotConnected("pubsub('$subcommand')", function () use ($client, $closing, $subcommand) {
+                $client->pubsub($subcommand, $closing($client, 'pattern*'));
+            });
+        }
+        foreach (['numsub', 'shardnumsub'] as $subcommand) {
+            $client = $this->newInstance();
+            $expectNotConnected("pubsub('$subcommand')", function () use ($client, $closing, $subcommand) {
+                $client->pubsub($subcommand, ['first', $closing($client, 'second')]);
+            });
+        }
+        $client = $this->newInstance();
+        $expectNotConnected('pubsub() subcommand', function () use ($client, $closing) {
+            $client->pubsub($closing($client, 'numpat'));
+        });
+
+        $this->assertIsInt($this->valkey_glide->publish('test_after_close_' . uniqid(), 'message'));
+    }
+
+    /**
+     * A channel or pattern whose __toString() throws stops the pub/sub commands before they send
+     * anything, and the exception reaches the caller.
+     */
+    public function testPubSubChannelToStringThrows()
+    {
+        $thrower = new class {
+            public function __toString(): string
+            {
+                throw new RuntimeException('thrown by __toString()');
+            }
+        };
+        $expectThrown = function (string $label, callable $call) {
+            try {
+                $call();
+                $this->fail("$label should throw");
+            } catch (RuntimeException $e) {
+                $this->assertEquals('thrown by __toString()', $e->getMessage());
+            }
+        };
+
+        foreach (['subscribe', 'psubscribe', 'ssubscribe'] as $command) {
+            $expectThrown("$command()", function () use ($command, $thrower) {
+                $this->valkey_glide->$command(['first', $thrower, 'last'], function () {
+                });
+            });
+        }
+        foreach (['unsubscribe', 'punsubscribe', 'sunsubscribe'] as $command) {
+            $expectThrown("$command()", function () use ($command, $thrower) {
+                $this->valkey_glide->$command(['first', $thrower]);
+            });
+        }
+        $expectThrown("pubsub('numsub')", function () use ($thrower) {
+            $this->valkey_glide->pubsub('numsub', ['first', $thrower]);
+        });
+
+        $this->assertIsInt($this->valkey_glide->publish('test_after_throw_' . uniqid(), 'message'));
+    }
+
+    /**
+     * Stringable channels still work, and the caller's array keeps its values.
+     */
+    public function testPubSubStringableChannels()
+    {
+        $channel = new class ('test_stringable_' . uniqid()) {
+            public function __construct(private string $name)
+            {
+            }
+
+            public function __toString(): string
+            {
+                return $this->name;
+            }
+        };
+        $channels = [$channel, 571];
+
+        $this->assertEquals(0, $this->valkey_glide->publish($channel, $channel));
+        $this->assertTrue($this->valkey_glide->unsubscribe($channels));
+        $this->assertTrue($this->valkey_glide->punsubscribe($channels));
+        $this->assertTrue($channels[0] === $channel && $channels[1] === 571);
+    }
+
     public function testPubSubSPublish()
     {
         if (! $this->minVersionCheck('7.0.0')) {
