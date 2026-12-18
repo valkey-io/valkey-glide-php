@@ -1027,7 +1027,7 @@ static inline void valkey_glide_get_option_1(const valkey_glide_object* valkey_g
         valkey_glide_legacy_reply_literal_deprecated();
         RETURN_TRUE;
     }
-    /* TODO(#N): answer SERIALIZER_NONE by default and drop OPT_REPORT_SERIALIZER */
+    /* TODO(#575): answer SERIALIZER_NONE by default and drop OPT_REPORT_SERIALIZER */
     if (valkey_glide->report_serializer) {
         RETURN_LONG(VALKEY_GLIDE_SERIALIZER_NONE);
     }

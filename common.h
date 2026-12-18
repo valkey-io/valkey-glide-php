@@ -462,7 +462,7 @@ typedef enum {
      * GLIDE-only */
     VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER = 101,
     /* GLIDE-only: getOption(OPT_SERIALIZER) answers SERIALIZER_NONE instead of the deprecated
-     * OPT_REPLY_LITERAL bool. TODO(#N): remove when that becomes the default. */
+     * OPT_REPLY_LITERAL bool. TODO(#575): remove when that becomes the default. */
     VALKEY_GLIDE_OPT_REPORT_SERIALIZER = 102,
 } valkey_glide_option_t;
 
