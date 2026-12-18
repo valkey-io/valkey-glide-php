@@ -336,6 +336,22 @@ class ValkeyGlideBatchTest extends ValkeyGlideBaseTest
     }
 
 
+    public function testBatchErrorReplyBecomesFalse()
+    {
+        $key = 'batch_wrongtype_' . uniqid();
+        $this->assertTrue($this->valkey_glide->set($key, 'value'));
+        // Each command fails with WRONGTYPE on a string key; exec() returns false for it
+        foreach (['pipeline', 'multi'] as $mode) {
+            $results = $this->valkey_glide->$mode()
+                ->zRank($key, 'member')
+                ->zRevRank($key, 'member')
+                ->hExists($key, 'field')
+                ->hSetNx($key, 'field', 'value')
+                ->exec();
+            $this->assertEquals([false, false, false, false], $results);
+        }
+        $this->valkey_glide->del($key);
+    }
     public function testHashIncrementOperationsBatch()
     {
         $key1 = 'batch_hash_incr_' . uniqid();

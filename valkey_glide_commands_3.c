@@ -1203,12 +1203,13 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
             array_init(return_value);
             for (int64_t idx = 0; idx < result->response->array_value_len; idx++) {
                 zval value;
-                int  process_status = cmds[idx].process_result(
+                ZVAL_UNDEF(&value);
+                int process_status = cmds[idx].process_result(
                     &result->response->array_value[idx], cmds[idx].result_ptr, &value);
                 /* The processor consumed result_ptr; freeing the commands must not free it */
                 cmds[idx].result_ptr = NULL;
 
-                if (process_status) {
+                if (process_status && Z_TYPE(value) != IS_UNDEF) {
                     /* Add the processed result to return array */
                     add_next_index_zval(return_value, &value);
 

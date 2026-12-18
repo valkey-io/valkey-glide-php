@@ -1105,13 +1105,14 @@ int process_h_bool_result_async(CommandResponse* response, void* output, zval* r
     if (!response)
         return 0;
 
-    int ret_val = -1;
-    if (response && response->response_type == Bool) {
-        ret_val = response->bool_value ? 1 : 0;
-        ZVAL_BOOL(return_value, ret_val);
+    if (response->response_type == Bool) {
+        ZVAL_BOOL(return_value, response->bool_value);
+        return 1;
     }
 
-    return ret_val;
+    /* An error reply (e.g. WRONGTYPE inside a batch) */
+    ZVAL_FALSE(return_value);
+    return 0;
 }
 
 /**
