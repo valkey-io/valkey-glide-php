@@ -77,6 +77,13 @@
 * <http://www.zend.com>.
 */
 
+/**
+ * Routes: methods that take a $route accept
+ * - "randomNode", "allPrimaries" or "allNodes";
+ * - a key name, or ['type' => 'primarySlotKey' or 'slotKey', 'key' => ...], for the node owning that key's slot;
+ * - ['type' => 'routeByAddress', 'host' => ..., 'port' => ...] or, as in PHPRedis, [host, port] (a string and an
+ *   int, as _masters() returns), for a specific node. The address must be one the client is connected to.
+ */
 class ValkeyGlideCluster
 {
     /**
@@ -596,6 +603,32 @@ class ValkeyGlideCluster
     public function _prefix(string $key): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
 
     /**
+     * List the cluster's primaries, as PHPRedis RedisCluster::_masters() does.
+     *
+     * Each primary is a [host, port] pair (a string and an int) with the address the client routes
+     * to, so a pair can be passed as the $route of a routed command such as flushDB(), dbSize(),
+     * info(), ping() or rawcommand() to run it on that primary. An IPv6 host is listed without
+     * brackets ('::1'), as PHPRedis lists it. The list is ordered by host and then port.
+     *
+     * Unlike PHPRedis, which reads its cached slot map, this sends TIME to every primary the client
+     * has a connection to and lists the addresses that the core keys the replies by:
+     * - A primary without a live connection (during a reconnect or failover) is left out, so the
+     *   list can be shorter than the cluster's set of primaries.
+     * - The request needs permission to run TIME (ACL category @fast) on every primary.
+     * - If the request fails, it returns false and getLastError() holds the error. A foreach over
+     *   that false only warns and runs nothing.
+     * An address that is not "host:port" with a port in 1..65535 is left out.
+     *
+     * @return array|false A list of [host, port] pairs, or false if the request fails.
+     *
+     * @example
+     * foreach ($cluster->_masters() as $primary) {
+     *     $cluster->flushDB($primary);
+     * }
+     */
+    public function _masters(): array|false; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
      * @see ValkeyGlide::getLastError()
      */
     public function getLastError(): ?string;
@@ -694,6 +727,7 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::client
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function client(mixed $route, string $subcommand, ?string $arg = null): array|string|bool;
 
@@ -805,6 +839,8 @@ class ValkeyGlideCluster
      *                             - array ['type' => 'primarySlotKey', 'key' => 'keyName'] for slot key routing
      *                             - array ['type' => 'routeByAddress', 'host' => 'hostname', 'port' => port]
      *                               for specific node routing
+     *                             - array [host, port] (a string and an int), as _masters() returns, for
+     *                               specific node routing as in PHPRedis
      * @see ValkeyGlide::dbsize()
      */
     public function dbSize(mixed $route): ValkeyGlideCluster|int;
@@ -882,6 +918,7 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::echo()
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function echo(mixed $route, string $msg): ValkeyGlideCluster|string|false;
 
@@ -924,11 +961,13 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::flushall
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function flushAll(mixed $route, bool $async = false): ValkeyGlideCluster|bool;
 
     /**
      * @see ValkeyGlide::flushdb
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function flushDB(mixed $route, bool $async = false): ValkeyGlideCluster|bool;
 
@@ -937,6 +976,7 @@ class ValkeyGlideCluster
      *
      * For multi-node routes, returns an associative array mapping node addresses to results.
      * For single-node routes, returns a scalar (bool or string).
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function bgSave(mixed $route, ?string $mode = null): ValkeyGlideCluster|array|bool|string;
 
@@ -945,11 +985,13 @@ class ValkeyGlideCluster
      *
      * For multi-node routes, returns an associative array mapping node addresses to results.
      * For single-node routes, returns a scalar (bool or string).
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function bgRewriteAof(mixed $route): ValkeyGlideCluster|array|bool|string;
 
     /**
      * @see ValkeyGlide::save
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function save(mixed $route): ValkeyGlideCluster|bool|string;
 
@@ -1222,6 +1264,8 @@ class ValkeyGlideCluster
      *                             - array ['type' => 'primarySlotKey', 'key' => 'keyName'] for slot key routing
      *                             - array ['type' => 'routeByAddress', 'host' => 'hostname', 'port' => port]
      *                               for specific node routing
+     *                             - array [host, port] (a string and an int), as _masters() returns, for
+     *                               specific node routing as in PHPRedis
      * @param string $sections     Optional section(s) you wish ValkeyGlide server to return.
      *
      * @return ValkeyGlideCluster|array|false
@@ -1357,6 +1401,8 @@ class ValkeyGlideCluster
      *                             - array ['type' => 'primarySlotKey', 'key' => 'keyName'] for slot key routing
      *                             - array ['type' => 'routeByAddress', 'host' => 'hostname', 'port' => port]
      *                               for specific node routing
+     *                             - array [host, port] (a string and an int), as _masters() returns, for
+     *                               specific node routing as in PHPRedis
      *
      * @param string       $message        An optional message to send.
      *
@@ -1525,11 +1571,13 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::randomkey
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function randomKey(mixed $route): ValkeyGlideCluster|bool|string;
 
     /**
      * @see ValkeyGlide::rawcommand
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function rawcommand(mixed $route, string $command, mixed ...$args): mixed;
 
@@ -1583,6 +1631,7 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::script
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function script(mixed $route, mixed ...$args): mixed;
 
@@ -1793,6 +1842,7 @@ class ValkeyGlideCluster
 
     /**
      * @see ValkeyGlide::time
+     * @param mixed $route The node(s) to run on; see the route forms in the class documentation.
      */
     public function time(mixed $route): ValkeyGlideCluster|bool|array;
 

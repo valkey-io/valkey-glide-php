@@ -281,6 +281,95 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertTrue($this->valkey_glide->flushdb($key, true));
     }
 
+    /* _masters() lists the primaries as [host, port] pairs that work as routes, as in PHPRedis (#525) */
+    public function testMasters()
+    {
+        $masters = $this->valkey_glide->_masters();
+        $this->assertIsArray($masters);
+
+        // The primaries CLUSTER NODES lists, as "host:port"
+        $expected = [];
+        foreach (explode("\n", $this->valkey_glide->rawcommand('randomNode', 'CLUSTER', 'NODES')) as $line) {
+            $fields = explode(' ', $line);
+            if (count($fields) > 7 && strpos($fields[2], 'master') !== false && strpos($fields[2], 'fail') === false) {
+                $expected[] = explode('@', $fields[1])[0];
+            }
+        }
+        $this->assertGT(0, count($expected));
+
+        $actual = [];
+        foreach ($masters as $master) {
+            $this->assertTrue(is_array($master) && array_keys($master) === [0, 1]);
+            $this->assertIsString($master[0]);
+            $this->assertIsInt($master[1]);
+            $actual[] = "{$master[0]}:{$master[1]}";
+        }
+        $this->assertEqualsCanonicalizing($expected, $actual);
+
+        // Ordered by host, then port
+        $sorted = $masters;
+        usort($sorted, fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+        $this->assertEquals($sorted, $masters);
+
+        // Each pair routes to its own primary, as a routeByAddress array does
+        $ids = [];
+        foreach ($masters as [$host, $port]) {
+            $this->assertEquals(['master'], array_slice($this->valkey_glide->rawcommand([$host, $port], 'ROLE'), 0, 1));
+            $id = $this->valkey_glide->rawcommand([$host, $port], 'CLUSTER', 'MYID');
+            $this->assertEquals(
+                $id,
+                $this->valkey_glide->rawcommand(['type' => 'routeByAddress', 'host' => $host, 'port' => $port], 'CLUSTER', 'MYID')
+            );
+            $ids[] = $id;
+            $this->assertIsInt($this->valkey_glide->dbSize([$host, $port]));
+            $this->assertTrue($this->valkey_glide->ping([$host, $port]));
+            $this->assertIsArray($this->valkey_glide->info([$host, $port], 'server'));
+        }
+        $this->assertCount(count($masters), array_unique($ids));
+
+        // Laravel's PhpRedisClusterConnection::flushdb() loop
+        for ($i = 0; $i < 20; $i++) {
+            $this->valkey_glide->set("masters:$i", 'v');
+        }
+        foreach ($this->valkey_glide->_masters() as $master) {
+            $this->assertTrue($this->valkey_glide->flushDB($master));
+        }
+        $this->assertEquals(0, $this->valkey_glide->dbSize('allPrimaries'));
+        for ($i = 0; $i < 20; $i++) {
+            $this->valkey_glide->set("masters:$i", 'v');
+        }
+        foreach ($this->valkey_glide->_masters() as $master) {
+            $this->assertTrue($this->valkey_glide->rawcommand($master, 'flushdb', 'async'));
+        }
+        $this->assertEquals(0, $this->valkey_glide->dbSize('allPrimaries'));
+
+        // Elements held by reference work too
+        [$refHost, $refPort] = $masters[0];
+        $this->assertTrue($this->valkey_glide->ping([&$refHost, &$refPort]));
+        $this->assertTrue($this->valkey_glide->ping(['type' => 'routeByAddress', 'host' => &$refHost, 'port' => &$refPort]));
+
+        // An unknown node fails, and a pair needs an int port, as in PHPRedis
+        $this->assertFalse(@$this->valkey_glide->dbSize(['127.0.0.1', 1]));
+        $this->assertFalse(@$this->valkey_glide->dbSize([$masters[0][0], (string) $masters[0][1]]));
+
+        // OPT_PREFIX does not change the addresses, and a batch does not queue the request
+        $this->valkey_glide->setOption(ValkeyGlide::OPT_PREFIX, 'masters:');
+        try {
+            $this->assertEquals($masters, $this->valkey_glide->_masters());
+        } finally {
+            $this->valkey_glide->setOption(ValkeyGlide::OPT_PREFIX, '');
+        }
+        foreach ([ValkeyGlide::MULTI, ValkeyGlide::PIPELINE] as $mode) {
+            $this->valkey_glide->multi($mode);
+            $this->assertEquals($masters, $this->valkey_glide->_masters());
+            $this->valkey_glide->discard();
+        }
+
+        $client = $this->newInstance();
+        $client->close();
+        $this->assertFalse(@$client->_masters());
+    }
+
     /**
      * Test function commands: functionFlush, functionLoad, fcall, fcall_ro,
      * functionList, functionDump, functionStats, functionDelete, functionRestore
