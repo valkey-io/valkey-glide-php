@@ -925,6 +925,12 @@ static inline bool valkey_glide_set_option_1(valkey_glide_object* valkey_glide, 
     return true;
 }
 
+/* OPT_COMPRESSION, converted to an int as PHPRedis does: COMPRESSION_NONE succeeds and any other
+ * compression fails. It neither reflects nor changes the compression connection option. */
+static inline bool valkey_glide_set_compression(zval* value) {
+    return zval_get_long(value) == VALKEY_GLIDE_COMPRESSION_NONE;
+}
+
 /* Option methods - matching PHPRedis setOption/getOption API. getOption(1) answers with
  * SERIALIZER_NONE, as PHPRedis code reading OPT_SERIALIZER expects, unless OPT_REPLY_LITERAL was
  * turned on through the deprecated option 1: then it answers true with a deprecation notice.
@@ -981,6 +987,8 @@ static inline bool valkey_glide_set_option_1(valkey_glide_object* valkey_glide, 
                 RETURN_BOOL(valkey_glide_set_option_1(valkey_glide, value));  \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER:                             \
                 RETURN_BOOL(valkey_glide_set_failover(valkey_glide, value));  \
+            case VALKEY_GLIDE_OPT_COMPRESSION:                                \
+                RETURN_BOOL(valkey_glide_set_compression(value));             \
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 valkey_glide->throw_on_io_error = zend_is_true(value);        \
                 RETURN_TRUE;                                                  \
@@ -1035,6 +1043,8 @@ static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_objec
                 RETURN_NULL();                                                \
             case VALKEY_GLIDE_OPT_SCAN:                                       \
                 RETURN_LONG(valkey_glide_scan_option(valkey_glide));          \
+            case VALKEY_GLIDE_OPT_COMPRESSION:                                \
+                RETURN_LONG(VALKEY_GLIDE_COMPRESSION_NONE);                   \
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 RETURN_BOOL(valkey_glide->throw_on_io_error);                 \
             case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
@@ -1067,6 +1077,52 @@ static inline bool valkey_glide_legacy_reply_literal_on(const valkey_glide_objec
                                                                                          \
         RETURN_STR(valkey_glide_prefix_key(valkey_glide, ZSTR_VAL(key), ZSTR_LEN(key))); \
     }
+
+/* A value as PHPRedis serializes it with SERIALIZER_NONE: a string unchanged, "Array" for an
+ * array, "Object" for an object, and PHP's string conversion of anything else */
+static inline zend_string* valkey_glide_serialize_none(zval* value) {
+    switch (Z_TYPE_P(value)) {
+        case IS_STRING:
+            return zend_string_copy(Z_STR_P(value));
+        case IS_ARRAY:
+            return zend_string_init("Array", sizeof("Array") - 1, 0);
+        case IS_OBJECT:
+            return zend_string_init("Object", sizeof("Object") - 1, 0);
+        default:
+            return zval_get_string_func(value);
+    }
+}
+
+/* Serialization helpers - matching PHPRedis _serialize/_unserialize/_pack/_unpack with
+ * SERIALIZER_NONE and COMPRESSION_NONE, the only serializer and compression GLIDE has. They don't
+ * use the connection. */
+#define SERIALIZE_METHOD_IMPL(class_name, method)       \
+    PHP_METHOD(class_name, method) {                    \
+        zval* value;                                    \
+                                                        \
+        ZEND_PARSE_PARAMETERS_START(1, 1)               \
+        Z_PARAM_ZVAL(value)                             \
+        ZEND_PARSE_PARAMETERS_END();                    \
+                                                        \
+        RETURN_STR(valkey_glide_serialize_none(value)); \
+    }
+
+#define UNSERIALIZE_METHOD_IMPL(class_name, method) \
+    PHP_METHOD(class_name, method) {                \
+        zend_string* value;                         \
+                                                    \
+        ZEND_PARSE_PARAMETERS_START(1, 1)           \
+        Z_PARAM_STR(value)                          \
+        ZEND_PARSE_PARAMETERS_END();                \
+                                                    \
+        RETURN_STR_COPY(value);                     \
+    }
+
+#define SERIALIZATION_METHODS_IMPL(class_name)        \
+    SERIALIZE_METHOD_IMPL(class_name, _serialize)     \
+    UNSERIALIZE_METHOD_IMPL(class_name, _unserialize) \
+    SERIALIZE_METHOD_IMPL(class_name, _pack)          \
+    UNSERIALIZE_METHOD_IMPL(class_name, _unpack)
 
 /* Error introspection methods - matching PHPRedis getLastError/clearLastError API */
 #define GETLASTERROR_METHOD_IMPL(class_name)                                  \

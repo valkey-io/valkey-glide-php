@@ -1977,6 +1977,70 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testOptCompression()
+    {
+        $this->assertEquals(7, ValkeyGlideCluster::OPT_COMPRESSION); // Same as PHPRedis
+        $this->assertTrue(ValkeyGlideCluster::COMPRESSION_NONE === 0); // Same as PHPRedis
+
+        $this->assertTrue(ValkeyGlideCluster::COMPRESSION_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_COMPRESSION));
+        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_COMPRESSION, ValkeyGlideCluster::COMPRESSION_NONE));
+
+        // GLIDE has no PHPRedis compression: 1 is Redis::COMPRESSION_LZF, 2 ZSTD, 3 LZ4
+        foreach ([1, 2, 3] as $compression) {
+            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlideCluster::OPT_COMPRESSION, $compression));
+        }
+        $this->assertTrue(ValkeyGlideCluster::COMPRESSION_NONE === $this->valkey_glide->getOption(ValkeyGlideCluster::OPT_COMPRESSION));
+    }
+
+    public function testOptCompressionWithCompressionConnectionOption()
+    {
+        // The compression connection option is the core compressing SET-family values in its own
+        // format. It does not change OPT_COMPRESSION or _pack(), which never compress.
+        $client = new ValkeyGlideCluster(
+            addresses: [['host' => 'localhost', 'port' => 7001]],
+            compression: ['enabled' => true, 'min_compression_size' => 64]
+        );
+
+        try {
+            $this->assertTrue(ValkeyGlideCluster::COMPRESSION_NONE === $client->getOption(ValkeyGlideCluster::OPT_COMPRESSION));
+            $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_COMPRESSION, 2));
+
+            $data = str_repeat('A', 1000);
+            $this->assertEquals($data, $client->_pack($data));
+
+            $key = 'test_opt_compression_' . uniqid();
+            $this->assertTrue($client->set($key, $data));
+            $this->assertEquals($data, $client->get($key));
+            $client->del($key);
+        } finally {
+            $client->close();
+        }
+    }
+
+    public function testSerializationHelpers()
+    {
+        // As PHPRedis with SERIALIZER_NONE and COMPRESSION_NONE
+        foreach (['_serialize', '_pack'] as $method) {
+            $this->assertTrue('value' === $this->valkey_glide->$method('value'));
+            $this->assertTrue("bin\0ary" === $this->valkey_glide->$method("bin\0ary"));
+            $this->assertTrue('' === $this->valkey_glide->$method(''));
+            $this->assertTrue('42' === $this->valkey_glide->$method(42));
+            $this->assertTrue('1.5' === $this->valkey_glide->$method(1.5));
+            $this->assertTrue('1' === $this->valkey_glide->$method(true));
+            $this->assertTrue('' === $this->valkey_glide->$method(false));
+            $this->assertTrue('' === $this->valkey_glide->$method(null));
+            $this->assertTrue('Array' === $this->valkey_glide->$method(['a' => 1]));
+            $this->assertTrue('Object' === $this->valkey_glide->$method(new ArrayObject()));
+        }
+
+        foreach (['_unserialize', '_unpack'] as $method) {
+            $this->assertTrue('value' === $this->valkey_glide->$method('value'));
+            $this->assertTrue('a:0:{}' === $this->valkey_glide->$method('a:0:{}'));
+            $this->assertTrue('42' === $this->valkey_glide->$method('42'));
+            $this->assertTrue('' === $this->valkey_glide->$method(''));
+        }
+    }
+
     public function testOptReplyLiteralLegacyValueThrowingHandler()
     {
         // An error handler that throws on the deprecation notice makes setOption(1, ...) throw, and the

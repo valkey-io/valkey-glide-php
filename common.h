@@ -454,6 +454,7 @@ typedef enum {
     VALKEY_GLIDE_OPT_PREFIX         = 2, /* Key prefix applied to every key argument */
     VALKEY_GLIDE_OPT_SCAN           = 4, /* SCAN behaviour: the SCAN_* bits */
     VALKEY_GLIDE_OPT_SLAVE_FAILOVER = 5, /* Cluster read routing; same value as PHPRedis */
+    VALKEY_GLIDE_OPT_COMPRESSION    = 7, /* PHPRedis OPT_COMPRESSION; only COMPRESSION_NONE */
     VALKEY_GLIDE_OPT_REPLY_LITERAL  = 8, /* Return "OK" string instead of true for Ok responses */
     /* Throw on a request timeout or lost connection; GLIDE-only, far from PHPRedis's values */
     VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR = 100,
@@ -462,9 +463,12 @@ typedef enum {
     VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER = 101,
 } valkey_glide_option_t;
 
-/* OPT_SERIALIZER value, numerically identical to PHPRedis. GLIDE never serializes values, so
- * SERIALIZER_NONE is the only one. */
+/* OPT_SERIALIZER and OPT_COMPRESSION values, numerically identical to PHPRedis. GLIDE never
+ * serializes values, so SERIALIZER_NONE is the only serializer. It never compresses values as
+ * PHPRedis does either: the compression connection option is the core compressing values of
+ * SET-family commands in its own format, which _pack() and other commands' arguments don't get. */
 #define VALKEY_GLIDE_SERIALIZER_NONE 0
+#define VALKEY_GLIDE_COMPRESSION_NONE 0
 
 /* Persistent client entry (valkey_glide_persistent.c) */
 typedef struct valkey_glide_persistent_client valkey_glide_persistent_client_t;

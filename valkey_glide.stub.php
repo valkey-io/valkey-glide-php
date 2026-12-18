@@ -401,6 +401,31 @@ class ValkeyGlide
     public const SERIALIZER_NONE = UNKNOWN;
 
     /**
+     * Runtime option: value compression (PHPRedis OPT_COMPRESSION).
+     * GLIDE never compresses values as PHPRedis does, so COMPRESSION_NONE is the
+     * only value: setOption() accepts it and returns false for any other, and
+     * getOption() returns it. The `compression` connection option is separate:
+     * there the core compresses the values of SET-family commands in its own
+     * format and decompresses GET-family replies, and neither option changes the
+     * other. _pack() and the arguments of other commands, such as eval(), are not
+     * compressed.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_COMPRESSION
+     *
+     */
+    public const OPT_COMPRESSION = UNKNOWN;
+
+    /**
+     * OPT_COMPRESSION value: values are not compressed by the PHPRedis layer.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_COMPRESSION_NONE
+     *
+     */
+    public const COMPRESSION_NONE = UNKNOWN;
+
+    /**
      * Runtime option: Key prefix (PHPRedis OPT_PREFIX).
      * When set, the prefix is prepended to every key argument, including keys of
      * multi-key commands, the KEYS portion of FCALL/EVAL/EVALSHA, the KEYS
@@ -737,6 +762,44 @@ class ValkeyGlide
      * @return string The prefixed key, or the key unchanged when no prefix is set
      */
     public function _prefix(string $key): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Serialize a value as PHPRedis does with SERIALIZER_NONE, the only serializer
+     * GLIDE has: a string is returned unchanged, an array as "Array", an object as
+     * "Object", and any other value with PHP's string conversion.
+     *
+     * @param mixed $value The value to serialize
+     * @return string The serialized value
+     */
+    public function _serialize(mixed $value): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Unserialize a value as PHPRedis does with SERIALIZER_NONE: the value is
+     * returned unchanged.
+     *
+     * @param string $value The value to unserialize
+     * @return mixed The value
+     */
+    public function _unserialize(string $value): mixed; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Serialize, then compress a value as PHPRedis does with SERIALIZER_NONE and
+     * COMPRESSION_NONE: the same as _serialize(). The `compression` connection
+     * option does not apply.
+     *
+     * @param mixed $value The value to pack
+     * @return string The packed value
+     */
+    public function _pack(mixed $value): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Uncompress, then unserialize a value as PHPRedis does with SERIALIZER_NONE and
+     * COMPRESSION_NONE: the value is returned unchanged.
+     *
+     * @param string $value The value to unpack
+     * @return mixed The value
+     */
+    public function _unpack(string $value): mixed; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
 
     /**
      * Get the last error message returned by the server, if any.
