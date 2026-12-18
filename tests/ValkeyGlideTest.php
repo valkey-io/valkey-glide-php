@@ -12285,6 +12285,48 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $this->valkey_glide->functionDelete(self::ECHO_ARG_LIBRARY_NAME);
     }
 
+    /* fcall() and fcall_ro() take $keys and $args as optional, as their stubs and PHPRedis do */
+    public function testFcallOptionalKeys()
+    {
+        if (!$this->minVersionCheck('7.0.0')) {
+            $this->markTestSkipped('FCALL requires 7.0.0+');
+        }
+
+        $code = "#!lua name=optkeyslib\n" .
+            "redis.register_function{function_name = 'optkeys', flags = {'no-writes'}, " .
+            "callback = function(keys, args) return {#keys, #args} end}";
+        $this->assertEquals('optkeyslib', $this->valkey_glide->functionLoad($code, true));
+        if ($this->valkey_glide instanceof ValkeyGlideCluster) {
+            /* A keyless FCALL can go to a replica: let the library reach the replicas */
+            $this->assertGTE(1, $this->valkey_glide->rawcommand('allPrimaries', 'WAIT', '1', '2000'));
+        }
+
+        try {
+            $this->assertEquals([0, 0], $this->valkey_glide->fcall('optkeys'));
+            $this->assertEquals([0, 0], $this->valkey_glide->fcall_ro('optkeys'));
+            $this->assertEquals([0, 0], $this->valkey_glide->fcall('optkeys', []));
+            $this->assertEquals([0, 2], $this->valkey_glide->fcall('optkeys', [], ['a', 'b']));
+            $this->assertEquals([0, 2], $this->valkey_glide->fcall(fn: 'optkeys', args: ['a', 'b']));
+            $this->assertEquals([1, 1], $this->valkey_glide->fcall_ro('optkeys', ['{fn}k'], ['a']));
+
+            $this->valkey_glide->multi();
+            $this->valkey_glide->fcall('optkeys');
+            $this->valkey_glide->fcall_ro('optkeys');
+            $this->assertEquals([[0, 0], [0, 0]], $this->valkey_glide->exec());
+
+            if ($this->havePipeline()) {
+                $this->valkey_glide->pipeline();
+                $this->valkey_glide->fcall('optkeys');
+                $this->assertEquals([[0, 0]], $this->valkey_glide->exec());
+            }
+
+            /* The function name is still required */
+            $this->assertThrows(ArgumentCountError::class, fn () => $this->valkey_glide->fcall());
+        } finally {
+            $this->valkey_glide->functionDelete('optkeyslib');
+        }
+    }
+
     /* Non-string FCALL keys and args are converted to strings that stay valid until the command is sent */
     public function testFcallNonStringArgs()
     {
