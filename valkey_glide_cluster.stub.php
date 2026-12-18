@@ -242,6 +242,18 @@ class ValkeyGlideCluster
     public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
 
     /**
+     * Runtime option: call psubscribe() callbacks as ($client, $pattern, $channel,
+     * $message), the PHPRedis order (GLIDE-only, off by default; setOption() takes a
+     * bool). Off, they are called as ($client, $channel, $message, $pattern) and
+     * psubscribe() raises E_DEPRECATED. The order is taken when psubscribe() is called.
+     * subscribe() and ssubscribe() callbacks are not affected.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER
+     */
+    public const OPT_PSUBSCRIBE_PHPREDIS_ORDER = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int

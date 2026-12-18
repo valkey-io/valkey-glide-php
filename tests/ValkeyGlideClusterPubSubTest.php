@@ -293,6 +293,101 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
     public function testPubSubPSubscribe()
     {
+        $this->checkPSubscribeCallback('phpredis');
+    }
+
+    /* Without OPT_PSUBSCRIBE_PHPREDIS_ORDER the callback gets ($client, $channel, $message,
+     * $pattern), and psubscribe() raises E_DEPRECATED */
+    public function testPubSubPSubscribeDefaultOrder()
+    {
+        $this->checkPSubscribeCallback('default');
+    }
+
+    public function testPSubscribePhpRedisOrderOption()
+    {
+        $client = $this->newInstance();
+        $this->assertEquals(101, ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER);
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true));
+        $this->assertTrue($client->getOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER, false));
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $client->close();
+    }
+
+    /* The E_DEPRECATED notice comes before psubscribe() subscribes, so an error handler that
+     * throws on it stops the call, nothing is subscribed, and the client stays usable */
+    public function testPSubscribeDeprecationThrownByErrorHandler()
+    {
+        $client = $this->newInstance();
+        $numpat = $this->valkey_glide->pubsub('numpat');
+        set_error_handler(function ($errno, $errstr) {
+            throw new ErrorException($errstr, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_dep_*'], function () {
+            });
+            $this->fail('psubscribe() should raise E_DEPRECATED without OPT_PSUBSCRIBE_PHPREDIS_ORDER');
+        } catch (ErrorException $e) {
+            $this->assertEquals(E_DEPRECATED, $e->getSeverity());
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertEquals($numpat, $this->valkey_glide->pubsub('numpat'));
+        $this->assertTrue($client->set('test_psub_dep_key', 'v'));
+        $this->assertEquals('v', $client->get('test_psub_dep_key'));
+        $client->del('test_psub_dep_key');
+        $client->close();
+    }
+
+    /* An error handler that closes the client during the notice makes psubscribe() throw
+     * instead of using the closed client */
+    public function testPSubscribeDeprecationHandlerClosesClient()
+    {
+        $client = $this->newInstance();
+        set_error_handler(function () use ($client) {
+            $client->close();
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_close_*'], function () {
+            });
+            $this->fail('psubscribe() should throw when the error handler closed the client');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals('Client not connected', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /* psubscribe([]) fails without subscribing, so it raises no order notice */
+    public function testPSubscribeEmptyPatternsNoDeprecation()
+    {
+        $client = $this->newInstance();
+        $notices = [];
+        set_error_handler(function ($errno, $errstr) use (&$notices) {
+            $notices[] = $errstr;
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe([], function () {
+            });
+            $this->fail('psubscribe([]) should throw');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals([], $notices);
+        } finally {
+            restore_error_handler();
+        }
+        $client->close();
+    }
+
+    /* Publish to a psubscribe() helper process and check the arguments its callback gets:
+     * ($client, $pattern, $channel, $message) with OPT_PSUBSCRIBE_PHPREDIS_ORDER ($order
+     * 'phpredis'), or ($client, $channel, $message, $pattern) and one E_DEPRECATED notice
+     * without it ($order 'default') */
+    private function checkPSubscribeCallback(string $order)
+    {
         $pattern = 'test_pattern_*';
         $channel = 'test_pattern_' . uniqid();
         $message = 'pattern_msg_' . time();
@@ -312,7 +407,8 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
             $channel,
             $message,
             $sync_file,
-            $result_file
+            $result_file,
+            $order
         );
 
         $proc = proc_open(
@@ -362,11 +458,27 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         }
         @proc_terminate($proc);
         @proc_close($proc);
+        $received = $success ? json_decode((string) file_get_contents($result_file), true) : null;
         @unlink($sync_file);
         @unlink($result_file);
+        @unlink($result_file . '.tmp');
         @unlink($error_file);
 
         $this->assertTrue($success, 'Pattern subscription should work in cluster mode');
+        $deprecations = is_array($received) ? $received['deprecations'] ?? null : null;
+        if (is_array($received)) {
+            unset($received['deprecations']);
+        }
+        $this->assertEquals(
+            ['pattern' => $pattern, 'channel' => $channel, 'message' => $message, 'argc' => 4],
+            $received
+        );
+        if ($order === 'phpredis') {
+            $this->assertEquals([], $deprecations);
+        } else {
+            $this->assertCount(1, $deprecations);
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $deprecations[0] ?? '');
+        }
     }
 
     /**

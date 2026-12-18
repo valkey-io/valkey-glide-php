@@ -1270,8 +1270,194 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
      */
     public function testPubSubPSubscribe()
     {
-        $pattern = 'test_psub_*';
-        $channel = 'test_psub_' . uniqid();
+        $this->checkPSubscribeCallback('test_psub_*', 'test_psub_' . uniqid(), 'pattern_message');
+    }
+
+    /* The empty pattern matches only the empty channel, and its callback still gets 4 arguments,
+     * with '' as the pattern, as in PHPRedis */
+    public function testPubSubPSubscribeEmptyPattern()
+    {
+        $this->checkPSubscribeCallback('', '', 'x');
+    }
+
+    /* Without OPT_PSUBSCRIBE_PHPREDIS_ORDER the callback gets ($client, $channel, $message,
+     * $pattern), and psubscribe() raises E_DEPRECATED */
+    public function testPubSubPSubscribeDefaultOrder()
+    {
+        $this->checkPSubscribeCallback('test_psub_*', 'test_psub_' . uniqid(), 'pattern_message', 'default');
+    }
+
+    /* In the default order too, the empty pattern passes 4 arguments, with '' as the pattern */
+    public function testPubSubPSubscribeEmptyPatternDefaultOrder()
+    {
+        $this->checkPSubscribeCallback('', '', 'x', 'default');
+    }
+
+    public function testPSubscribePhpRedisOrderOption()
+    {
+        $client = $this->newInstance();
+        $this->assertEquals(101, ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER);
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true));
+        $this->assertTrue($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, false));
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $client->close();
+    }
+
+    /* The E_DEPRECATED notice comes before psubscribe() subscribes, so an error handler that
+     * throws on it stops the call, nothing is subscribed, and the client stays usable */
+    public function testPSubscribeDeprecationThrownByErrorHandler()
+    {
+        $client = $this->newInstance();
+        $numpat = $this->valkey_glide->pubsub('numpat');
+        set_error_handler(function ($errno, $errstr) {
+            throw new ErrorException($errstr, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_dep_*'], function () {
+            });
+            $this->fail('psubscribe() should raise E_DEPRECATED without OPT_PSUBSCRIBE_PHPREDIS_ORDER');
+        } catch (ErrorException $e) {
+            $this->assertEquals(E_DEPRECATED, $e->getSeverity());
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertEquals($numpat, $this->valkey_glide->pubsub('numpat'));
+        $this->assertTrue($client->set('test_psub_dep_key', 'v'));
+        $this->assertEquals('v', $client->get('test_psub_dep_key'));
+        $client->del('test_psub_dep_key');
+        $client->close();
+    }
+
+    /* An error handler that closes the client during the notice makes psubscribe() throw
+     * instead of using the closed client */
+    public function testPSubscribeDeprecationHandlerClosesClient()
+    {
+        $client = $this->newInstance();
+        set_error_handler(function () use ($client) {
+            $client->close();
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_close_*'], function () {
+            });
+            $this->fail('psubscribe() should throw when the error handler closed the client');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals('Client not connected', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /* An error handler that closes the client and connects again during the notice:
+     * psubscribe() subscribes on the new client, with the option the handler set */
+    public function testPSubscribeDeprecationHandlerReconnects()
+    {
+        $result = $this->psubscribeWithReconnectingHandler('plain');
+        $this->assertEquals(
+            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'discarded' => 0],
+            $result
+        );
+    }
+
+    /* The same with a persistent client: the new client is marked as subscribed, so it is not
+     * kept when the object goes away */
+    public function testPSubscribeDeprecationHandlerReconnectsPersistent()
+    {
+        $result = $this->psubscribeWithReconnectingHandler('persistent');
+        $this->assertEquals(
+            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'discarded' => 1],
+            $result
+        );
+    }
+
+    /* Run the reconnecting-handler subscriber script in $mode ('plain' or 'persistent') on
+     * 'test_psub_re_*', publish 'm' on 'test_psub_re_x' until it reports or 10 s pass, and
+     * return its result (null if none) */
+    private function psubscribeWithReconnectingHandler(string $mode): ?array
+    {
+        $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
+        $result_file = tempnam(sys_get_temp_dir(), 'result_');
+        $error_file = $result_file . '.error';
+        @unlink($sync_file);
+        @unlink($result_file);
+
+        $proc = proc_open(
+            $this->buildSubscriberCommand(
+                __DIR__ . '/scripts/subscriber_psubscribe_reconnect.php',
+                $this->getHost(),
+                $this->getPort(),
+                'test_psub_re_*',
+                $mode,
+                $sync_file,
+                $result_file
+            ),
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes
+        );
+
+        /* The subscriber may subscribe after any one publish, so publish until it reports */
+        $result = null;
+        $deadline = microtime(true) + 10;
+        while ($result === null && !file_exists($error_file) && microtime(true) < $deadline) {
+            if (file_exists($sync_file)) {
+                $this->valkey_glide->publish('test_psub_re_x', 'm');
+            }
+            usleep(100000);
+            if (file_exists($result_file)) {
+                $result = json_decode((string) file_get_contents($result_file), true);
+            }
+        }
+        $error = file_exists($error_file) ? file_get_contents($error_file) : null;
+
+        foreach ($pipes as $pipe) {
+            @fclose($pipe);
+        }
+        @proc_terminate($proc);
+        @proc_close($proc);
+        @unlink($sync_file);
+        @unlink($result_file);
+        @unlink($result_file . '.tmp');
+        @unlink($error_file);
+
+        $this->assertNull($error);
+        $this->assertTrue($result !== null, 'The subscriber should report within 10 s');
+        return $result;
+    }
+
+    /* psubscribe([]) fails without subscribing, so it raises no order notice */
+    public function testPSubscribeEmptyPatternsNoDeprecation()
+    {
+        $client = $this->newInstance();
+        $notices = [];
+        set_error_handler(function ($errno, $errstr) use (&$notices) {
+            $notices[] = $errstr;
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe([], function () {
+            });
+            $this->fail('psubscribe([]) should throw');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals([], $notices);
+        } finally {
+            restore_error_handler();
+        }
+        $client->close();
+    }
+
+    /* Publish $message on $channel to a psubscribe([$pattern]) helper process and check the
+     * arguments its callback gets: ($client, $pattern, $channel, $message) with
+     * OPT_PSUBSCRIBE_PHPREDIS_ORDER ($order 'phpredis'), or ($client, $channel, $message,
+     * $pattern) and one E_DEPRECATED notice without it ($order 'default') */
+    private function checkPSubscribeCallback(
+        string $pattern,
+        string $channel,
+        string $message,
+        string $order = 'phpredis'
+    ) {
         $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
         $result_file = tempnam(sys_get_temp_dir(), 'result_');
 
@@ -1286,7 +1472,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             $this->getPort(),
             $pattern,
             $sync_file,
-            $result_file
+            $result_file,
+            $order
         );
 
         $pub = new ValkeyGlide();
@@ -1329,12 +1516,29 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             'Pattern subscription should be registered on the server before publishing'
         );
 
-        $pub->publish($channel, 'pattern_message');
+        $pub->publish($channel, $message);
 
-        $this->assertTrue(
-            $this->waitForFileContent($result_file, 'pattern_message', 5),
-            'Pattern subscribe should receive matching messages'
-        );
+        $expected = ['pattern' => $pattern, 'channel' => $channel, 'message' => $message, 'argc' => 4];
+        $received = null;
+        $timeout = microtime(true) + 5;
+        while ($received === null && microtime(true) < $timeout) {
+            usleep(50000);
+            $received = file_exists($result_file)
+                ? json_decode((string) file_get_contents($result_file), true)
+                : null;
+        }
+        $this->assertTrue(is_array($received), 'Pattern subscribe should receive matching messages');
+        $deprecations = is_array($received) ? $received['deprecations'] ?? null : null;
+        if (is_array($received)) {
+            unset($received['deprecations']);
+        }
+        $this->assertEquals($expected, $received);
+        if ($order === 'phpredis') {
+            $this->assertEquals([], $deprecations);
+        } else {
+            $this->assertCount(1, $deprecations);
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $deprecations[0] ?? '');
+        }
         $pub->close();
 
         foreach ($pipes as $pipe) {
@@ -1344,6 +1548,7 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         @proc_close($proc);
         @unlink($sync_file);
         @unlink($result_file);
+        @unlink($result_file . '.tmp');
         @unlink($error_file);
     }
 

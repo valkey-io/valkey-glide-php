@@ -78,15 +78,47 @@ $pattern = $argv[3];
 $sync_file = $argv[4];
 $result_file = $argv[5];
 $error_file = $result_file . '.error';
+/* 'phpredis' sets OPT_PSUBSCRIBE_PHPREDIS_ORDER; 'default' leaves it unset */
+$order = $argv[6] ?? 'phpredis';
+
+/* Record the psubscribe() order notices, for the test to check; other notices go to PHP */
+$deprecations = [];
+set_error_handler(function ($errno, $errstr) use (&$deprecations) {
+    if (!str_contains($errstr, 'OPT_PSUBSCRIBE_PHPREDIS_ORDER')) {
+        return false;
+    }
+    $deprecations[] = $errstr;
+    return true;
+}, E_DEPRECATED);
 
 try {
     $client = new ValkeyGlide();
     $client->connect(addresses: [['host' => $host, 'port' => $port]]);
 
+    if ($order === 'phpredis') {
+        $client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
+    }
+
     file_put_contents($sync_file, '1');
 
-    $client->psubscribe([$pattern], function ($client, $channel, $message, $pattern) use ($result_file) {
-        file_put_contents($result_file, $message);
+    $client->psubscribe([$pattern], function ($client, ...$args) use ($order, &$deprecations, $result_file) {
+        if ($order === 'phpredis') {
+            [$pattern, $channel, $message] = $args + [null, null, null];
+        } else {
+            [$channel, $message, $pattern] = $args + [null, null, null];
+        }
+        /* Write then rename, so the test never reads a partial file */
+        file_put_contents(
+            $result_file . '.tmp',
+            json_encode([
+                'pattern' => $pattern,
+                'channel' => $channel,
+                'message' => $message,
+                'argc' => count($args) + 1,
+                'deprecations' => $deprecations,
+            ])
+        );
+        rename($result_file . '.tmp', $result_file);
         $client->punsubscribe();
     });
 
