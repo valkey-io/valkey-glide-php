@@ -113,8 +113,9 @@ void execute_script_flush_command(zval* object, zval* return_value, bool is_clus
 
 
 /* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE returns a Lua nil from the script commands as null,
- * where PHPRedis Redis returns false. Raised once per command (each queued one in exec()), and only
- * when its result holds a nil, so code whose scripts never return one gets no notice.
+ * where PHPRedis Redis returns false. Raised once per command (each queued one in exec(), after
+ * exec() frees the reply), and only when its result holds a nil, so code whose scripts never
+ * return one gets no notice.
  * TODO(#576): remove in 2.0 */
 void valkey_glide_deprecate_script_nil(void) {
     php_error_docref(NULL,
@@ -146,13 +147,15 @@ static int process_eval_response_null(CommandResponse* response, void* output, z
     return command_response_to_zval(response, return_value, 0, false);
 }
 
-/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE. TODO(#576): remove in 2.0 */
+/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE: output is the object's script_nil_notices, which
+ * counts a result that holds a nil; exec() raises the notices after it frees the reply.
+ * TODO(#576): remove in 2.0 */
 static int process_eval_response_null_deprecated(CommandResponse* response,
                                                  void*            output,
                                                  zval*            return_value) {
-    int status = process_eval_response_null(response, output, return_value);
-    if (command_response_contains_null(response)) {
-        valkey_glide_deprecate_script_nil();
+    int status = process_eval_response_null(response, NULL, return_value);
+    if (output && command_response_contains_null(response)) {
+        (*(uint32_t*) output)++;
     }
     return status;
 }
@@ -232,15 +235,16 @@ static void execute_eval_style_command(const char* cmd_name,
 
     /* In multi() / pipeline(), queue the command and return $this for chaining */
     if (valkey_glide->is_in_batch_mode) {
-        int res = buffer_command_for_batch(valkey_glide,
-                                           CustomCommand,
-                                           is_prefixed ? prefixed.args : cmd_args,
-                                           is_prefixed ? prefixed.args_len : cmd_args_len,
-                                           cmd_count,
-                                           NULL,
-                                           nil_as_false     ? process_eval_response_false
-                                           : deprecated_nil ? process_eval_response_null_deprecated
-                                                            : process_eval_response_null);
+        int res =
+            buffer_command_for_batch(valkey_glide,
+                                     CustomCommand,
+                                     is_prefixed ? prefixed.args : cmd_args,
+                                     is_prefixed ? prefixed.args_len : cmd_args_len,
+                                     cmd_count,
+                                     deprecated_nil ? &valkey_glide->script_nil_notices : NULL,
+                                     nil_as_false     ? process_eval_response_false
+                                     : deprecated_nil ? process_eval_response_null_deprecated
+                                                      : process_eval_response_null);
 
         valkey_glide_prefixed_args_free(&prefixed);
         efree(cmd_args);

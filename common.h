@@ -550,6 +550,10 @@ typedef struct {
     bool throw_on_io_error;   /* OPT_THROW_ON_IO_ERROR */
     bool psubscribe_phpredis; /* OPT_PSUBSCRIBE_PHPREDIS_ORDER */
     bool script_nil_as_false; /* OPT_SCRIPT_NIL_AS_FALSE (ValkeyGlide only) */
+    /* Queued script commands of the running exec() whose result held a nil, counted by their
+     * result processors so exec() raises the deprecation notices after it frees the reply.
+     * TODO(#576): remove in 2.0 */
+    uint32_t script_nil_notices;
     /* Core error type (Timeout or Disconnect) and message of the last request of the current
      * method call that timed out or lost its connection; 0 and NULL if none. Captured when the
      * error is noted, so a later error recorded by a destructor or a deferred close cannot
