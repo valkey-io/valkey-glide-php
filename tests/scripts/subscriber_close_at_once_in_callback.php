@@ -72,7 +72,7 @@
 */
 
 
-// Subscriber script for testPubSubCloseOtherClientInCallback
+// Subscriber script for testPubSubClientsClosedInCallbackCloseAtOnce
 // Args: host, port, channel, sync_file, result_file
 $host = $argv[1];
 $port = (int)$argv[2];
@@ -93,20 +93,29 @@ try {
     $admin->connect(addresses: $addresses);
     file_put_contents($sync_file, 'ready');
 
-    $result = 'callback not called';
-    $subscriber->subscribe([$channel], function ($client, $ch, $msg) use ($other, $admin, $name, &$result) {
-        $listed = fn () => str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
-        $before = $listed();
-        $other->close();
-        // The server may take a moment to drop the connection, but not until subscribe() returns
-        for ($i = 0, $after = true; $i < 40 && $after; $i++) {
-            $after = $listed();
-            if ($after) {
-                usleep(50000);
+    // The server may take a moment to drop a connection, but not until subscribe() returns
+    $waitFor = function (callable $done) {
+        for ($i = 0; $i < 40; $i++) {
+            if ($done()) {
+                return true;
             }
+            usleep(50000);
         }
-        $result = $before && !$after ? 'closed at once' : "before=$before after=$after";
+        return false;
+    };
+    $otherListed = fn () => str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
+    $subscribers = fn () => $admin->pubsub('numsub', [$channel])[1] ?? -1;
+
+    $result = 'callback not called';
+    $subscriber->subscribe([$channel], function ($client) use ($other, $otherListed, $subscribers, $waitFor, &$result) {
+        $before = $otherListed() && $subscribers() === 1;
+        $other->close();
         $client->close();
+        $otherGone = $waitFor(fn () => !$otherListed());
+        $subscriberGone = $waitFor(fn () => $subscribers() === 0);
+        $result = $before && $otherGone && $subscriberGone
+            ? 'closed at once'
+            : "before=$before other gone=$otherGone subscriber gone=$subscriberGone";
     });
     file_put_contents($result_file, $result);
 } catch (Exception $e) {

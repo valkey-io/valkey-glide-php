@@ -954,20 +954,58 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
-     * A client closed from a subscribe() callback is closed at once.
+     * A client closed from a subscribe() callback, the subscribing one included, is closed at
+     * once, not when subscribe() returns.
      */
-    public function testPubSubCloseOtherClientInCallback()
+    public function testPubSubClientsClosedInCallbackCloseAtOnce()
     {
         if ($this->getTLS() || $this->getAuth()) {
             $this->markTestSkipped('The subscriber script connects without TLS or auth');
         }
         [$result, $error, $exit_code] = $this->runCallbackSubscriber(
-            'subscriber_close_other_in_callback.php',
-            'test_close_other_cb_' . uniqid()
+            'subscriber_close_at_once_in_callback.php',
+            'test_close_at_once_cb_' . uniqid()
         );
         $this->assertNull($error);
         $this->assertEquals('closed at once', $result);
         $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
+     * psubscribe() whose deprecation handler closes and reconnects the client, and a pattern that
+     * then closes the new client: the call returns false and the client is closed afterwards.
+     */
+    public function testPubSubPsubscribeClientReplacedInNotice()
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The test reconnects without TLS or auth');
+        }
+        $client = $this->newInstance();
+        $pattern = new class ($client) {
+            public function __construct(private $client)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->client->close();
+                return 'test_replaced_*';
+            }
+        };
+        $host = $this->getHost();
+        $port = $this->getPort();
+        set_error_handler(function () use ($client, $host, $port) {
+            $client->close();
+            $client->connect(addresses: [['host' => $host, 'port' => $port]]);
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $this->assertFalse($client->psubscribe([$pattern], fn () => null));
+        } finally {
+            restore_error_handler();
+        }
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
     }
 
     /**

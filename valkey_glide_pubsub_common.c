@@ -498,6 +498,9 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
 
     info->unsub_type        = unsub_type;
     info->in_subscribe_mode = true;
+    /* Callbacks run user code for as long as the subscription: release this call's pin, so a
+     * client they close is closed at once. Pins of outer calls stay. */
+    valkey_glide_client_unpin((const void*) connection);
 
     while (info->is_active && zend_hash_num_elements(info->subscribed_channels) > 0) {
         pubsub_message* msg = NULL;
@@ -596,6 +599,7 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
         }
     }
 
+    valkey_glide_client_pin((const void*) connection);
     // Drops not reported yet because of the once-per-second limit
     mutex_lock(&info->queue_mutex);
     size_t dropped       = info->dropped_count;
@@ -871,6 +875,7 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
     }
 
     /* TODO(#573): in 2.0 the PHPRedis order is the only one; drop the option and this notice */
+    const void*          started = connection;
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, ZEND_THIS);
     bool phpredis_order = valkey_glide->psubscribe_phpredis;
@@ -905,7 +910,11 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
     }
 
     php_register_pubsub_callback((uintptr_t) connection, callback, ZEND_THIS, phpredis_order);
-
+    /* The wrapper pinned the client the method started with, not one the handler connected */
+    bool pinned = connection != started;
+    if (pinned) {
+        valkey_glide_client_pin(connection);
+    }
     execute_subscribe_command(connection,
                               patterns,
                               timeout_ms,
@@ -914,6 +923,9 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               "psubscribe",
                               "PSubscribe command failed",
                               return_value);
+    if (pinned) {
+        valkey_glide_client_unpin(connection);
+    }
 }
 
 // SSubscribe implementation (sharded channels, cluster mode only)
