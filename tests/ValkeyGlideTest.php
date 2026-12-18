@@ -3204,6 +3204,129 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
     }
 
+    /* Commands that fail on a server error record it for getLastError(), as other commands do (#545).
+     * Each entry is [the command name in the error, a call that sends it, and optionally false to
+     * leave its return value unchecked] */
+    protected function checkServerErrorsRecorded($client, array $calls): void
+    {
+        foreach ($calls as $entry) {
+            [$command, $call] = $entry;
+            $client->clearLastError();
+            $ret = @$call($client);
+            if ($entry[2] ?? true) {
+                /* The command name makes a failure show which call it was */
+                $this->assertEquals([$command, false], [$command, $ret]);
+            }
+            $this->assertStringContains("no permissions to run the '$command' command", (string) $client->getLastError());
+        }
+    }
+
+    /* The commands a user with every command but these runs for checkServerErrorsRecorded() */
+    protected function lastErrorDeniedCommands(): array
+    {
+        return ['-info', '-lcs', '-client', '-del', '-unlink', '-object', '-sort', '-sort_ro', '-restore', '-config', '-function', '-script'];
+    }
+
+    public function testServerErrorRecordedForLastError()
+    {
+        $user = 'glide_last_error';
+        $this->assertTrue($this->valkey_glide->rawCommand('ACL', 'SETUSER', $user, 'reset', 'on', '>pw', '~*', '&*', '+@all'));
+
+        $client = new ValkeyGlide();
+        try {
+            $client->connect(
+                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                use_tls: $this->getTLS(),
+                credentials: ['username' => $user, 'password' => 'pw'],
+                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+            );
+            /* The client sends INFO and CLIENT while it connects, so deny them only once connected */
+            $this->valkey_glide->rawCommand('ACL', 'SETUSER', $user, ...$this->lastErrorDeniedCommands());
+
+            $this->checkServerErrorsRecorded($client, [
+                ['info', fn ($c) => $c->info()],
+                ['info', fn ($c) => $c->info('server')],
+                ['lcs', fn ($c) => $c->lcs('{k}a', '{k}b')],
+                ['client|getname', fn ($c) => $c->client('getname')],
+                ['del', fn ($c) => $c->del(['{k}a', '{k}b'])],
+                ['unlink', fn ($c) => $c->unlink(['{k}a', '{k}b'])],
+                ['object|encoding', fn ($c) => $c->object('encoding', '{k}a')],
+                ['sort', fn ($c) => $c->sort('{k}a')],
+                ['sort_ro', fn ($c) => $c->sort_ro('{k}a')],
+                ['restore', fn ($c) => $c->restore('{k}a', 0, 'payload')],
+                ['config|get', fn ($c) => $c->config('GET', 'maxmemory')],
+                /* function() and script() return null, not false, when the command fails */
+                ['function|delete', fn ($c) => $c->function('delete', 'no_such_lib'), false],
+                ['function|restore', fn ($c) => $c->function('restore', 'payload'), false],
+                ['script|load', fn ($c) => $c->script('load', 'return 1'), false],
+            ]);
+        } finally {
+            $client->close();
+            $this->valkey_glide->rawCommand('ACL', 'DELUSER', $user);
+        }
+    }
+
+    /* del() and unlink() given one array of keys are queued in a batch, as with separate keys */
+    public function testDelAndUnlinkArrayInBatch()
+    {
+        /* A key that is not a string makes the extension convert the array into its own copy */
+        $stringable = new class () {
+            public function __toString(): string
+            {
+                return '{k}a';
+            }
+        };
+        $prefixed = $this->newPrefixedInstance();
+        $p = self::KEY_PREFIX;
+        try {
+            foreach ([ValkeyGlide::MULTI, ValkeyGlide::PIPELINE] as $mode) {
+                foreach (['del', 'unlink'] as $method) {
+                    foreach ([['{k}a', '{k}b'], [$stringable, '{k}b']] as $keys) {
+                        $this->valkey_glide->set('{k}a', 'v');
+                        $this->valkey_glide->set('{k}b', 'v');
+                        $this->valkey_glide->multi($mode);
+                        $this->assertTrue($this->valkey_glide->get('{k}a') === $this->valkey_glide);
+                        $this->assertTrue($this->valkey_glide->$method($keys) === $this->valkey_glide);
+                        $this->assertTrue($this->valkey_glide->exists('{k}a') === $this->valkey_glide);
+                        $this->assertEquals([$method, ['v', 2, 0]], [$method, $this->valkey_glide->exec()]);
+                    }
+
+                    /* With OPT_PREFIX the queued command deletes the prefixed keys */
+                    $this->valkey_glide->set("{$p}a", 'v');
+                    $this->valkey_glide->set("{$p}b", 'v');
+                    $this->valkey_glide->set('a', 'v');
+                    $prefixed->multi($mode);
+                    $this->assertTrue($prefixed->$method(['a', 'b']) === $prefixed);
+                    $this->assertEquals([$method, [2]], [$method, $prefixed->exec()]);
+                    $this->assertKeyMissing("{$p}a", $this->valkey_glide);
+                    $this->assertKeyEquals('v', 'a', $this->valkey_glide);
+                }
+            }
+        } finally {
+            $prefixed->close();
+            $this->valkey_glide->del('{k}a', '{k}b', 'a', "{$p}a", "{$p}b");
+        }
+    }
+
+    /* del() in a batch returns the client without keeping an extra reference to it */
+    public function testDelInBatchReleasesClient()
+    {
+        foreach ([ValkeyGlide::MULTI, ValkeyGlide::PIPELINE] as $mode) {
+            $client = $this->newInstance();
+            $client->multi($mode);
+            $client->del('{k}a');
+            $client->del('{k}a', '{k}b');
+            $client->del(['{k}a', '{k}b']);
+            $client->unlink('{k}a');
+            $client->unlink(['{k}a', '{k}b']);
+            $this->assertEquals([0, 0, 0, 0, 0], $client->exec());
+
+            $ref = WeakReference::create($client);
+            unset($client);
+            $this->assertNull($ref->get());
+        }
+    }
+
     public function testFlushDB()
     {
         $this->assertTrue($this->valkey_glide->flushdb());

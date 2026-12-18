@@ -168,7 +168,7 @@ int execute_core_command(valkey_glide_object* valkey_glide,
             ZVAL_FALSE(return_value);
         }
 
-        /* Free the result - handle_string_response doesn't free it */
+        /* Free the result */
         free_command_result(result);
     } else {
         VALKEY_LOG_ERROR("execute_core_command", "Command execution failed - NULL result");

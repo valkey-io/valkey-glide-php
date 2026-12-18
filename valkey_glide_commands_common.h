@@ -211,14 +211,11 @@ int execute_info_command(zval* object, int argc, zval* return_value, zend_class_
 int execute_getbit_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_setbit_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_del_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
-int execute_del_array(const void* glide_client,
-                      HashTable*  keys_hash,
-                      long*       output_value,
-                      zval*       return_value);
-int execute_unlink_array(const void* glide_client,
-                         HashTable*  keys_hash,
-                         long*       output_value,
-                         zval*       return_value);
+int execute_keys_array_command(valkey_glide_object* valkey_glide,
+                               enum RequestType     cmd_type,
+                               HashTable*           keys_hash,
+                               zval*                object,
+                               zval*                return_value);
 int execute_strlen_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_setrange_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 int execute_getset_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
