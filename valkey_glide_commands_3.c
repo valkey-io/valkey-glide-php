@@ -1370,7 +1370,7 @@ int execute_fcall_command(zval* object, int argc, zval* return_value, zend_class
 
     /* Parse parameters */
     if (zend_parse_method_parameters(
-            argc, object, "Osa|a", &object, ce, &name, &name_len, &keys_array, &args_array) ==
+            argc, object, "Os|aa", &object, ce, &name, &name_len, &keys_array, &args_array) ==
         FAILURE) {
         return 0;
     }
@@ -1397,7 +1397,7 @@ int execute_fcall_ro_command(zval* object, int argc, zval* return_value, zend_cl
 
     /* Parse parameters */
     if (zend_parse_method_parameters(
-            argc, object, "Osa|a", &object, ce, &name, &name_len, &keys_array, &args_array) ==
+            argc, object, "Os|aa", &object, ce, &name, &name_len, &keys_array, &args_array) ==
         FAILURE) {
         return 0;
     }
