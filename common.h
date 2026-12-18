@@ -452,7 +452,7 @@ typedef enum {
      * major release. Not a class constant yet (see valkey_glide_get_option_1()). */
     VALKEY_GLIDE_OPT_SERIALIZER     = 1,
     VALKEY_GLIDE_OPT_PREFIX         = 2, /* Key prefix applied to every key argument */
-    VALKEY_GLIDE_OPT_SCAN           = 4, /* SCAN behaviour: the SCAN_* bits */
+    VALKEY_GLIDE_OPT_SCAN           = 4, /* SCAN behaviour: SCAN_RETRY and SCAN_PREFIX bits */
     VALKEY_GLIDE_OPT_SLAVE_FAILOVER = 5, /* Cluster read routing; same value as PHPRedis */
     VALKEY_GLIDE_OPT_COMPRESSION    = 7, /* PHPRedis OPT_COMPRESSION; only COMPRESSION_NONE */
     VALKEY_GLIDE_OPT_REPLY_LITERAL  = 8, /* Return "OK" string instead of true for Ok responses */
@@ -482,12 +482,6 @@ typedef struct valkey_glide_persistent_client valkey_glide_persistent_client_t;
 #define VALKEY_GLIDE_SCAN_RETRY 1    /* Keep scanning past empty pages */
 #define VALKEY_GLIDE_SCAN_PREFIX 2   /* Prefix the SCAN MATCH pattern with OPT_PREFIX */
 #define VALKEY_GLIDE_SCAN_NOPREFIX 3 /* Send the SCAN MATCH pattern unchanged (default) */
-/* GLIDE only, not in PHPRedis: whether a finished "0" string iterator makes scan(), sScan(),
- * hScan() and zScan() return false. RESTART is 8, outside the getOption() bitmask, so it can't be
- * mistaken for a bitmask such as SCAN_RETRY | SCAN_FINISHED_FALSE (5).
- * TODO(#572): remove both in 2.0, where it always does */
-#define VALKEY_GLIDE_SCAN_FINISHED_FALSE 4   /* Return false for a finished "0" iterator */
-#define VALKEY_GLIDE_SCAN_FINISHED_RESTART 8 /* Start a new scan from "0", deprecated (default) */
 
 /* OPT_SLAVE_FAILOVER modes - same values as PHPRedis RedisCluster::FAILOVER_* */
 typedef enum {
@@ -512,7 +506,6 @@ typedef struct {
     zend_string* prefix;             /* OPT_PREFIX: key prefix, NULL if unset */
     bool         scan_prefix;        /* OPT_SCAN SCAN_PREFIX: prefix the SCAN MATCH pattern */
     bool         scan_retry;         /* OPT_SCAN SCAN_RETRY: skip empty SCAN pages */
-    bool         scan_false_at_end;  /* OPT_SCAN SCAN_FINISHED_FALSE: "0" iterator returns false */
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
     bool server_assisted_cache; /* client_side_cache has server_assisted: keep CLIENT TRACKING on */
