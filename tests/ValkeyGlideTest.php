@@ -4490,6 +4490,72 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertFalse($this->valkey_glide->msetnx([])); // set ø → FALSE
     }
 
+    /* Values that are not strings are converted, sent as strings, and their conversions freed */
+    public function testMsetNonStringValues()
+    {
+        $stringable = new class {
+            public string $value = '';
+
+            public function __toString(): string
+            {
+                return $this->value . '!';
+            }
+        };
+        $stringable->value = str_repeat('s', 1000);
+        $ref = 'r';
+
+        $this->valkey_glide->del('{mset}a', '{mset}b', '{mset}c', '{mset}d', '{mset}e');
+        $this->assertTrue($this->valkey_glide->mset(
+            ['{mset}a' => 12345, '{mset}b' => 1.5, '{mset}c' => $stringable, '{mset}d' => &$ref]
+        ));
+        $this->assertEquals(
+            ['12345', '1.5', $stringable->value . '!', 'r'],
+            $this->valkey_glide->mget(['{mset}a', '{mset}b', '{mset}c', '{mset}d'])
+        );
+        $this->assertTrue($this->valkey_glide->msetnx(['{mset}e' => 678]));
+        $this->assertEquals('678', $this->valkey_glide->get('{mset}e'));
+
+        $calls = [
+            'mset int' => fn() => $this->valkey_glide->mset(['{mset}a' => 12345]),
+            'mset Stringable' => fn() => $this->valkey_glide->mset(['{mset}c' => $stringable]),
+            'mset reference' => function () use (&$ref) {
+                $ref = str_repeat('r', 1000) . mt_rand();
+                return $this->valkey_glide->mset(['{mset}d' => &$ref]);
+            },
+            'mset float' => fn() => $this->valkey_glide->mset(['{mset}b' => 1.5]),
+            'msetnx int' => fn() => $this->valkey_glide->msetnx(['{mset}e' => 678]),
+        ];
+        /* In a batch the arguments are copied when queued and freed at once */
+        if ($this->havePipeline()) {
+            $calls['mset Stringable, pipeline'] = function () use ($stringable) {
+                $this->valkey_glide->pipeline();
+                $this->valkey_glide->mset(['{mset}c' => $stringable]);
+                return $this->valkey_glide->exec();
+            };
+        }
+        if ($this->haveMulti()) {
+            $calls['mset int, multi'] = function () {
+                $this->valkey_glide->multi();
+                $this->valkey_glide->mset(['{mset}a' => 12345]);
+                return $this->valkey_glide->exec();
+            };
+        }
+        foreach ($calls as $call) {
+            for ($i = 0; $i < 20; $i++) {
+                $call();
+            }
+            /* Before the fix each call leaked the converted string: 32 bytes for an int, and the
+             * whole string for a Stringable or a referenced value */
+            $before = memory_get_usage();
+            for ($i = 0; $i < 500; $i++) {
+                $call();
+            }
+            $this->assertLT(4096, memory_get_usage() - $before);
+        }
+
+        $this->valkey_glide->del('{mset}a', '{mset}b', '{mset}c', '{mset}d', '{mset}e');
+    }
+
 
 
     public function testZAddFirstArg()

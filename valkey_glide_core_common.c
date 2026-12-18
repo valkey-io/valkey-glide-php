@@ -794,12 +794,17 @@ int prepare_key_value_pairs_args(core_command_args_t* args,
             (*cmd_args_len)[arg_idx] = Z_STRLEN_P(data);
             arg_idx++;
         } else {
-            /* Convert non-string value to string using safe method */
+            /* Convert non-string value to string using safe method. Keep a tracked copy, which
+             * free_core_args() frees, and release the converted string */
             zend_string* str = zval_get_string(data);
             if (str) {
-                (*cmd_args)[arg_idx]     = (uintptr_t) ZSTR_VAL(str);
-                (*cmd_args_len)[arg_idx] = ZSTR_LEN(str);
+                size_t len               = ZSTR_LEN(str);
+                char*  str_copy          = estrndup(ZSTR_VAL(str), len);
+                (*cmd_args)[arg_idx]     = (uintptr_t) str_copy;
+                (*cmd_args_len)[arg_idx] = len;
+                add_tracked_string(*allocated_strings, allocated_count, str_copy);
                 arg_idx++;
+                zend_string_release(str);
             }
         }
     }
