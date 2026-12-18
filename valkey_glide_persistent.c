@@ -632,8 +632,11 @@ void valkey_glide_release_client(valkey_glide_object* valkey_glide, bool closing
     }
 
     /* The object no longer answers for the handle; a kept client is tracked
-     * again by the object that reuses it */
-    valkey_glide_prefix_untrack_client(valkey_glide->glide_client);
+     * again by the object that reuses it. A pinned client stays tracked until it is closed, so
+     * the running method's prefix and errors still reach the object */
+    if (!valkey_glide_client_pinned(valkey_glide->glide_client)) {
+        valkey_glide_prefix_untrack_client(valkey_glide->glide_client);
+    }
 
     if (valkey_glide->persistent) {
         persistent_release(valkey_glide, closing);

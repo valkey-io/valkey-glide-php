@@ -807,6 +807,8 @@ bool valkey_glide_set_failover(valkey_glide_object* valkey_glide, zval* value) {
     } else if (valkey_glide->is_watching) {
         refusal =
             "OPT_SLAVE_FAILOVER cannot be changed while keys are watched; call unwatch() first";
+    } else if (valkey_glide_client_pinned(valkey_glide->glide_client)) {
+        refusal = "OPT_SLAVE_FAILOVER cannot be changed while a command runs on the client";
     } else {
         char client_key[32];
         snprintf(client_key,
@@ -1482,11 +1484,77 @@ int execute_setnx_command(zval* object, int argc, zval* return_value, zend_class
     }
 }
 
-/* Methods running now, counted by the method wrapper. While one runs, core clients are closed
- * after the outermost one returns: it may hold a handle that user code in its arguments closes. */
-ZEND_TLS uint32_t g_calls_in_flight = 0;
+/* Clients that running methods hold, pinned by the method wrapper. A pinned client is closed
+ * after its method returns: user code in the method's arguments may close it. */
+typedef struct {
+    const void** handles;
+    uint32_t     count;
+    uint32_t     capacity;
+} pinned_clients_t;
 
-static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb);
+ZEND_TLS pinned_clients_t g_pinned = {NULL, 0, 0};
+
+/* A core client whose close is postponed, with its resolver. A client closed inside a resolver
+ * callable is closed after the core call that ran the callable (create_client(), or a lazy
+ * client's first command or batch) returns, a pinned one after its methods return, else at
+ * request shutdown.
+ * A bailout out of a callable leaves the core's runtime context entered, so a
+ * close after it still does not wait; that path is undefined anyway, since
+ * the longjmp crosses Rust frames */
+typedef struct deferred_close {
+    const void*             glide_client;
+    AddressResolverCallback resolver_cb;
+    pid_t                   pid;
+    struct deferred_close*  next;
+} deferred_close_t;
+
+ZEND_TLS deferred_close_t* g_deferred_closes = NULL;
+
+bool valkey_glide_client_pinned(const void* glide_client) {
+    for (uint32_t i = g_pinned.count; i > 0; i--) {
+        if (g_pinned.handles[i - 1] == glide_client) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void valkey_glide_client_pin(const void* glide_client) {
+    if (g_pinned.count == g_pinned.capacity) {
+        g_pinned.capacity = g_pinned.capacity ? g_pinned.capacity * 2 : 8;
+        g_pinned.handles  = perealloc(g_pinned.handles, g_pinned.capacity * sizeof(void*), 1);
+    }
+    g_pinned.handles[g_pinned.count++] = glide_client;
+}
+
+void valkey_glide_client_unpin(const void* glide_client) {
+    for (uint32_t i = g_pinned.count; i > 0; i--) {
+        if (g_pinned.handles[i - 1] == glide_client) {
+            g_pinned.handles[i - 1] = g_pinned.handles[--g_pinned.count];
+            break;
+        }
+    }
+    if (g_deferred_closes) {
+        valkey_glide_run_deferred_closes();
+    }
+}
+
+/* Drops the pins a bailout out of a method left */
+void valkey_glide_clients_unpin_all(void) {
+    pefree(g_pinned.handles, 1);
+    g_pinned.handles  = NULL;
+    g_pinned.count    = 0;
+    g_pinned.capacity = 0;
+}
+
+static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb) {
+    deferred_close_t* deferred = emalloc(sizeof(*deferred));
+    deferred->glide_client     = glide_client;
+    deferred->resolver_cb      = resolver_cb;
+    deferred->pid              = getpid();
+    deferred->next             = g_deferred_closes;
+    g_deferred_closes          = deferred;
+}
 
 static void close_glide_client_now(const void* glide_client) {
     valkey_glide_prefix_untrack_client(glide_client);
@@ -1500,88 +1568,53 @@ void close_glide_client(const void* glide_client) {
     if (!glide_client) {
         return;
     }
-    if (g_calls_in_flight > 0) {
+    if (valkey_glide_client_pinned(glide_client)) {
         defer_close(glide_client, NULL);
         return;
     }
     close_glide_client_now(glide_client);
 }
 
-/* A core client closed inside a resolver callable or while a method runs, with its resolver.
- * These are closed after the core call that ran the callable (create_client(), or a
- * lazy client's first command or batch) or the outermost method returns, else at request shutdown.
- * A bailout out of a callable leaves the core's runtime context entered, so a
- * close after it still does not wait; that path is undefined anyway, since
- * the longjmp crosses Rust frames */
-typedef struct deferred_close {
-    const void*             glide_client;
-    AddressResolverCallback resolver_cb;
-    struct deferred_close*  next;
-} deferred_close_t;
-
-ZEND_TLS deferred_close_t* g_deferred_closes = NULL;
-
-static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb) {
-    deferred_close_t* deferred = emalloc(sizeof(*deferred));
-    deferred->glide_client     = glide_client;
-    deferred->resolver_cb      = resolver_cb;
-    deferred->next             = g_deferred_closes;
-    g_deferred_closes          = deferred;
-}
-
-void valkey_glide_call_enter(void) {
-    g_calls_in_flight++;
-}
-
-void valkey_glide_call_leave(void) {
-    if (g_calls_in_flight > 0 && --g_calls_in_flight == 0 && g_deferred_closes) {
-        valkey_glide_run_deferred_closes();
-    }
-}
-
-uint32_t valkey_glide_calls_suspend(void) {
-    uint32_t calls    = g_calls_in_flight;
-    g_calls_in_flight = 0;
-    return calls;
-}
-
-void valkey_glide_calls_resume(uint32_t calls) {
-    g_calls_in_flight = calls;
-}
-
-void valkey_glide_calls_reset(void) {
-    g_calls_in_flight = 0;
-}
-
 void valkey_glide_run_deferred_closes(void) {
-    if (valkey_glide_resolver_in_callable() || g_calls_in_flight > 0) {
+    if (valkey_glide_resolver_in_callable()) {
         return;
     }
-    /* Closing a client can run PHP code that defers another close */
-    while (g_deferred_closes) {
-        deferred_close_t* cur = g_deferred_closes;
-        g_deferred_closes     = cur->next;
-        if (cur->glide_client) {
+    /* Closing a client can run PHP code that defers another close or pins a client: scan again */
+    deferred_close_t** link = &g_deferred_closes;
+    while (*link) {
+        deferred_close_t* cur = *link;
+        if (cur->glide_client && valkey_glide_client_pinned(cur->glide_client)) {
+            link = &cur->next;
+            continue;
+        }
+        *link = cur->next;
+        /* A forked child does not own the parent's clients */
+        if (cur->glide_client && cur->pid == getpid()) {
+            valkey_glide_resolver_close(cur->resolver_cb);
             close_glide_client_now(cur->glide_client);
         }
         valkey_glide_resolver_release(cur->resolver_cb);
         efree(cur);
+        link = &g_deferred_closes;
     }
 }
 
 void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
     const void* glide_client = NULL;
-
-    /* A resolver call racing with the close falls back to the original address */
-    valkey_glide_resolver_close(valkey_glide->resolver_cb);
     if (valkey_glide->glide_client && valkey_glide->client_pid == getpid()) {
         glide_client = valkey_glide->glide_client;
+    }
+    /* A running method keeps resolving until its client is closed */
+    bool pinned = glide_client && valkey_glide_client_pinned(glide_client);
+    if (!pinned) {
+        /* A resolver call racing with the close falls back to the original address */
+        valkey_glide_resolver_close(valkey_glide->resolver_cb);
     }
     valkey_glide->glide_client = NULL;
     /* Inside a resolver callable the core would drop the client without
      * waiting for its threads, which may still call its resolver: close both
-     * once no callable runs. The same while a method runs. */
-    if (valkey_glide_resolver_in_callable() || g_calls_in_flight > 0) {
+     * once no callable runs. The same while a method runs on the client. */
+    if (valkey_glide_resolver_in_callable() || pinned) {
         if (glide_client || valkey_glide->resolver_cb) {
             defer_close(glide_client, valkey_glide->resolver_cb);
         }

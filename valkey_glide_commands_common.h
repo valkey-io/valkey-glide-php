@@ -130,16 +130,16 @@ void close_glide_client(const void* glide_client);
 void valkey_glide_close_client(valkey_glide_object* valkey_glide);
 
 /* Close the core clients that valkey_glide_close_client() deferred because a
- * resolver callable or a method was running. Does nothing while one still runs. */
+ * resolver callable or a method was running. Does nothing while a callable still runs, and keeps
+ * the clients that are still pinned. */
 void valkey_glide_run_deferred_closes(void);
 
-/* Count of running methods (see close_glide_client()), kept by the method wrapper. A loop that
- * runs user code for long (subscribe()) suspends the count and resumes it. */
-void     valkey_glide_call_enter(void);
-void     valkey_glide_call_leave(void);
-uint32_t valkey_glide_calls_suspend(void);
-void     valkey_glide_calls_resume(uint32_t calls);
-void     valkey_glide_calls_reset(void);
+/* The method wrapper pins the client of each running method, so it is closed after the method
+ * returns (see close_glide_client()). */
+bool valkey_glide_client_pinned(const void* glide_client);
+void valkey_glide_client_pin(const void* glide_client);
+void valkey_glide_client_unpin(const void* glide_client);
+void valkey_glide_clients_unpin_all(void);
 
 /* Exception message for a client used after fork() */
 #define VALKEY_GLIDE_FORK_ERROR "Cannot use a client created before fork() in the child process"

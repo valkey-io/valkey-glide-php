@@ -95,9 +95,16 @@ try {
 
     $result = 'callback not called';
     $subscriber->subscribe([$channel], function ($client, $ch, $msg) use ($other, $admin, $name, &$result) {
-        $before = str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
+        $listed = fn () => str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
+        $before = $listed();
         $other->close();
-        $after = str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
+        // The server may take a moment to drop the connection, but not until subscribe() returns
+        for ($i = 0, $after = true; $i < 40 && $after; $i++) {
+            $after = $listed();
+            if ($after) {
+                usleep(50000);
+            }
+        }
         $result = $before && !$after ? 'closed at once' : "before=$before after=$after";
         $client->close();
     });

@@ -4594,6 +4594,35 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
     }
 
+    /* The prefix of a client that user code closes still applies to the call that is running */
+    public function testClientClosedDuringArgumentConversionWithPrefix()
+    {
+        $p = self::KEY_PREFIX;
+        $this->valkey_glide->del("{$p}a");
+        $this->valkey_glide->del('a');
+
+        try {
+            $client = $this->newPrefixedInstance();
+            $value = new class ($client) {
+                public function __construct(private $client)
+                {
+                }
+
+                public function __toString(): string
+                {
+                    $this->client->close();
+                    return 'v';
+                }
+            };
+            $this->assertTrue($client->mset(['a' => $value]));
+            $this->assertEquals('v', $this->valkey_glide->get("{$p}a"));
+            $this->assertFalse($this->valkey_glide->get('a'));
+        } finally {
+            $this->valkey_glide->del("{$p}a");
+            $this->valkey_glide->del('a');
+        }
+    }
+
     public function testZAddFirstArg()
     {
         $this->valkey_glide->del('100');

@@ -1046,14 +1046,19 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         return;
     }
 
-    /* Counted, so a client the handler's user code closes stays open until it returns */
-    bool counted = !wrapped_without_client(func->common.function_name);
-    if (counted) {
-        valkey_glide_call_enter();
+    /* Pinned, so a client that user code in the handler closes stays open until it returns */
+    const void* pinned = NULL;
+    if (!wrapped_without_client(func->common.function_name)) {
+        valkey_glide_object* valkey_glide =
+            VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, object);
+        pinned = valkey_glide->glide_client;
+    }
+    if (pinned) {
+        valkey_glide_client_pin(pinned);
     }
     valkey_glide_io_error_call(handler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-    if (counted) {
-        valkey_glide_call_leave();
+    if (pinned) {
+        valkey_glide_client_unpin(pinned);
     }
 }
 
@@ -1185,9 +1190,9 @@ PHP_MSHUTDOWN_FUNCTION(valkey_glide) {
 PHP_RSHUTDOWN_FUNCTION(valkey_glide) {
     /* Clients still open (in static properties, for example) are freed after this */
     valkey_glide_resolver_request_shutdown();
-    /* Clients closed inside a resolver callable or a method that nothing has closed since;
-     * request shutdown has reset the callable count, and a bailout skips a method's leave */
-    valkey_glide_calls_reset();
+    /* Clients closed inside a resolver callable or while pinned that nothing has closed since;
+     * request shutdown has reset the callable count, and a bailout out of a method left its pin */
+    valkey_glide_clients_unpin_all();
     valkey_glide_run_deferred_closes();
     /* Pub/sub callbacks registered by this request are request memory */
     valkey_glide_pubsub_request_shutdown();

@@ -958,12 +958,33 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
      */
     public function testPubSubCloseOtherClientInCallback()
     {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The subscriber script connects without TLS or auth');
+        }
         [$result, $error, $exit_code] = $this->runCallbackSubscriber(
             'subscriber_close_other_in_callback.php',
             'test_close_other_cb_' . uniqid()
         );
         $this->assertNull($error);
         $this->assertEquals('closed at once', $result);
+        $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
+     * A subscription started while a method converts its arguments does not unprotect that
+     * method's client: a callback closes it and the method still finishes.
+     */
+    public function testPubSubNestedSubscriptionKeepsOuterClient()
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The subscriber script connects without TLS or auth');
+        }
+        [$result, $error, $exit_code] = $this->runCallbackSubscriber(
+            'subscriber_nested_in_conversion.php',
+            'test_nested_conversion_' . uniqid()
+        );
+        $this->assertNull($error);
+        $this->assertEquals('finished', $result);
         $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
     }
 

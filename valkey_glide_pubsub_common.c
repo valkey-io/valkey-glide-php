@@ -499,8 +499,6 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
     info->unsub_type        = unsub_type;
     info->in_subscribe_mode = true;
 
-    /* Callbacks run for as long as the subscription: a client they close is closed at once */
-    uint32_t calls = valkey_glide_calls_suspend();
     while (info->is_active && zend_hash_num_elements(info->subscribed_channels) > 0) {
         pubsub_message* msg = NULL;
 
@@ -597,8 +595,6 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
             break;
         }
     }
-
-    valkey_glide_calls_resume(calls);
 
     // Drops not reported yet because of the once-per-second limit
     mutex_lock(&info->queue_mutex);
