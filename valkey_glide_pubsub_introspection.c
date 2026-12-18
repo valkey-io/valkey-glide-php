@@ -13,6 +13,7 @@
 
 // Helper: Execute PUBSUB NUMSUB or PUBSUB SHARDNUMSUB with an array of channels
 static void execute_numsub_command(const void*      connection,
+                                   zval*            client_obj,
                                    zval*            arg,
                                    enum RequestType request_type,
                                    const char*      log_name,
@@ -24,27 +25,31 @@ static void execute_numsub_command(const void*      connection,
         RETURN_FALSE;
     }
 
-    HashTable* channels_ht = Z_ARRVAL_P(arg);
-    uint32_t   argc        = zend_hash_num_elements(channels_ht);
+    uint32_t      argc     = 0;
+    zend_string** channels = pubsub_strings_from_array(Z_ARRVAL_P(arg), &argc);
+    if (!channels) {
+        RETURN_FALSE;
+    }
+    connection = pubsub_current_client(client_obj);
+    if (!connection) {
+        pubsub_strings_free(channels, argc);
+        RETURN_FALSE;
+    }
 
     uintptr_t*     args     = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
     unsigned long* args_len = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
-    uint32_t i = 0;
-    zval*    channel_zv;
-    ZEND_HASH_FOREACH_VAL(channels_ht, channel_zv) {
-        convert_to_string(channel_zv);
-        args[i]     = (uintptr_t) Z_STRVAL_P(channel_zv);
-        args_len[i] = Z_STRLEN_P(channel_zv);
-        i++;
+    for (uint32_t i = 0; i < argc; i++) {
+        args[i]     = (uintptr_t) ZSTR_VAL(channels[i]);
+        args_len[i] = ZSTR_LEN(channels[i]);
     }
-    ZEND_HASH_FOREACH_END();
 
     struct CommandResult* result = pubsub_command(connection, request_type, argc, args, args_len);
     if (args)
         efree(args);
     if (args_len)
         efree(args_len);
+    pubsub_strings_free(channels, argc);
 
     if (result && result->response && !result->command_error) {
         command_response_to_zval(result->response, return_value, 0, false);
@@ -62,6 +67,22 @@ static void execute_numsub_command(const void*      connection,
     }
 }
 
+// Convert a CHANNELS or SHARDCHANNELS pattern without changing the caller's
+// value, then read the client again: the conversion may run user code that
+// closes it. NULL with an exception thrown on failure
+static zend_string* pubsub_pattern_arg(zval* arg, const void** connection, zval* client_obj) {
+    zend_string* pattern = zval_try_get_string(arg);
+    if (!pattern) {
+        return NULL;
+    }
+    *connection = pubsub_current_client(client_obj);
+    if (!*connection) {
+        zend_string_release(pattern);
+        return NULL;
+    }
+    return pattern;
+}
+
 void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connection) {
     zend_string* subcommand;
     zval*        arg = NULL;
@@ -72,6 +93,12 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
     Z_PARAM_ZVAL(arg)
     ZEND_PARSE_PARAMETERS_END();
 
+    // Z_PARAM_STR() calls __toString() on objects, which may have closed the client
+    connection = pubsub_current_client(ZEND_THIS);
+    if (!connection) {
+        RETURN_FALSE;
+    }
+
     const char* cmd     = ZSTR_VAL(subcommand);
     size_t      cmd_len = ZSTR_LEN(subcommand);
 
@@ -81,10 +108,16 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         uintptr_t*     args     = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
         unsigned long* args_len = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
+        zend_string* pattern = NULL;
         if (arg) {
-            convert_to_string(arg);
-            args[0]     = (uintptr_t) Z_STRVAL_P(arg);
-            args_len[0] = Z_STRLEN_P(arg);
+            pattern = pubsub_pattern_arg(arg, &connection, ZEND_THIS);
+            if (!pattern) {
+                efree(args);
+                efree(args_len);
+                RETURN_FALSE;
+            }
+            args[0]     = (uintptr_t) ZSTR_VAL(pattern);
+            args_len[0] = ZSTR_LEN(pattern);
         }
 
         struct CommandResult* result =
@@ -104,6 +137,8 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             efree(args);
         if (args_len)
             efree(args_len);
+        if (pattern)
+            zend_string_release(pattern);
 
         if (result && result->response && !result->command_error) {
             command_response_to_zval(result->response, return_value, 0, false);
@@ -122,6 +157,7 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
     } else if (strcasecmp(cmd, "numsub") == 0) {
         // PUBSUB NUMSUB [channel ...]
         execute_numsub_command(connection,
+                               ZEND_THIS,
                                arg,
                                (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubNumSub,
                                "pubsub_numsub",
@@ -137,10 +173,16 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         uintptr_t*     args        = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
         unsigned long* args_len    = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
+        zend_string* pattern = NULL;
         if (has_pattern) {
-            convert_to_string(arg);
-            args[0]     = (uintptr_t) Z_STRVAL_P(arg);
-            args_len[0] = Z_STRLEN_P(arg);
+            pattern = pubsub_pattern_arg(arg, &connection, ZEND_THIS);
+            if (!pattern) {
+                efree(args);
+                efree(args_len);
+                RETURN_FALSE;
+            }
+            args[0]     = (uintptr_t) ZSTR_VAL(pattern);
+            args_len[0] = ZSTR_LEN(pattern);
         }
 
         struct CommandResult* result =
@@ -160,6 +202,8 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             efree(args);
         if (args_len)
             efree(args_len);
+        if (pattern)
+            zend_string_release(pattern);
 
         if (result && result->response && !result->command_error) {
             command_response_to_zval(result->response, return_value, 0, false);
@@ -178,6 +222,7 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
     } else if (strcasecmp(cmd, "shardnumsub") == 0) {
         // PUBSUB SHARDNUMSUB [shardchannel ...]
         execute_numsub_command(connection,
+                               ZEND_THIS,
                                arg,
                                (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubShardNumSub,
                                "pubsub_shardnumsub",
