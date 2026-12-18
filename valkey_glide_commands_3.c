@@ -576,11 +576,21 @@ static int process_function_command_reposonse(CommandResponse* response,
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP_FUNCTION, true);
 }
 
+/* FCALL on ValkeyGlideCluster: a nil inside a returned table is null, as eval() returns it there
+ * (PHPRedis RedisCluster has no fcall()) */
 static int process_fcall_command_reposonse(CommandResponse* response,
                                            void*            output,
                                            zval*            return_value) {
     return command_response_to_zval(
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, false);
+}
+
+/* FCALL on ValkeyGlide: a Lua nil (or false) inside a returned table is false, as in PHPRedis */
+static int process_standalone_fcall_command_response(CommandResponse* response,
+                                                     void*            output,
+                                                     zval*            return_value) {
+    return command_response_to_zval(
+        response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, true);
 }
 
 /* Execute a FUNCTION command using the Valkey Glide client */
@@ -1293,18 +1303,18 @@ static int execute_fcall_command_internal(zval*                object,
      * __toString) throws; do not send or queue the command in that case */
     bool conversion_failed = EG(exception) != NULL;
 
+    z_result_processor_t processor =
+        instanceof_function(Z_OBJCE_P(object), get_valkey_glide_cluster_ce())
+            ? process_fcall_command_reposonse
+            : process_standalone_fcall_command_response;
+
     CommandResult* result = NULL;
     if (conversion_failed) {
         /* Nothing to send; fall through to the cleanup below */
     } else if (valkey_glide->is_in_batch_mode) {
         /* Create batch-compatible processor wrapper */
-        int res = buffer_command_for_batch(valkey_glide,
-                                           command_type,
-                                           cmd_args,
-                                           args_len,
-                                           arg_count,
-                                           NULL,
-                                           process_fcall_command_reposonse);
+        int res = buffer_command_for_batch(
+            valkey_glide, command_type, cmd_args, args_len, arg_count, NULL, processor);
     } else {
         result = execute_command(valkey_glide->glide_client,
                                  command_type, /* command type */
@@ -1356,7 +1366,7 @@ static int execute_fcall_command_internal(zval*                object,
     }
 
     /* FCALL can return various types */
-    status = process_fcall_command_reposonse(result->response, NULL, return_value);
+    status = processor(result->response, NULL, return_value);
     free_command_result(result);
     return status;
 }

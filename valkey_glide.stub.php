@@ -1335,7 +1335,10 @@ class ValkeyGlide
      *                         and other data.
      *
      * @return mixed Lua scripts may return arbitrary data so this method can return
-     *               strings, arrays, nested arrays, etc.
+     *               strings, arrays, nested arrays, etc. A Lua nil or false is returned
+     *               as false, including inside a returned table, as PHPRedis Redis does.
+     *               eval_ro(), evalsha() and evalsha_ro() return the same way.
+     *               ValkeyGlideCluster returns null instead, as PHPRedis RedisCluster does.
      */
     public function eval(string $script, array $args = [], int $num_keys = 0): mixed;
 
@@ -1508,7 +1511,11 @@ class ValkeyGlide
      * @param array  $args  Optional list of args
      *
      * @return mixed        Function may return arbitrary data so this method can return
-     *                      strings, arrays, nested arrays, etc.
+     *                      strings, arrays, nested arrays, etc. A Lua nil or false is
+     *                      returned as false, including inside a returned table, as in
+     *                      PHPRedis. fcall_ro() returns the same way. On ValkeyGlideCluster
+     *                      a top-level nil is false too, but a nil inside a table is null,
+     *                      as eval() returns it there.
      *
      * @see https://valkey.io/commands/fcall
      */
