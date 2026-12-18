@@ -197,6 +197,8 @@ class ClientConstructorMock
      * @param int|null $recovery_requests_queue_size  Maximum number of requests buffered during cluster recovery
      *                                                (0 to 4294967294). null keeps the core default (1000) and
      *                                                0 disables the queue.
+     * @param bool|null $disable_management_connections Whether to keep one connection per node, with
+     *                                                topology queries on the user connection.
      *
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
@@ -223,6 +225,7 @@ class ClientConstructorMock
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
         ?int $recovery_requests_queue_size = null,
+        ?bool $disable_management_connections = null,
     ): \Connection_request\ConnectionRequest;
 
     /**
