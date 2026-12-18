@@ -18,8 +18,12 @@ defined('VALKEY_GLIDE_PHP_TESTRUN') or die("Use TestValkeyGlide.php to run tests
  * not know is rejected before the ACL check, so the reach pass skips, per
  * prefixCheckMinVersions(), calls the running server cannot check: hash field expiry, hSetEx(),
  * hPSetEx(), hGetEx() and delIfEq() before Valkey 9.0, hGetDel() before 9.1, and delex() and
- * sIsMemberIfExists() before 9.2. Over-prefixing, and arguments the server does not treat as keys
- * (SORT BY/GET patterns, SCAN MATCH), are not seen.
+ * sIsMemberIfExists() before 9.2. prefixCheckSkippedModes() lists the calls the client or
+ * server refuses before the ACL check in some mode; any other exception that comes with no ACL
+ * denial, except the server's own error reply, fails the check. Data a call needs (for the
+ * blocking pops) is written beforehand through the unrestricted client (prefixCheckSeeds()), so
+ * each measured call sends only the command it checks. Over-prefixing, and arguments the server
+ * does not treat as keys (SORT BY/GET patterns, SCAN MATCH), are not seen.
  *
  * Used by ValkeyGlideTest (and ValkeyGlideClusterTest) for every method but JSON, and by the
  * JSON test classes, which run against a server with the JSON module, for JSON methods.
@@ -181,13 +185,8 @@ trait ValkeyGlidePrefixCheckTrait
             'ttl' => fn ($c) => $c->ttl('k'),
             'type' => fn ($c) => $c->type('k'),
             'unlink' => [fn ($c) => $c->unlink('dst'), fn ($c) => $c->unlink('dst', 'k3'), fn ($c) => $c->unlink(['dst', 'k3'])],
-            'watch' => [
-                function ($c) {
-                    $ret = $c->watch('k', 'k2');
-                    $c->unwatch();
-                    return $ret;
-                },
-            ],
+            /* The check runs UNWATCH after the call, outside what it measures */
+            'watch' => [fn ($c) => $c->watch('k', 'k2')],
 
             /* scripts and functions: only the declared keys are prefixed */
             'eval' => fn ($c) => $c->eval('return 1', ['k', 'arg'], 1),
@@ -197,29 +196,14 @@ trait ValkeyGlidePrefixCheckTrait
             'fcall' => fn ($c) => $c->fcall('no_such_function', ['k'], ['arg']),
             'fcall_ro' => fn ($c) => $c->fcall_ro('no_such_function', ['k'], ['arg']),
 
-            /* lists */
+            /* lists (prefixCheckSeeds() fills list2 so the blocking pops return at once) */
             'blPop' => [
-                function ($c) {
-                    $c->rPush('list2', 'a');
-                    return $c->blPop(['list', 'list2'], 1);
-                },
-                function ($c) {
-                    $c->rPush('list2', 'a');
-                    return $c->blPop('list', 'list2', 1);
-                },
+                fn ($c) => $c->blPop(['list', 'list2'], 1),
+                fn ($c) => $c->blPop('list', 'list2', 1),
             ],
-            'brPop' => function ($c) {
-                $c->rPush('list2', 'a');
-                return $c->brPop(['list', 'list2'], 1);
-            },
-            'blmove' => function ($c) {
-                $c->rPush('list2', 'a');
-                return $c->blmove('list2', 'list', 'LEFT', 'RIGHT', 1);
-            },
-            'blmpop' => function ($c) {
-                $c->rPush('list2', 'a');
-                return $c->blmpop(1, ['list', 'list2'], 'LEFT');
-            },
+            'brPop' => fn ($c) => $c->brPop(['list', 'list2'], 1),
+            'blmove' => fn ($c) => $c->blmove('list2', 'list', 'LEFT', 'RIGHT', 1),
+            'blmpop' => fn ($c) => $c->blmpop(1, ['list', 'list2'], 'LEFT'),
             'lInsert' => fn ($c) => $c->lInsert('list', 'BEFORE', 'a', 'b'),
             'lLen' => fn ($c) => $c->lLen('list'),
             'lMove' => fn ($c) => $c->lMove('list', 'list2', 'LEFT', 'RIGHT'),
@@ -260,19 +244,10 @@ trait ValkeyGlidePrefixCheckTrait
             'sUnion' => fn ($c) => $c->sUnion('set', 'set2'),
             'sUnionStore' => fn ($c) => $c->sUnionStore('dst', 'set', 'set2'),
 
-            /* sorted sets */
-            'bzPopMax' => function ($c) {
-                $c->zAdd('zset2', 1, 'a');
-                return $c->bzPopMax(['zset', 'zset2'], 1);
-            },
-            'bzPopMin' => function ($c) {
-                $c->zAdd('zset2', 1, 'a');
-                return $c->bzPopMin(['zset', 'zset2'], 1);
-            },
-            'bzmpop' => function ($c) {
-                $c->zAdd('zset2', 1, 'a');
-                return $c->bzmpop(1, ['zset', 'zset2'], 'MIN');
-            },
+            /* sorted sets (prefixCheckSeeds() fills zset2 so the blocking pops return at once) */
+            'bzPopMax' => fn ($c) => $c->bzPopMax(['zset', 'zset2'], 1),
+            'bzPopMin' => fn ($c) => $c->bzPopMin(['zset', 'zset2'], 1),
+            'bzmpop' => fn ($c) => $c->bzmpop(1, ['zset', 'zset2'], 'MIN'),
             'zAdd' => fn ($c) => $c->zAdd('zset', 1, 'a', 2, 'b'),
             'zCard' => fn ($c) => $c->zCard('zset'),
             'zCount' => fn ($c) => $c->zCount('zset', '-inf', '+inf'),
@@ -388,11 +363,7 @@ trait ValkeyGlidePrefixCheckTrait
         ];
         if (!$this->prefixCheckIsCluster()) {
             /* The cluster client takes only separate keys */
-            $calls['watch'][] = function ($c) {
-                $ret = $c->watch(['k', 'k2']);
-                $c->unwatch();
-                return $ret;
-            };
+            $calls['watch'][] = fn ($c) => $c->watch(['k', 'k2']);
         }
         return $calls;
     }
@@ -427,11 +398,32 @@ trait ValkeyGlidePrefixCheckTrait
         ];
     }
 
-    /* Batch modes in which a method's command is refused before the ACL check, with the reason */
+    /* Modes in which a method (or one call, as method#index) is refused before the ACL check,
+     * with the reason. These calls are not run in that mode; any other exception that comes with
+     * no ACL denial fails the check */
     protected function prefixCheckSkippedModes(): array
     {
+        $scan = 'the client refuses SCAN commands in a batch';
+        /* blPop('a', 'b', $timeout) throws ArgumentCountError: the method takes only an array of keys */
+        $blPop = 'blPop() refuses separate key arguments';
         return [
             'watch' => ['multi' => 'WATCH inside MULTI is refused before the ACL check'],
+            'sscan' => ['pipeline' => $scan, 'multi' => $scan],
+            'hscan' => ['pipeline' => $scan, 'multi' => $scan],
+            'zscan' => ['pipeline' => $scan, 'multi' => $scan],
+            'blPop#1' => ['direct' => $blPop, 'pipeline' => $blPop, 'multi' => $blPop],
+        ];
+    }
+
+    /* Data written through the unrestricted client before each call of a method, so the call
+     * itself sends only the command it checks. Keys are given without the prefix */
+    protected function prefixCheckSeeds(): array
+    {
+        $list = fn ($raw, $p) => $raw->rPush("{$p}list2", 'a');
+        $zset = fn ($raw, $p) => $raw->zAdd("{$p}zset2", 1, 'a');
+        return [
+            'blPop' => $list, 'brPop' => $list, 'blmove' => $list, 'blmpop' => $list,
+            'bzPopMax' => $zset, 'bzPopMin' => $zset, 'bzmpop' => $zset,
         ];
     }
 
@@ -514,7 +506,9 @@ trait ValkeyGlidePrefixCheckTrait
         $known = array_merge($public, array_map(fn ($m) => $m->name, (new ReflectionClass($other))->getMethods()));
         $this->assertEquals([], array_values(array_diff($listed, $known)));
         $this->assertEquals([], array_values(array_diff(array_keys($this->prefixCheckMinVersions()), $listed)));
-        $this->assertEquals([], array_values(array_diff(array_keys($this->prefixCheckSkippedModes()), $listed)));
+        $skippedModes = array_map(fn ($k) => explode('#', $k)[0], array_keys($this->prefixCheckSkippedModes()));
+        $this->assertEquals([], array_values(array_diff($skippedModes, $listed)));
+        $this->assertEquals([], array_values(array_diff(array_keys($this->prefixCheckSeeds()), $listed)));
     }
 
     /* Run both passes over $calls (method => call or list of calls) and assert that no key or
@@ -547,30 +541,43 @@ trait ValkeyGlidePrefixCheckTrait
                     foreach (is_array($list) ? $list : [$list] as $i => $call) {
                         foreach (['direct', 'pipeline', 'multi'] as $mode) {
                             $name = sprintf('%s #%d (%s)', $method, $i, $mode);
-                            $skipMode = $this->prefixCheckSkippedModes()[$method][$mode] ?? null;
+                            $skipModes = $this->prefixCheckSkippedModes();
+                            $skipMode = $skipModes["$method#$i"][$mode] ?? $skipModes[$method][$mode] ?? null;
                             if ($skipMode !== null) {
                                 if ($pass === 'reach') {
                                     $skipped[$skipMode][] = $name;
                                 }
                                 continue;
                             }
+                            $seed = $this->prefixCheckSeeds()[$method] ?? null;
+                            if ($seed) {
+                                $seed($this->valkey_glide, $p);
+                            }
                             $this->prefixCheckAcl('LOG', 'RESET');
-                            $refused = $this->prefixCheckCall($client, $call, $mode);
+                            $error = $this->prefixCheckCall($client, $call, $mode);
                             $denials = $this->prefixCheckDenials();
+                            if ($method === 'watch') {
+                                $client->unwatch();
+                            }
+                            $tooOld = $minVersion !== null && !$this->minVersionCheck($minVersion);
 
                             foreach ($denials as $e) {
                                 if (!str_starts_with((string) ($e['object'] ?? ''), $p)) {
                                     $failures[] = sprintf('%s: %s %s sent without the prefix', $name, $e['reason'] ?? '?', $e['object'] ?? '?');
                                 }
                             }
-                            if ($pass === 'reach' && !$denials) {
-                                if ($minVersion !== null && !$this->minVersionCheck($minVersion)) {
+                            if ($denials) {
+                                continue;
+                            }
+                            if ($tooOld) {
+                                if ($pass === 'reach') {
                                     $skipped["needs Valkey $minVersion"][] = $name;
-                                } elseif ($refused !== null) {
-                                    $skipped[$refused][] = $name;
-                                } else {
-                                    $failures[] = "$name: sent no key or channel";
                                 }
+                            } elseif ($error !== null && !$this->prefixCheckIsServerError($error)) {
+                                /* Not a listed refusal: a broken call or an unexpected failure */
+                                $failures[] = sprintf('%s (%s pass): %s: %s', $name, $pass, get_class($error), $error->getMessage());
+                            } elseif ($pass === 'reach') {
+                                $failures[] = "$name: sent no key or channel";
                             }
                         }
                     }
@@ -592,8 +599,16 @@ trait ValkeyGlidePrefixCheckTrait
         $this->assertEquals([], $failures);
     }
 
-    /* Run one call in $mode. Returns why the client refused it, or null */
-    protected function prefixCheckCall($client, callable $call, string $mode): ?string
+    /* Whether $error is the server's error reply, which some methods (FCALL, JSON) throw. The
+     * server got the command, so it saw its keys */
+    protected function prefixCheckIsServerError(Throwable $error): bool
+    {
+        return $error instanceof ValkeyGlideException
+            && str_contains($error->getMessage(), 'An error was signalled by the server');
+    }
+
+    /* Run one call in $mode. Returns what it threw, or null */
+    protected function prefixCheckCall($client, callable $call, string $mode): ?Throwable
     {
         try {
             if ($mode === 'pipeline') {
@@ -614,7 +629,7 @@ trait ValkeyGlidePrefixCheckTrait
                 } catch (Throwable $ignored) {
                 }
             }
-            return 'refused: ' . $e->getMessage();
+            return $e;
         }
     }
 }
