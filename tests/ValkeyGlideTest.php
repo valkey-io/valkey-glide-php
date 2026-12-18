@@ -12318,6 +12318,28 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
             $this->assertEquals($notices, count($messages));
         }
 
+        /* exec() raises the notices after it has built its result and freed the reply: an error
+         * handler that throws gets the first one, and the client and the next exec() work */
+        if (!$cluster) {
+            $this->valkey_glide->multi();
+            $this->valkey_glide->eval('return nil');
+            $this->valkey_glide->eval('return {false}');
+            set_error_handler(function (int $errno, string $errstr): bool {
+                throw new ErrorException($errstr, 0, $errno);
+            }, E_DEPRECATED);
+            try {
+                $this->valkey_glide->exec();
+                $this->assertTrue(false, 'exec() should throw from the error handler');
+            } catch (ErrorException $e) {
+                $this->assertStringContains('OPT_SCRIPT_NIL_AS_FALSE', $e->getMessage());
+            } finally {
+                restore_error_handler();
+            }
+            $this->valkey_glide->multi();
+            $this->valkey_glide->eval('return 1');
+            $this->assertEquals([], $this->evalReplyDeprecations([1], fn () => $this->valkey_glide->exec()));
+        }
+
         // With the option on there is no notice
         if (!$cluster) {
             $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE, true));
