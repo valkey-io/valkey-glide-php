@@ -10,12 +10,18 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "common.h"
+#include "logger.h"
+#include "valkey_glide_prefix.h"
 #include "zend_exceptions.h"
 
 zend_class_entry* get_valkey_glide_exception_ce(void);
 
 /* The core's default IAM token refresh interval */
 #define DEFAULT_REFRESH_INTERVAL_MS (300 * 1000)
+/* Shortest time between two calls of a callable from refresh_if_due(), so a provider that is
+ * down and slow does not delay every command */
+#define MIN_REFRESH_GAP_MS 1000
 
 #define EXPIRED_ERROR                                                                       \
     "credentialProvider result: the credentials have already expired (expiresAt is a Unix " \
@@ -438,10 +444,13 @@ static bool script_is_exiting(void) {
            (zend_is_unwind_exit(EG(exception)) || zend_is_graceful_exit(EG(exception)));
 }
 
-bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider) {
+bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
+                                            bool                                throw_on_error) {
     if (!provider->has_callable || provider->in_call) {
-        zend_throw_exception(
-            get_valkey_glide_exception_ce(), "credentialProvider cannot be called now", 0);
+        if (throw_on_error) {
+            zend_throw_exception(
+                get_valkey_glide_exception_ce(), "credentialProvider cannot be called now", 0);
+        }
         return false;
     }
 
@@ -492,13 +501,37 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
 
     /* exit() inside the callable stays pending, so the script stops */
     if (error && !script_is_exiting()) {
-        /* Chains the callable's exception, if any, as the previous one */
-        zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
+        if (throw_on_error) {
+            /* Chains the callable's exception, if any, as the previous one */
+            zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
+        } else {
+            /* The class name only: a message could hold anything the provider read */
+            VALKEY_LOG_WARN_FMT("credential_provider",
+                                "Renewal failed, keeping the previous credentials: %s%s%s%s",
+                                error,
+                                EG(exception) ? " (" : "",
+                                EG(exception) ? ZSTR_VAL(EG(exception)->ce->name) : "",
+                                EG(exception) ? ")" : "");
+            /* The wait before the next call counts from the end of this one */
+            provider->last_attempt_ms = monotonic_ms();
+            /* Releasing an exception can run a destructor that throws another one. A renewal
+             * failure never reaches the command, so drop them all */
+            while (EG(exception) && !script_is_exiting()) {
+                zend_clear_exception();
+            }
+        }
     }
     if (provider->free_pending) {
         provider_free_now(provider);
     } else {
         provider->in_call = false;
+        /* The minimum wait before the next call counts from the end of this one */
+        provider->last_attempt_ms = monotonic_ms();
+    }
+    /* Releasing the callable can run its destructor, which can throw. The provider is gone
+     * here, and callable_depth still defers closes */
+    while (!throw_on_error && EG(exception) && !script_is_exiting()) {
+        zend_clear_exception();
     }
     callable_depth--;
     return installed;
@@ -523,11 +556,54 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
     provider->listed       = true;
     thread_providers       = provider;
 
-    if (!valkey_glide_credential_provider_fetch(provider)) {
+    if (!valkey_glide_credential_provider_fetch(provider, true)) {
         valkey_glide_credential_provider_free(provider);
         return NULL;
     }
     return provider;
+}
+
+static bool provider_is_due(const valkey_glide_credential_provider_t* provider) {
+    int64_t now = monotonic_ms();
+    if (now - provider->last_attempt_ms < MIN_REFRESH_GAP_MS) {
+        return false;
+    }
+    /* Half the interval, so the core's refresh tick signs with recent credentials */
+    if (now - provider->last_success_ms >= provider->interval_ms / 2) {
+        return true;
+    }
+    return provider->expires_at_ms > 0 &&
+           provider->expires_at_ms - wall_clock_ms() <= provider->interval_ms;
+}
+
+bool valkey_glide_credential_refresh_if_due(const void* glide_client) {
+    if (!thread_providers) {
+        return true;
+    }
+    valkey_glide_object* valkey_glide = valkey_glide_prefix_find_object(glide_client);
+    if (!valkey_glide || !valkey_glide->credential_provider) {
+        return true;
+    }
+    valkey_glide_credential_provider_t* provider = valkey_glide->credential_provider;
+    /* With an exception pending, the callable would not run and the failure path would clear
+     * that exception */
+    if (!provider->has_callable || provider->in_call || provider->pid != getpid() ||
+        EG(exception) || !provider_is_due(provider)) {
+        return true;
+    }
+    /* A failure keeps the previous snapshot */
+    valkey_glide_credential_provider_fetch(provider, false);
+    return !script_is_exiting();
+}
+
+bool valkey_glide_credential_client_has_provider(const void* glide_client) {
+    if (!thread_providers) {
+        return false;
+    }
+    valkey_glide_object* valkey_glide = valkey_glide_prefix_find_object(glide_client);
+    return valkey_glide && valkey_glide->credential_provider &&
+           valkey_glide->credential_provider->has_callable &&
+           valkey_glide->credential_provider->pid == getpid();
 }
 
 void valkey_glide_credential_provider_set_owned(valkey_glide_credential_provider_t* provider) {
