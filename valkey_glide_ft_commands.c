@@ -385,8 +385,8 @@ int execute_ft_info_command(zval* object, int argc, zval* return_value, zend_cla
 }
 
 /* valkey-search 1.3 does not implement the FT.ALIAS* commands. Emit this first in each
- * ftAlias*() entry point, so every call gets the notice, even one with invalid arguments or a
- * closed client. Returns 0 from the caller if the error handler threw.
+ * ftAlias*() entry point, so every call on an open client gets the notice, even one with
+ * invalid arguments. Returns 0 from the caller if the error handler threw.
  * TODO(#512): remove the ftAlias*() methods. */
 #define FT_ALIAS_DEPRECATION_NOTICE()                                             \
     do {                                                                          \

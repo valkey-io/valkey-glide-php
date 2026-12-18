@@ -1081,14 +1081,14 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     {
         $this->valkey_glide->del('foo');
 
-        // The handler closes the client: set() returns false without sending
+        // The handler closes the client: set() throws without sending
         $client = $this->newInstance();
         set_error_handler(function () use ($client): bool {
             $client->close();
             return true;
         }, E_DEPRECATED);
         try {
-            $this->assertFalse($client->set('foo', 'closed', ['NXX']));
+            $this->assertThrowsGlideException('Client is closed', fn () => $client->set('foo', 'closed', ['NXX']));
         } finally {
             restore_error_handler();
         }
@@ -4851,7 +4851,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         try {
             foreach ($calls as $name => $call) {
                 $client = $this->newInstance();
-                $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
                 $object = $closing($client);
                 try {
                     $call($client, $object);
@@ -4863,7 +4862,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 $this->assertThrows(ValkeyGlideException::class, fn () => $client->get('{cc}a'));
             }
 
-            /* Without the option: false and the notice, and nothing is written, inside multi() too */
+            /* Nothing is written inside multi() either */
             $queued = [
                 'mset' => fn ($c, $o) => $c->mset(['{cc}a' => $o]),
                 'sort' => fn ($c, $o) => $c->sort($o),
@@ -4873,24 +4872,14 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 $client = $this->newInstance();
                 $client->multi();
                 $client->set('{cc}b', 'queued');
-                $notices = [];
-                set_error_handler(function (int $errno, string $errstr) use (&$notices) {
-                    $notices[] = $errstr;
-                    return true;
-                }, E_DEPRECATED);
-                try {
-                    $this->assertFalse($call($client, $closing($client)));
-                } finally {
-                    restore_error_handler();
-                }
-                $this->assertEquals([$name, 1], [$name, count($notices)]);
-                $this->assertStringContains('Client is closed', $notices[0] ?? '');
+                $object = $closing($client);
+                $this->assertThrowsGlideException('Client is closed', fn () => $call($client, $object), $name);
                 $this->assertFalse($this->valkey_glide->get('{cc}a'));
                 $this->assertFalse($this->valkey_glide->get('{cc}b'));
             }
 
-            /* An error handler that closes the client, and one that also throws: the exception is the
-             * outcome */
+            /* An error handler that closes the client, and one that also throws: the handler's
+             * exception is the outcome */
             $withHandler = function ($client, bool $throw, callable $call) {
                 set_error_handler(function () use ($client, $throw) {
                     $client->close();
@@ -4905,7 +4894,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             };
             $handled = ['mset' => fn ($c) => $c->mset(['{cc}a' => ['not a string']])];
             foreach ($handled as $name => $call) {
-                $this->assertFalse($withHandler($this->newInstance(), false, $call));
+                $client = $this->newInstance();
+                $this->assertThrowsGlideException('Client is closed', fn () => $withHandler($client, false, $call), $name);
                 $this->assertFalse($this->valkey_glide->get('{cc}a'));
                 try {
                     $withHandler($this->newInstance(), true, $call);
@@ -4932,7 +4922,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
             /* With OPT_PREFIX nothing is written to the prefixed key or to the bare one */
             $client = $this->newPrefixedInstance();
-            $this->assertFalse(@$client->mset(['a' => $closing($client)]));
+            $object = $closing($client);
+            $this->assertThrowsGlideException('Client is closed', fn () => $client->mset(['a' => $object]));
             $this->assertFalse($this->valkey_glide->get("{$p}a"));
             $this->assertFalse($this->valkey_glide->get('a'));
         } finally {
@@ -4948,7 +4939,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
     {
         $a = $this->newInstance();
         $b = $this->newInstance();
-        $b->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
         $key = $this->stringable(fn () => Fiber::suspend(), '{cc}f');
         $fa = new Fiber(fn () => $a->mget([$key]));
         $fb = new Fiber(fn () => $b->mget([$key]));
@@ -4988,7 +4978,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
             /* set() reads the client after converting its key */
             $client = $this->newInstance();
-            $this->assertFalse(@$client->set($reconnecting($client, 1), 'v'));
+            $key = $reconnecting($client, 1);
+            $this->assertThrowsGlideException('Client is closed', fn () => $client->set($key, 'v'));
             $this->assertFalse($this->valkey_glide->get('{cc}r'));
             $this->assertFalse($db1->get('{cc}r'));
             $this->assertTrue($client->set('{cc}r', 'after'));
@@ -4997,19 +4988,24 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             /* Inside multi(), with a new multi() opened on the new client: nothing is queued */
             $client = $this->newInstance();
             $client->multi();
-            $this->assertFalse(@$client->set($reconnecting($client, 0, true), 'v'));
+            $key = $reconnecting($client, 0, true);
+            $this->assertThrowsGlideException('Client is closed', fn () => $client->set($key, 'v'));
             $this->assertEquals([], $client->exec());
             $this->assertFalse($this->valkey_glide->get('{cc}r'));
 
             /* mget() reads the client before */
             $client = $this->newInstance();
-            $this->assertFalse(@$client->mget([$reconnecting($client, 0)]));
+            $key = $reconnecting($client, 0);
+            $this->assertThrowsGlideException('Client is closed', fn () => $client->mget([$key]));
             $this->assertTrue($client->ping());
 
             /* scan() adopts the client its deprecation notice replaced, not one replaced by the pattern */
             $client = $this->newInstance();
             $cursor = null;
-            $this->assertFalse(@$client->scan($cursor, $reconnecting($client, 0)));
+            $pattern = $reconnecting($client, 0);
+            $this->assertThrowsGlideException('Client is closed', function () use ($client, &$cursor, $pattern) {
+                $client->scan($cursor, $pattern);
+            });
 
             /* A call that reads the client after converting its argument uses the new client */
             $client = $this->newInstance();
@@ -6646,9 +6642,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
 
     /**
      * The notice is emitted before argument validation, so a call with invalid arguments still
-     * gets it. A call without a client returns false after the closed-client notice and this one;
-     * with OPT_THROW_ON_IO_ERROR it throws before the handler runs, so it gets no notice.
-     * TODO(#574): drop the default case in 2.0, when the call throws without the option.
+     * gets it. A call without a client throws before the handler runs, so it gets no notice.
      */
     public function testFtAliasDeprecationNoticeBeforeArgumentValidation()
     {
@@ -6664,17 +6658,9 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertCount(1, $msgs);
         $this->assertStringContains('This method is deprecated', $msgs[0]);
 
-        [$result, $msgs] = $this->callCollectingDeprecations(fn() => (new ValkeyGlide())->ftAliasList());
-        $this->assertFalse($result);
-        $this->assertCount(2, $msgs);
-        $this->assertStringContains('Client is not connected: calling a command on it is deprecated', $msgs[0]);
-        $this->assertStringContains('This method is deprecated', $msgs[1]);
-
         [$e, $msgs] = $this->callCollectingDeprecations(function () {
-            $client = new ValkeyGlide();
-            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
             try {
-                $client->ftAliasList();
+                (new ValkeyGlide())->ftAliasList();
                 return null;
             } catch (Throwable $e) {
                 return $e;
@@ -9595,7 +9581,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                     return $args ? $client->$cmd($args[0], $it) : $client->$cmd($it);
                 };
                 if ($action === 'close') {
-                    $this->assertFalse($call());
+                    $this->assertThrowsGlideException('Client is closed', $call);
                 } else {
                     $this->assertThrows(ValkeyGlideException::class, $call);
                 }

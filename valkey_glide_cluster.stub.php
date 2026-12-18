@@ -262,13 +262,6 @@ class ValkeyGlideCluster
      * Off, or for any other error, the command returns false and getLastError()
      * holds the error. Commands that already throw (publish(), fcall(), ...) keep
      * their exception and get that code.
-     * On, a command on a closed or never-connected client also throws
-     * ValkeyGlideException ("Client is closed" or "Client is not connected", code 0).
-     * Off, it returns what it did before (false for most commands) and raises
-     * E_DEPRECATED: a later major release throws.
-     * Methods that already throw there (getCache*(), updateConnectionPassword(),
-     * the pub/sub methods, ...) keep their exception and get no notice.
-     * TODO(#574): throws whatever the option in 2.0.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
