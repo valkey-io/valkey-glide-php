@@ -12166,7 +12166,7 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
 
     /* Turn on OPT_SCRIPT_NIL_AS_FALSE and return how a Lua nil comes back: false on ValkeyGlide,
      * as PHPRedis Redis returns it, and null on ValkeyGlideCluster, which has no such option, as
-     * PHPRedis RedisCluster returns it (#525). TODO(#N): in 2.0, false without the option */
+     * PHPRedis RedisCluster returns it (#525). TODO(#576): in 2.0, false without the option */
     private function luaNil(): mixed
     {
         if ($this->valkey_glide instanceof ValkeyGlideCluster) {
@@ -12276,7 +12276,7 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
 
     /* Without OPT_SCRIPT_NIL_AS_FALSE a Lua nil is null. ValkeyGlide raises one E_DEPRECATED per
      * call whose result holds a nil; ValkeyGlideCluster, which keeps null, raises none.
-     * TODO(#N): remove in 2.0, where ValkeyGlide returns false without the option */
+     * TODO(#576): remove in 2.0, where ValkeyGlide returns false without the option */
     public function testEvalNilDefaultDeprecated()
     {
         $cluster = $this->valkey_glide instanceof ValkeyGlideCluster;

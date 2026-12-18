@@ -883,7 +883,7 @@ int execute_unlink_command(zval* object, int argc, zval* return_value, zend_clas
 /* Function command declarations */
 int  execute_function_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 void execute_script_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
-/* E_DEPRECATED for a Lua nil returned as null (no OPT_SCRIPT_NIL_AS_FALSE). TODO(#N): remove */
+/* E_DEPRECATED for a Lua nil returned as null (no OPT_SCRIPT_NIL_AS_FALSE). TODO(#576): remove */
 void valkey_glide_deprecate_script_nil(void);
 /* Helper macro to convert true to "OK" string if OPT_REPLY_LITERAL is enabled
  * This macro fetches the valkey_glide object internally and applies the transformation.
@@ -913,7 +913,7 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
 }
 
 /* OPT_SCRIPT_NIL_AS_FALSE is ValkeyGlide only: ValkeyGlideCluster rejects it and keeps returning a
- * Lua nil as null, as PHPRedis RedisCluster does. TODO(#N): remove in 2.0 */
+ * Lua nil as null, as PHPRedis RedisCluster does. TODO(#576): remove in 2.0 */
 static inline bool valkey_glide_set_nil_false(valkey_glide_object* valkey_glide, zval* value) {
     if (instanceof_function(valkey_glide->std.ce, get_valkey_glide_cluster_ce())) {
         return false;

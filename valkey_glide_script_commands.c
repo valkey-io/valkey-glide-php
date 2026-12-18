@@ -126,7 +126,7 @@ void execute_script_flush_command(zval* object, zval* return_value, bool is_clus
 /* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE returns a Lua nil from the script commands as null,
  * where PHPRedis Redis returns false. Raised once per command (each queued one in exec()), and only
  * when its result holds a nil, so code whose scripts never return one gets no notice.
- * TODO(#N): remove in 2.0 */
+ * TODO(#576): remove in 2.0 */
 void valkey_glide_deprecate_script_nil(void) {
     php_error_docref(NULL,
                      E_DEPRECATED,
@@ -157,7 +157,7 @@ static int process_eval_response_null(CommandResponse* response, void* output, z
     return command_response_to_zval(response, return_value, 0, false);
 }
 
-/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE. TODO(#N): remove in 2.0 */
+/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE. TODO(#576): remove in 2.0 */
 static int process_eval_response_null_deprecated(CommandResponse* response,
                                                  void*            output,
                                                  zval*            return_value) {
@@ -237,7 +237,7 @@ static void execute_eval_style_command(const char* cmd_name,
 
     /* A Lua nil is false on ValkeyGlide with OPT_SCRIPT_NIL_AS_FALSE, as in PHPRedis Redis, and
      * null otherwise; ValkeyGlideCluster ignores the option, as PHPRedis RedisCluster returns
-     * null. TODO(#N): in 2.0, false on ValkeyGlide without the option or the notice */
+     * null. TODO(#576): in 2.0, false on ValkeyGlide without the option or the notice */
     bool nil_as_false   = !is_cluster && valkey_glide->script_nil_as_false;
     bool deprecated_nil = !is_cluster && !valkey_glide->script_nil_as_false;
 
