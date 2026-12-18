@@ -1482,20 +1482,34 @@ int execute_setnx_command(zval* object, int argc, zval* return_value, zend_class
     }
 }
 
+/* Methods running now, counted by the method wrapper. While one runs, core clients are closed
+ * after the outermost one returns: it may hold a handle that user code in its arguments closes. */
+ZEND_TLS uint32_t g_calls_in_flight = 0;
+
+static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb);
+
+static void close_glide_client_now(const void* glide_client) {
+    valkey_glide_prefix_untrack_client(glide_client);
+    /* Close the client using the close_client function from glide_bindings.h */
+    close_client(glide_client);
+}
+
 /* Function to close a Valkey Glide client */
 void close_glide_client(const void* glide_client) {
     /* Check if client is valid */
     if (!glide_client) {
         return;
     }
-    valkey_glide_prefix_untrack_client(glide_client);
-    /* Close the client using the close_client function from glide_bindings.h */
-    close_client(glide_client);
+    if (g_calls_in_flight > 0) {
+        defer_close(glide_client, NULL);
+        return;
+    }
+    close_glide_client_now(glide_client);
 }
 
-/* A core client closed inside a resolver callable, with its resolver. These
- * are closed after the core call that ran the callable (create_client(), or a
- * lazy client's first command or batch) returns, else at request shutdown.
+/* A core client closed inside a resolver callable or while a method runs, with its resolver.
+ * These are closed after the core call that ran the callable (create_client(), or a
+ * lazy client's first command or batch) or the outermost method returns, else at request shutdown.
  * A bailout out of a callable leaves the core's runtime context entered, so a
  * close after it still does not wait; that path is undefined anyway, since
  * the longjmp crosses Rust frames */
@@ -1507,8 +1521,40 @@ typedef struct deferred_close {
 
 ZEND_TLS deferred_close_t* g_deferred_closes = NULL;
 
+static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb) {
+    deferred_close_t* deferred = emalloc(sizeof(*deferred));
+    deferred->glide_client     = glide_client;
+    deferred->resolver_cb      = resolver_cb;
+    deferred->next             = g_deferred_closes;
+    g_deferred_closes          = deferred;
+}
+
+void valkey_glide_call_enter(void) {
+    g_calls_in_flight++;
+}
+
+void valkey_glide_call_leave(void) {
+    if (g_calls_in_flight > 0 && --g_calls_in_flight == 0 && g_deferred_closes) {
+        valkey_glide_run_deferred_closes();
+    }
+}
+
+uint32_t valkey_glide_calls_suspend(void) {
+    uint32_t calls    = g_calls_in_flight;
+    g_calls_in_flight = 0;
+    return calls;
+}
+
+void valkey_glide_calls_resume(uint32_t calls) {
+    g_calls_in_flight = calls;
+}
+
+void valkey_glide_calls_reset(void) {
+    g_calls_in_flight = 0;
+}
+
 void valkey_glide_run_deferred_closes(void) {
-    if (valkey_glide_resolver_in_callable()) {
+    if (valkey_glide_resolver_in_callable() || g_calls_in_flight > 0) {
         return;
     }
     /* Closing a client can run PHP code that defers another close */
@@ -1516,7 +1562,7 @@ void valkey_glide_run_deferred_closes(void) {
         deferred_close_t* cur = g_deferred_closes;
         g_deferred_closes     = cur->next;
         if (cur->glide_client) {
-            close_glide_client(cur->glide_client);
+            close_glide_client_now(cur->glide_client);
         }
         valkey_glide_resolver_release(cur->resolver_cb);
         efree(cur);
@@ -1534,14 +1580,10 @@ void valkey_glide_close_client(valkey_glide_object* valkey_glide) {
     valkey_glide->glide_client = NULL;
     /* Inside a resolver callable the core would drop the client without
      * waiting for its threads, which may still call its resolver: close both
-     * once no callable runs */
-    if (valkey_glide_resolver_in_callable()) {
+     * once no callable runs. The same while a method runs. */
+    if (valkey_glide_resolver_in_callable() || g_calls_in_flight > 0) {
         if (glide_client || valkey_glide->resolver_cb) {
-            deferred_close_t* deferred = emalloc(sizeof(*deferred));
-            deferred->glide_client     = glide_client;
-            deferred->resolver_cb      = valkey_glide->resolver_cb;
-            deferred->next             = g_deferred_closes;
-            g_deferred_closes          = deferred;
+            defer_close(glide_client, valkey_glide->resolver_cb);
         }
         valkey_glide->resolver_cb = NULL;
         return;

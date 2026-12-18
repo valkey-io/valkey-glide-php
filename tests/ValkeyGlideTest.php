@@ -4490,7 +4490,109 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertFalse($this->valkey_glide->msetnx([])); // set ø → FALSE
     }
 
+    /* A client closed by user code while a method converts its arguments: the call finishes and
+     * the client is closed afterwards */
+    public function testClientClosedDuringArgumentConversion()
+    {
+        $is_cluster = $this->valkey_glide instanceof ValkeyGlideCluster;
+        $calls = [
+            'mget' => fn ($c, $o) => $c->mget(['{cc}a', $o]),
+            'mset' => fn ($c, $o) => $c->mset(['{cc}a' => $o]),
+            'msetnx' => fn ($c, $o) => $c->msetnx(['{cc}a' => $o]),
+            'del array' => fn ($c, $o) => $c->del([$o, '{cc}b']),
+            'unlink array' => fn ($c, $o) => $c->unlink([$o, '{cc}b']),
+            'exists array' => fn ($c, $o) => $c->exists([$o, '{cc}b']),
+            'touch array' => fn ($c, $o) => $c->touch([$o, '{cc}b']),
+            'pfadd' => fn ($c, $o) => $c->pfadd('{cc}h', [$o]),
+            'pfcount' => fn ($c, $o) => $c->pfcount([$o]),
+            'pfmerge' => fn ($c, $o) => $c->pfmerge('{cc}h', [$o]),
+            'bitop' => fn ($c, $o) => $c->bitop('AND', '{cc}d', $o, '{cc}b'),
+            'rawcommand' => fn ($c, $o) => $is_cluster
+                ? $c->rawcommand('{cc}a', 'GET', $o)
+                : $c->rawcommand('GET', $o),
+            'publish' => fn ($c, $o) => $c->publish($o, 'message'),
+            'unsubscribe' => fn ($c, $o) => $c->unsubscribe([$o]),
+            'pubsub numsub' => fn ($c, $o) => $c->pubsub('numsub', [$o]),
+        ];
+        if (!$is_cluster) {
+            /* The cluster takes only separate keys */
+            $calls['watch'] = fn ($c, $o) => $c->watch([$o, '{cc}b']);
+        }
+        $closer = fn ($client) => new class ($client) {
+            public int $conversions = 0;
 
+            public function __construct(private $client)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->conversions++;
+                $this->client->close();
+                return '{cc}k';
+            }
+        };
+        $keys = ['{cc}a', '{cc}b', '{cc}d', '{cc}h', '{cc}k'];
+
+        try {
+            foreach ($calls as $name => $call) {
+                $client = $this->newInstance();
+                $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+                $object = $closer($client);
+
+                $call($client, $object);
+
+                $this->assertEquals([$name, true], [$name, $object->conversions >= 1]);
+                $this->assertThrows(ValkeyGlideException::class, fn () => $client->get('{cc}a'));
+            }
+
+            /* The call finishes on the client it started with */
+            $this->valkey_glide->del($keys);
+            $client = $this->newInstance();
+            $this->assertTrue($client->mset(['{cc}a' => $closer($client)]));
+            $this->assertEquals('{cc}k', $this->valkey_glide->get('{cc}a'));
+
+            $this->valkey_glide->mset(['{cc}a' => 'x', '{cc}k' => 'v']);
+            $client = $this->newInstance();
+            $this->assertEquals(['x', 'v'], $client->mget(['{cc}a', $closer($client)]));
+
+            /* An error handler that closes the client */
+            $client = $this->newInstance();
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            set_error_handler(function () use ($client) {
+                $client->close();
+                return true;
+            });
+            try {
+                $this->assertEquals([false], $client->mget([['not a string']]));
+            } finally {
+                restore_error_handler();
+            }
+            $this->assertThrows(ValkeyGlideException::class, fn () => $client->get('{cc}a'));
+
+            /* Close, then connect again */
+            if (!$is_cluster && !$this->getTLS() && !$this->getAuth()) {
+                $client = $this->newInstance();
+                $reconnect = new class ($client, $this->getHost(), $this->getPort()) {
+                    public function __construct(private $client, private $host, private $port)
+                    {
+                    }
+
+                    public function __toString(): string
+                    {
+                        $this->client->close();
+                        $this->client->connect(addresses: [['host' => $this->host, 'port' => $this->port]]);
+                        return '{cc}k';
+                    }
+                };
+                $this->assertEquals(['x', 'v'], $client->mget(['{cc}a', $reconnect]));
+                $this->assertTrue($client->ping());
+                $client->close();
+            }
+        } finally {
+            $this->valkey_glide->del($keys);
+        }
+    }
 
     public function testZAddFirstArg()
     {

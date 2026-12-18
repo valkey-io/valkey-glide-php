@@ -920,6 +920,54 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * A channel whose conversion closes the client: the subscribe commands return false, the
+     * others finish, and the client is closed afterwards.
+     */
+    public function testPubSubChannelConversionClosesClient()
+    {
+        $closer = fn ($client) => new class ($client) {
+            public function __construct(private $client)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->client->close();
+                return 'test_close_conversion';
+            }
+        };
+        $calls = [
+            'subscribe' => fn ($c) => $c->subscribe([$closer($c)], fn () => null),
+            'psubscribe' => fn ($c) => $c->psubscribe([$closer($c)], fn () => null),
+            'unsubscribe' => fn ($c) => $c->unsubscribe([$closer($c)]),
+            'punsubscribe' => fn ($c) => $c->punsubscribe([$closer($c)]),
+            'publish' => fn ($c) => $c->publish($closer($c), 'message'),
+            'pubsub channels' => fn ($c) => $c->pubsub('channels', $closer($c)),
+            'pubsub numsub' => fn ($c) => $c->pubsub('numsub', [$closer($c)]),
+        ];
+        foreach ($calls as $name => $call) {
+            $client = $this->newInstance();
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            @$call($client);
+            $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
+        }
+    }
+
+    /**
+     * A client closed from a subscribe() callback is closed at once.
+     */
+    public function testPubSubCloseOtherClientInCallback()
+    {
+        [$result, $error, $exit_code] = $this->runCallbackSubscriber(
+            'subscriber_close_other_in_callback.php',
+            'test_close_other_cb_' . uniqid()
+        );
+        $this->assertNull($error);
+        $this->assertEquals('closed at once', $result);
+        $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
      * An exception thrown by the callback ends subscribe(), which unsubscribes and rethrows it to
      * its caller, instead of waiting for the next message.
      */
