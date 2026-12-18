@@ -7791,6 +7791,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             });
             try {
                 $this->assertFalse($client->ping(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => new stdClass()]));
+                $port = new stdClass();
+                $this->assertFalse($client->ping(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => &$port]));
             } finally {
                 restore_error_handler();
             }
@@ -7800,6 +7802,39 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals(0, $this->valkey_glide->exists('{tostr}a', '{tostr}b'));
         $this->assertTrue($this->valkey_glide->set('{tostr}a', 'v'));
         $this->assertEquals(1, $this->valkey_glide->del('{tostr}a'));
+    }
+
+    /* A __toString() that closes the client and connects it again sends the command on the new connection */
+    public function testMultiKeyToStringReconnectsClient()
+    {
+        if ($this->valkey_glide instanceof ValkeyGlideCluster || $this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped();
+        }
+        $reconnecting = function ($client, string $name) {
+            return new class ($client, $name, $this->getHost(), $this->getPort()) {
+                public function __construct(private $client, private string $name, private string $host, private int $port)
+                {
+                }
+
+                public function __toString(): string
+                {
+                    $this->client->close();
+                    $this->client->connect(addresses: [['host' => $this->host, 'port' => $this->port]]);
+                    return $this->name;
+                }
+            };
+        };
+
+        $this->valkey_glide->del('{tostr}a', '{tostr}b');
+        $client = $this->newInstance();
+        $this->assertTrue($client->mset(['{tostr}a' => 'v', '{tostr}b' => $reconnecting($client, 'w')]));
+        $this->assertEquals(['v', 'w'], $this->valkey_glide->mget(['{tostr}a', '{tostr}b']));
+        $this->assertEquals(['v', 'w'], $client->mget(['{tostr}a', $reconnecting($client, '{tostr}b')]));
+        $this->assertTrue($client->rawcommand('SET', '{tostr}a', $reconnecting($client, 'x')));
+        $this->assertEquals('x', $this->valkey_glide->get('{tostr}a'));
+        $this->assertEquals(2, $client->del(['{tostr}a', $reconnecting($client, '{tostr}b')]));
+        $this->assertTrue($client->set('{tostr}a', 'v'));
+        $this->assertEquals(1, $client->del('{tostr}a'));
     }
 
     /* Stringable keys and values still work, and the caller's array is left as it was */

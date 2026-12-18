@@ -119,6 +119,9 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                 /* Route by address */
                 host_zv = zend_hash_str_find(route_ht, "host", sizeof("host") - 1);
                 port_zv = zend_hash_str_find(route_ht, "port", sizeof("port") - 1);
+                if (port_zv) {
+                    ZVAL_DEREF(port_zv);
+                }
 
                 /* An object port is refused: converting it raises a warning, and an error
                  * handler could close the client while the command is being prepared */
