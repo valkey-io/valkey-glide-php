@@ -1316,6 +1316,116 @@ class IamAuthTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * Run tests/scripts/credential_provider_scenario.php in its own process. Returns its exit
+     * status and output, or fails if it does not finish within $timeout seconds.
+     */
+    private function runProviderScenario(string $scenario, int $timeout = 20): array
+    {
+        if (!function_exists('proc_open')) {
+            $this->markTestSkipped('proc_open is not available');
+        }
+        $extension_path = __DIR__ . '/../modules/valkey_glide.so';
+        $extension = file_exists($extension_path) ? $extension_path : 'valkey_glide';
+        // -n drops the parent's configuration, so pass on where a module given by name is found
+        $cmd = [PHP_BINARY, '-n', '-d', 'extension_dir=' . ini_get('extension_dir'), '-d', "extension=$extension",
+                __DIR__ . '/scripts/credential_provider_scenario.php', $scenario,
+                self::TLS_ADDRESS_STANDALONE['host'], (string) self::TLS_ADDRESS_STANDALONE['port'],
+                self::TLS_CERTIFICATE_PATH];
+        $env = getenv() + ['MallocScribble' => '1', 'MALLOC_PERTURB_' => '85'];
+        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $env);
+        if (!is_resource($proc)) {
+            $this->fail("Could not start scenario $scenario");
+            return [-1, ''];
+        }
+        stream_set_blocking($pipes[1], false);
+        $out = '';
+        $deadline = time() + $timeout;
+        // Before PHP 8.3 only the first status after the exit has the exit code
+        while (($status = proc_get_status($proc))['running'] && time() < $deadline) {
+            $out .= stream_get_contents($pipes[1]);
+            usleep(50000);
+        }
+        if ($status['running']) {
+            proc_terminate($proc, 9);
+        }
+        $out .= stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($proc);
+        $this->assertFalse($status['running'], "Scenario $scenario did not finish within {$timeout}s");
+        return [$status['exitcode'], $out];
+    }
+
+    public function testCredentialProviderExitStopsScript()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('exit');
+        $this->assertEquals(3, $status);
+        $this->assertStringContains("exiting\n", $out);
+        $this->assertFalse(str_contains($out, 'continued'));
+        // The command the renewal ran for was not sent
+        $this->assertStringContains("key exists: 0\n", $out);
+    }
+
+    public function testCredentialProviderRenewedDuringSubscribe()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('subscribe');
+        $this->assertEquals(0, $status);
+        $this->assertStringContains("subscribe returned true\n", $out);
+        $this->assertStringContains("messages: renewed\n", $out);
+        $this->assertStringContains("done\n", $out);
+    }
+
+    public function testCredentialProviderClosesClientDuringSubscribe()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('subscribe_close');
+        $this->assertEquals(0, $status);
+        // The client was closed while subscribe() waited, which ends the wait
+        $this->assertStringContains("subscribe returned true\n", $out);
+        $this->assertStringContains("messages: \n", $out);
+        $this->assertStringContains("done\n", $out);
+    }
+
+    public function testCredentialProviderCallableDestructorRunsCommand()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('callable_destructor');
+        $this->assertEquals(0, $status);
+        $this->assertStringContains("other client ping: true\n", $out);
+        $this->assertStringContains("set returned true\n", $out);
+        // The destructor ran during the renewal, while the SET was still in progress
+        $this->assertTrue(strpos($out, 'other client ping') < strpos($out, 'set returned'));
+        $this->assertStringContains("done\n", $out);
+    }
+
+    public function testCredentialProviderExceptionDestructorClosesClient()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('exception_destructor');
+        $this->assertEquals(0, $status);
+        $this->assertStringContains("ping returned true\n", $out);
+        $this->assertStringContains("ping after: false\n", $out);
+        $this->assertStringContains("done\n", $out);
+    }
+
+    public function testCredentialProviderFatalErrorStopsScript()
+    {
+        $this->skipIfTlsDisabled();
+
+        [$status, $out] = $this->runProviderScenario('fatal');
+        // A fatal error exits with 255; a crash at shutdown would end with a signal instead
+        $this->assertEquals(255, $status);
+        $this->assertStringContains("exhausting memory\n", $out);
+        $this->assertFalse(str_contains($out, 'continued'));
+    }
+
+    /**
      * Invalid providers and results are rejected at connect, before any connection,
      * with messages that do not contain the credentials.
      */
