@@ -120,20 +120,13 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                 host_zv = zend_hash_str_find(route_ht, "host", sizeof("host") - 1);
                 port_zv = zend_hash_str_find(route_ht, "port", sizeof("port") - 1);
 
-                if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING) {
+                /* An object port is refused: converting it raises a warning, and an error
+                 * handler could close the client while the command is being prepared */
+                if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING &&
+                    Z_TYPE_P(port_zv) != IS_OBJECT) {
                     route->type                      = ROUTE_TYPE_HOST_PORT;
                     route->data.host_port_route.host = Z_STRVAL_P(host_zv);
-
-                    /* Get port from array */
-                    if (Z_TYPE_P(port_zv) == IS_LONG) {
-                        route->data.host_port_route.port = Z_LVAL_P(port_zv);
-                    } else {
-                        zval temp;
-                        ZVAL_COPY(&temp, port_zv);
-                        convert_to_long(&temp);
-                        route->data.host_port_route.port = Z_LVAL(temp);
-                        zval_ptr_dtor_nogc(&temp);
-                    }
+                    route->data.host_port_route.port = (int) zval_get_long(port_zv);
                     return 1;
                 }
             }

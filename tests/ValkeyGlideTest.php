@@ -7713,6 +7713,117 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->valkey_glide->del($key, '{reentry}x');
     }
 
+    /* A key or value whose __toString() closes the client makes a multi-key command return
+     * false, in or out of a batch, and nothing is sent */
+    public function testMultiKeyToStringClosesClient()
+    {
+        $is_cluster = $this->valkey_glide instanceof ValkeyGlideCluster;
+        $closing = function ($client, string $name) {
+            return new class ($client, $name) {
+                public function __construct(private $client, private string $name)
+                {
+                }
+
+                public function __toString(): string
+                {
+                    $this->client->close();
+                    return $this->name;
+                }
+            };
+        };
+        $commands = [
+            'mget' => fn($c, $o) => $c->mget(['{tostr}a', $o]),
+            'del array' => fn($c, $o) => $c->del(['{tostr}a', $o]),
+            'del' => fn($c, $o) => $c->del('{tostr}a', $o),
+            'unlink array' => fn($c, $o) => $c->unlink(['{tostr}a', $o]),
+            'unlink' => fn($c, $o) => $c->unlink('{tostr}a', $o),
+            'exists' => fn($c, $o) => $c->exists(['{tostr}a', $o]),
+            'touch' => fn($c, $o) => $c->touch(['{tostr}a', $o]),
+            'mset' => fn($c, $o) => $c->mset(['{tostr}a' => 'v', '{tostr}b' => $o]),
+            'msetnx' => fn($c, $o) => $c->msetnx(['{tostr}a' => 'v', '{tostr}b' => $o]),
+            'sInter' => fn($c, $o) => $c->sInter(['{tostr}a', $o]),
+            'pfcount' => fn($c, $o) => $c->pfcount(['{tostr}a', $o]),
+            'pfadd' => fn($c, $o) => $c->pfadd('{tostr}a', ['x', $o]),
+            'pfmerge' => fn($c, $o) => $c->pfmerge('{tostr}a', ['{tostr}b', $o]),
+            'watch' => fn($c, $o) => $c->watch(['{tostr}a', $o]),
+            'bitop' => fn($c, $o) => $c->bitop('AND', '{tostr}a', '{tostr}b', $o),
+            'echo' => fn($c, $o) => $is_cluster ? $c->echo('{tostr}a', $o) : $c->echo($o),
+        ];
+        if (!$is_cluster) {
+            /* The key is never sent, so nothing is migrated */
+            $commands['migrate'] = fn($c, $o) => $c->migrate('127.0.0.1', 1, ['{tostr}a', $o], 0, 100);
+        }
+        $modes = [null];
+        if ($this->haveMulti()) {
+            $modes[] = ValkeyGlide::MULTI;
+        }
+        if ($this->havePipeline()) {
+            $modes[] = ValkeyGlide::PIPELINE;
+        }
+
+        $this->valkey_glide->del('{tostr}a', '{tostr}b');
+        foreach ($modes as $mode) {
+            foreach ($commands as $name => $command) {
+                $client = $this->newInstance();
+                if ($mode !== null) {
+                    $client->multi($mode);
+                }
+                $this->assertFalse($command($client, $closing($client, '{tostr}b')), "$name, mode " . var_export($mode, true));
+            }
+        }
+
+        /* The client and the command name come before the arguments in cluster mode */
+        $client = $this->newInstance();
+        $this->assertFalse($is_cluster
+            ? $client->rawcommand('{tostr}a', 'SET', '{tostr}a', $closing($client, 'v'))
+            : $client->rawcommand('SET', '{tostr}a', $closing($client, 'v')));
+        $client = $this->newInstance();
+        $this->assertFalse($is_cluster
+            ? $client->client('{tostr}a', 'GETNAME', $closing($client, 'tostr'))
+            : $client->client('GETNAME', $closing($client, 'tostr')));
+
+        if ($is_cluster) {
+            /* An object port is refused before anything converts it */
+            $client = $this->newInstance();
+            set_error_handler(function () use ($client) {
+                $client->close();
+                return true;
+            });
+            try {
+                $this->assertFalse($client->ping(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => new stdClass()]));
+            } finally {
+                restore_error_handler();
+            }
+        }
+
+        /* Nothing was sent, and other clients still work */
+        $this->assertEquals(0, $this->valkey_glide->exists('{tostr}a', '{tostr}b'));
+        $this->assertTrue($this->valkey_glide->set('{tostr}a', 'v'));
+        $this->assertEquals(1, $this->valkey_glide->del('{tostr}a'));
+    }
+
+    /* Stringable keys and values still work, and the caller's array is left as it was */
+    public function testMultiKeyStringableArguments()
+    {
+        $stringable = new class {
+            public function __toString(): string
+            {
+                return '{tostr}k';
+            }
+        };
+        $keys = [$stringable];
+        $pairs = ['{tostr}k' => $stringable];
+
+        $this->assertTrue($this->valkey_glide->mset($pairs));
+        $this->assertEquals(['{tostr}k'], $this->valkey_glide->mget($keys));
+        $this->assertEquals(1, $this->valkey_glide->exists([$stringable]));
+        $this->assertEquals(1, $this->valkey_glide->touch([$stringable]));
+        $this->assertEquals(1, $this->valkey_glide->del($keys));
+        $this->assertTrue($this->valkey_glide->set('{tostr}k', 'v'));
+        $this->assertEquals(1, $this->valkey_glide->unlink($keys));
+        $this->assertTrue($keys[0] === $stringable && $pairs['{tostr}k'] === $stringable);
+    }
+
     public function testDiscardAndCloseFreeQueuedCommandState()
     {
         $is_cluster = $this->valkey_glide instanceof ValkeyGlideCluster;

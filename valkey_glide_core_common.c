@@ -94,6 +94,16 @@ int execute_core_command(valkey_glide_object* valkey_glide,
         return 0;
     }
 
+    /* Preparing the arguments can run user code (__toString(), an error handler) that closes
+     * the client or connects it again: use the handle the object has now */
+    args->glide_client = valkey_glide->glide_client;
+    if (!args->glide_client) {
+        VALKEY_LOG_DEBUG("execute_core_command", "Client closed while preparing arguments");
+        free_core_args(cmd_args, cmd_args_len, allocated_strings, allocated_count);
+        efree(result_ptr);
+        return 0;
+    }
+
     VALKEY_LOG_DEBUG_FMT("command_execution", "Argument count: %d", arg_count);
 
     /* Check for batch mode */
