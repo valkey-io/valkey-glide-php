@@ -179,6 +179,17 @@ static int parse_cluster_route(zval* route_zval, cluster_route_t* route, const c
                     return set_address_route(route, host_zv, port_zv, error);
                 }
             }
+        } else if (!type_zv) {
+            /* PHPRedis node route: a [host, port] pair, as RedisCluster::_masters() returns */
+            host_zv = zend_hash_index_find_deref(route_ht, 0);
+            port_zv = zend_hash_index_find_deref(route_ht, 1);
+            if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING &&
+                Z_TYPE_P(port_zv) == IS_LONG) {
+                route->type                      = ROUTE_TYPE_HOST_PORT;
+                route->data.host_port_route.host = Z_STRVAL_P(host_zv);
+                route->data.host_port_route.port = Z_LVAL_P(port_zv);
+                return 1;
+            }
         }
     }
 
