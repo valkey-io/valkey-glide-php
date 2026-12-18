@@ -289,7 +289,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => 'localhost', 'port' => 6381]
         ];
 
-
         if (!$this->getTLS()) {
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
@@ -306,7 +305,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => '127.0.0.1', 'port' => 6380],
             ['host' => 'localhost', 'port' => 6381]
         ];
-
 
         if (!$this->getTLS()) {
             $valkey_glide = new ValkeyGlide();
@@ -462,7 +460,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ['host' => $this->getHost(), 'port' => $this->getPort()]
         ];
 
-
         if (!$this->getTLS()) {
             $advancedConfig = [
                 'connection_timeout' => 5000,
@@ -566,7 +563,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 'tls_config' => ['use_insecure_tls' => true]
             ];
         }
-
 
         $valkey_glide = new ValkeyGlide();
         $valkey_glide->connect(
@@ -979,7 +975,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $log_file_with_date = $logFile . $this->findLogSuffix($logFile);
             // Verify log file was created and contains data
             $this->verifyLogFileCreated($log_file_with_date);
-
 
             // Verify expected messages appear (info level and above)
             $this->verifyLogContains($log_file_with_date, $errorMsg, true);
@@ -1401,7 +1396,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 ->build())
             ->flushIntervalMs(100)
             ->build();
-
 
         // Create client with OpenTelemetry configuration
         $client = new ValkeyGlide();
@@ -3235,6 +3229,196 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->assertEquals($value, $retrieved);
         } finally {
             $client->del($key);
+            $client->close();
+        }
+    }
+
+    /* A client like newInstance()'s with a 150 ms request timeout */
+    private function newClientWithShortTimeout(): ValkeyGlide
+    {
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
+        $client = new ValkeyGlide();
+        $client->connect(
+            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            use_tls: (bool) $this->getTLS(),
+            credentials: $credentials,
+            request_timeout: 150,
+            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+        );
+        return $client;
+    }
+
+    /* The server's process id, to stop it so requests with a 150 ms timeout time out; skips the
+     * test unless it runs on this host */
+    private function stoppableServer(): array
+    {
+        $info = $this->valkey_glide->info('server');
+        return $this->requireLocalServers(isset($info['process_id'])
+            ? $this->localServerPids([(int) $info['tcp_port'] => (int) $info['process_id']])
+            : null, 'the server');
+    }
+
+    public function testThrowOnIoErrorOption()
+    {
+        $client = $this->newInstance();
+        $this->assertEquals(100, ValkeyGlide::OPT_THROW_ON_IO_ERROR);
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true));
+        $this->assertTrue($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false));
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR));
+        $client->close();
+    }
+
+    /* By default a timed-out request returns false and sets the last error (#523) */
+    public function testIoErrorReturnsFalseByDefault()
+    {
+        $pids = $this->stoppableServer();
+        $client = $this->newClientWithShortTimeout();
+        try {
+            $this->whileStopped($pids, function () use ($client) {
+                $this->assertFalse($client->get('io_error_key'));
+                $this->assertStringContains('timed out', $client->getLastError());
+            });
+        } finally {
+            $client->close();
+        }
+    }
+
+    /* With OPT_THROW_ON_IO_ERROR a timed-out request throws; server errors still return false */
+    public function testThrowOnIoErrorThrowsOnTimeout()
+    {
+        $key = 'io_error_' . uniqid();
+        $list = $key . ':list';
+        $pids = $this->stoppableServer();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $key) {
+                $this->assertThrowsTimeout(fn () => $client->set($key, 'while stopped'));
+                $this->assertStringContains('timed out', $client->getLastError());
+                $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+                /* A later call that sends no request does not throw for the earlier timeout */
+                $this->assertIsArray($client->getStatistics());
+            });
+            $client->close();
+
+            /* The timed-out set may still run once the server resumes; a server error reply is
+             * not an I/O error */
+            $other = $this->newInstance();
+            $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertTrue($other->set($key, 'after'));
+                $this->assertEquals('after', $other->get($key));
+                $this->assertEquals(1, $other->rPush($list, 'a'));
+                $this->assertFalse($other->get($list));
+                $this->assertStringContains('WRONGTYPE', $other->getLastError());
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $client->close();
+            $this->valkey_glide->del($key, $list);
+        }
+    }
+
+    /*
+     * A nested call on the same object whose request times out throws inside it only: the outer
+     * call, which made the nested call from its argument's __toString(), still returns its own
+     * result. A subscribe callback cannot be the vehicle: it may send only unsubscribe commands,
+     * and UNSUBSCRIBE is not subject to the request timeout.
+     */
+    public function testThrowOnIoErrorNestedCallKeepsOuterResult()
+    {
+        $key = 'io_error_nested_' . uniqid();
+        $pids = $this->stoppableServer();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $nested = null;
+        $value = new class (function () use ($client, $key, $pids, &$nested) {
+            $this->whileStopped($pids, function () use ($client, $key, &$nested) {
+                try {
+                    $client->get($key);
+                } catch (ValkeyGlideException $e) {
+                    $nested = $e;
+                }
+            });
+            /* The outer mset() has a 150 ms timeout: wait until the resumed server answers */
+            $this->valkey_glide->ping();
+            return 'outer value';
+        }) {
+            public function __construct(private Closure $to_string)
+            {
+            }
+
+            public function __toString(): string
+            {
+                return ($this->to_string)();
+            }
+        };
+        try {
+            $this->assertTrue($client->mset([$key => $value]));
+            $this->assertTrue($nested instanceof ValkeyGlideException, 'The nested get() should throw');
+            $this->assertStringContains('timed out', $nested?->getMessage() ?? '');
+            $this->assertEquals(2, $nested?->getCode());
+            $this->assertEquals('outer value', $this->valkey_glide->get($key));
+        } finally {
+            $client->close();
+            $this->valkey_glide->del($key);
+        }
+    }
+
+    /*
+     * publish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $channel = 'io_error_channel_' . uniqid();
+        $pids = $this->stoppableServer();
+        $client = $this->newClientWithShortTimeout();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsTimeout(fn () => $client->publish($channel, 'message'));
+                $this->assertThrowsTimeout(fn () => $client->pubsub('numsub', [$channel]));
+                $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', []));
+            });
+
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, false);
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsWithCode(fn () => $client->publish($channel, 'message'), 0, 'timed out');
+            });
+            $client->close();
+
+            /* With the option on, failures that record no I/O error keep code 0 */
+            $other = $this->newInstance();
+            $other->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->publish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', []),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
             $client->close();
         }
     }

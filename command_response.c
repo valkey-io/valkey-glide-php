@@ -348,6 +348,7 @@ CommandResult* execute_command_with_route(const void*          glide_client,
                                     route_bytes_len, /* route bytes length */
                                     span_ptr         /* span pointer */
     );
+    valkey_glide_note_io_error(glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
 
@@ -405,6 +406,7 @@ CommandResult* execute_command(const void*          glide_client,
                                     0,            /* route bytes length */
                                     span_ptr      /* span pointer */
     );
+    valkey_glide_note_io_error(glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
 

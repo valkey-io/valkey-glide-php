@@ -5,7 +5,7 @@ inputs:
   php-version:
     description: PHP version to use
     required: true
-    default: "8.1"
+    default: "8.2"
   install-composer-deps:
     description: Whether to install composer dependencies
     required: false

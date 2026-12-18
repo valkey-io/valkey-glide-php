@@ -603,6 +603,38 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testPersistentClientKeyIncludesRecoveryRequestsQueueSize()
+    {
+        // A persistent client is only reused for the same recovery requests queue size
+        $new_client = function ($size) {
+            $params = [
+                'addresses'                    => $this->getClusterAddresses(),
+                'use_tls'                      => $this->getTLS(),
+                'credentials'                  => $this->getAuth(),
+                'persistent'                   => true,
+                'recovery_requests_queue_size' => $size,
+            ];
+            if ($this->getTLS()) {
+                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            }
+            return new ValkeyGlideCluster(...$params);
+        };
+        // Releasing the object keeps its client for the next construction
+        $client_id = fn($size) => $new_client($size)->rawcommand('test', 'CLIENT', 'ID');
+
+        $sizes = [0, 500, null];
+        try {
+            $id = $client_id($sizes[0]);
+            $this->assertEquals($id, $client_id($sizes[0]));
+            $this->assertNotEquals($id, $client_id($sizes[1]));
+            $this->assertNotEquals($id, $client_id($sizes[2]));
+        } finally {
+            foreach ($sizes as $size) {
+                $new_client($size)->close();
+            }
+        }
+    }
+
     /**
      * Regression test for issue #344. With periodic checks enabled (the default) the
      * client used to send a manual interval of 0 seconds, so the core ran topology
@@ -823,6 +855,101 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $valkey_glide->del('search_coordinator_key');
         } finally {
             $valkey_glide->close();
+        }
+    }
+
+    public function testConstructorWithRecoveryRequestsQueueSize()
+    {
+        foreach ([0, 500] as $size) {
+            $params = [
+                'addresses'                    => $this->getClusterAddresses(),
+                'use_tls'                      => $this->getTLS(),
+                'credentials'                  => $this->getAuth(),
+                'recovery_requests_queue_size' => $size,
+            ];
+            if ($this->getTLS()) {
+                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            }
+            $valkey_glide = new ValkeyGlideCluster(...$params);
+
+            try {
+                $key = "recovery_requests_queue_size_key_$size";
+                $this->assertTrue($valkey_glide->set($key, 'v'));
+                $this->assertEquals('v', $valkey_glide->get($key));
+                $this->assertEquals(1, $valkey_glide->del($key));
+            } finally {
+                $valkey_glide->close();
+            }
+        }
+    }
+
+    public function testConstructorWithRecoveryRequestsQueueSizeOutOfRange()
+    {
+        foreach ([-1, 4294967295] as $size) {
+            $this->assertThrowsMatch(
+                $size,
+                fn($size) => new ValkeyGlideCluster(
+                    addresses: $this->getClusterAddresses(),
+                    recovery_requests_queue_size: $size
+                ),
+                '/^recovery_requests_queue_size must be an integer between 0 and 4294967294\.$/'
+            );
+        }
+    }
+
+    public function testRecoveryRequestsQueueSizeReachesCore()
+    {
+        // The core logs the queue size it decoded at info level when it creates a client. This
+        // catches a core built without the checked_sub(1) patch, which would log the size plus 1,
+        // or log nothing for 0. null logs no size: the core then uses its default (1000).
+        $log_file = sys_get_temp_dir() . '/valkey-glide-recovery-queue-' . uniqid() . '.log';
+        $sizes = [0, 500, null];
+        $tag = 'rrqs-' . uniqid();
+
+        try {
+            $this->assertTrue(valkey_glide_logger_set_config('info', $log_file));
+            foreach ($sizes as $i => $size) {
+                $params = [
+                    'addresses'                    => $this->getClusterAddresses(),
+                    'use_tls'                      => $this->getTLS(),
+                    'credentials'                  => $this->getAuth(),
+                    'client_name'                  => "$tag-$i",
+                    'recovery_requests_queue_size' => $size,
+                ];
+                if ($this->getTLS()) {
+                    $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                }
+                (new ValkeyGlideCluster(...$params))->close();
+            }
+
+            // The file appender adds a date suffix to the file name
+            $content = '';
+            for ($attempt = 0; $attempt < 20; $attempt++) {
+                $content = implode('', array_map('file_get_contents', glob("$log_file*")));
+                if (substr_count($content, "Client name: $tag-") >= count($sizes)) {
+                    break;
+                }
+                usleep(100000);
+            }
+
+            $logged = [];
+            foreach (explode('Connection configuration', $content) as $entry) {
+                if (!preg_match("/Client name: $tag-(\\d+)/", $entry, $name)) {
+                    continue;
+                }
+                // Upstream formats the line as "Recovery requests queue size: {}: N"
+                $logged[(int) $name[1]] = preg_match('/Recovery requests queue size: (?:\{\}: )?(\d+)/', $entry, $m)
+                    ? (int) $m[1]
+                    : null;
+            }
+            ksort($logged);
+            $this->assertEquals($sizes, $logged);
+        } finally {
+            // Back to the default (warn, console), so later tests don't log to a deleted file
+            valkey_glide_logger_set_config('warn', null);
+            foreach (glob("$log_file*") as $file) {
+                unlink($file);
+            }
         }
     }
 
@@ -1142,7 +1269,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         // Ensure 100% sampling (OTEL may already be initialized from previous tests)
         ValkeyGlide::setOtelSamplePercentage(100);
-
 
         // Execute commands that should generate spans
         $client->set('otel:cluster:test', 'value');
@@ -2150,7 +2276,6 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE_SLAVES));
         $this->assertTrue(str_contains($client->getLastError(), 'closed'));
     }
-
 
     public function testOptSlaveFailoverKeepsWatchOnOtherPrimaries()
     {
@@ -3179,6 +3304,143 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $this->assertEquals($value, $retrieved);
         } finally {
             $client->del($key);
+            $client->close();
+        }
+    }
+
+    /* A cluster client with a 150 ms request timeout. Periodic topology checks are off, so no
+     * background request reaches the stopped primaries. */
+    private function newClusterClientWithShortTimeout(): ValkeyGlideCluster
+    {
+        return new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            request_timeout: 150,
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
+        );
+    }
+
+    /* The primaries' process ids, to stop them so requests time out; skips the test unless they
+     * run on this host */
+    private function stoppablePrimaries(): array
+    {
+        return $this->requireLocalServers($this->localPrimaryPids(), 'the cluster primaries');
+    }
+
+    public function testThrowOnIoErrorOption()
+    {
+        $client = $this->newClusterInstance();
+        $this->assertEquals(100, ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR);
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true));
+        $this->assertTrue($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false));
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $client->close();
+    }
+
+    /* By default a timed-out request returns false and sets the last error (#523) */
+    public function testIoErrorReturnsFalseByDefault()
+    {
+        $pids = $this->stoppablePrimaries();
+        $route = ['type' => 'primarySlotKey', 'key' => '{io_error}'];
+        $client = $this->newClusterClientWithShortTimeout();
+        try {
+            /* A stopped primary can't reply, so the request times out after 150 ms */
+            $this->whileStopped($pids, function () use ($client, $route) {
+                $this->assertFalse($client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+            });
+        } finally {
+            $client->close();
+        }
+    }
+
+    /* With OPT_THROW_ON_IO_ERROR a timed-out request throws; server errors still return false */
+    public function testThrowOnIoErrorThrowsOnTimeout()
+    {
+        $key = '{io_error}' . uniqid();
+        $list = $key . ':list';
+        $route = ['type' => 'primarySlotKey', 'key' => $key];
+        $pids = $this->stoppablePrimaries();
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $route, $key) {
+                $this->assertThrowsTimeout(fn () => $client->rawcommand($route, 'PING'));
+                $this->assertStringContains('timed out', $client->getLastError());
+                $this->assertThrowsTimeout(fn () => $client->set($key, 'while stopped'));
+                $this->assertThrowsTimeout(fn () => $client->multi()->set($key, 'v')->get($key)->exec());
+                /* A later call that sends no request does not throw for the earlier timeout */
+                $this->assertIsArray($client->getStatistics());
+            });
+            $client->close();
+
+            /* A server error reply is not an I/O error */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertTrue($other->set($key, 'after'));
+                $this->assertEquals('after', $other->get($key));
+                $this->assertEquals(1, $other->rPush($list, 'a'));
+                $this->assertFalse($other->get($list));
+                $this->assertStringContains('WRONGTYPE', $other->getLastError());
+            } finally {
+                $other->close();
+            }
+        } finally {
+            $client->close();
+            $this->valkey_glide->del($key, $list);
+        }
+    }
+
+    /*
+     * spublish(), pubsub() and fcall() throw their own exception on any failure, whatever
+     * OPT_THROW_ON_IO_ERROR says. With the option on, a timeout gives that exception the
+     * Timeout error type (2) as its code; with the option off, and for other failures, the
+     * code stays 0.
+     */
+    public function testThrowOnIoErrorSetsCodeOnCommandsThatThrow()
+    {
+        $key = '{io_error}' . uniqid();
+        $channel = $key . ':channel';
+        $pids = $this->stoppablePrimaries();
+        $client = $this->newClusterClientWithShortTimeout();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        try {
+            $this->whileStopped($pids, function () use ($client, $channel, $key) {
+                $this->assertThrowsTimeout(fn () => $client->spublish($channel, 'message'));
+                $this->assertThrowsTimeout(fn () => $client->pubsub('shardnumsub', [$channel]));
+                $this->assertThrowsTimeout(fn () => $client->fcall('io_error_no_such_function', [$key]));
+            });
+
+            $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, false);
+            $this->whileStopped($pids, function () use ($client, $channel) {
+                $this->assertThrowsWithCode(fn () => $client->spublish($channel, 'message'), 0, 'timed out');
+            });
+            $client->close();
+
+            /* With the option on, failures that record no I/O error keep code 0 */
+            $other = $this->newClusterInstance();
+            $other->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                $this->assertEquals(0, $other->spublish($channel, 'message'));
+                $this->assertThrowsWithCode(
+                    fn () => $other->fcall('io_error_no_such_function', [$key]),
+                    0,
+                    'Function not found'
+                );
+                $this->assertThrowsWithCode(
+                    fn () => $other->pubsub('io_error_no_such_subcommand'),
+                    0,
+                    'Invalid PUBSUB subcommand'
+                );
+            } finally {
+                $other->close();
+            }
+        } finally {
             $client->close();
         }
     }

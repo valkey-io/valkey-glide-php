@@ -266,6 +266,8 @@ Before starting this step, make sure you've installed all software requirements.
     cd ../../
     ```
 
+    `make` builds the FFI library only when `valkey-glide/ffi/target/release/libglide_ffi.a` is missing, and does not run the patch script. After pulling a change to `utils/patch_proto_and_rust.py` or to the `valkey-glide` submodule, repeat this whole step so the library includes the change.
+
 3. Prepare the build environment:
 
     ```bash
