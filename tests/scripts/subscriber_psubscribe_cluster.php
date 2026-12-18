@@ -80,20 +80,47 @@ $expected_message = $argv[5];
 $sync_file = $argv[6];
 $result_file = $argv[7];
 $error_file = $result_file . '.error';
+/* 'phpredis' sets OPT_PSUBSCRIBE_PHPREDIS_ORDER; 'default' leaves it unset */
+$order = $argv[8] ?? 'phpredis';
+
+/* Record the psubscribe() order notices, for the test to check; other notices go to PHP */
+$deprecations = [];
+set_error_handler(function ($errno, $errstr) use (&$deprecations) {
+    if (!str_contains($errstr, 'OPT_PSUBSCRIBE_PHPREDIS_ORDER')) {
+        return false;
+    }
+    $deprecations[] = $errstr;
+    return true;
+}, E_DEPRECATED);
 
 try {
     $client = new ValkeyGlideCluster(addresses: [['host' => $host, 'port' => $port]]);
 
+    if ($order === 'phpredis') {
+        $client->setOption(ValkeyGlideCluster::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
+    }
+
     file_put_contents($sync_file, '1');
 
-    $client->psubscribe([$pattern], function ($client, $pattern, $channel, $message) use ($expected_message, $result_file) {
+    $client->psubscribe([$pattern], function ($client, ...$args) use ($order, &$deprecations, $expected_message, $result_file) {
+        if ($order === 'phpredis') {
+            [$pattern, $channel, $message] = $args + [null, null, null];
+        } else {
+            [$channel, $message, $pattern] = $args + [null, null, null];
+        }
         /* Record the test's message whichever argument it arrives in, so the test can report
          * the order the arguments came in */
-        if (in_array($expected_message, [$pattern, $channel, $message], true)) {
+        if (in_array($expected_message, $args, true)) {
             /* Write then rename, so the test never reads a partial file */
             file_put_contents(
                 $result_file . '.tmp',
-                json_encode(['pattern' => $pattern, 'channel' => $channel, 'message' => $message])
+                json_encode([
+                    'pattern' => $pattern,
+                    'channel' => $channel,
+                    'message' => $message,
+                    'argc' => count($args) + 1,
+                    'deprecations' => $deprecations,
+                ])
             );
             rename($result_file . '.tmp', $result_file);
             $client->punsubscribe([$pattern]);

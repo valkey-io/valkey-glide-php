@@ -414,6 +414,18 @@ class ValkeyGlide
     public const OPT_THROW_ON_IO_ERROR = UNKNOWN;
 
     /**
+     * Runtime option: call psubscribe() callbacks as ($client, $pattern, $channel,
+     * $message), the PHPRedis order (GLIDE-only, off by default; setOption() takes a
+     * bool). Off, they are called as ($client, $channel, $message, $pattern) and
+     * psubscribe() raises E_DEPRECATED. The order is taken when psubscribe() is called.
+     * subscribe() and ssubscribe() callbacks are not affected.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER
+     */
+    public const OPT_PSUBSCRIBE_PHPREDIS_ORDER = UNKNOWN;
+
+    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int
@@ -3024,19 +3036,28 @@ class ValkeyGlide
      * Subscribe to one or more glob-style patterns
      *
      * @param array     $patterns One or more patterns to subscribe to.
-     * @param callable  $cb       A callback with the following prototype, the same argument
-     *                            order as PHPRedis:
+     * @param callable  $cb       A callback with the following prototype:
+     *
+     *                            <code>
+     *                            function ($valkey_glide, $channel, $message, $pattern) { }
+     *                            </code>
+     *
+     *                            $pattern is the subscribed pattern that matched, and $channel
+     *                            the channel the message was published to. With
+     *                            OPT_PSUBSCRIBE_PHPREDIS_ORDER set, the callback gets the
+     *                            PHPRedis order instead:
      *
      *                            <code>
      *                            function ($valkey_glide, $pattern, $channel, $message) { }
      *                            </code>
      *
-     *                            $pattern is the subscribed pattern that matched, and $channel
-     *                            the channel the message was published to.
+     *                            Without that option, psubscribe() raises E_DEPRECATED: the
+     *                            PHPRedis order becomes the only one in 2.0.
      *
      * @see https://valkey.io/commands/psubscribe
      *
      * @example
+     * $valkey_glide->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
      * $valkey_glide->psubscribe(['news.*'], function ($valkey_glide, $pattern, $channel, $message) {
      *     echo "[$pattern] $channel: $message\n";
      * });

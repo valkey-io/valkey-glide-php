@@ -1280,10 +1280,186 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         $this->checkPSubscribeCallback('', '', 'x');
     }
 
-    /* Publish $message on $channel to a psubscribe([$pattern]) helper process and check that its
-     * callback gets ($client, $pattern, $channel, $message), as in PHPRedis */
-    private function checkPSubscribeCallback(string $pattern, string $channel, string $message)
+    /* Without OPT_PSUBSCRIBE_PHPREDIS_ORDER the callback gets ($client, $channel, $message,
+     * $pattern), and psubscribe() raises E_DEPRECATED */
+    public function testPubSubPSubscribeDefaultOrder()
     {
+        $this->checkPSubscribeCallback('test_psub_*', 'test_psub_' . uniqid(), 'pattern_message', 'default');
+    }
+
+    /* In the default order too, the empty pattern passes 4 arguments, with '' as the pattern */
+    public function testPubSubPSubscribeEmptyPatternDefaultOrder()
+    {
+        $this->checkPSubscribeCallback('', '', 'x', 'default');
+    }
+
+    public function testPSubscribePhpRedisOrderOption()
+    {
+        $client = $this->newInstance();
+        $this->assertEquals(101, ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER);
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true));
+        $this->assertTrue($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, false));
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER));
+        $client->close();
+    }
+
+    /* The E_DEPRECATED notice comes before psubscribe() subscribes, so an error handler that
+     * throws on it stops the call, nothing is subscribed, and the client stays usable */
+    public function testPSubscribeDeprecationThrownByErrorHandler()
+    {
+        $client = $this->newInstance();
+        $numpat = $this->valkey_glide->pubsub('numpat');
+        set_error_handler(function ($errno, $errstr) {
+            throw new ErrorException($errstr, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_dep_*'], function () {
+            });
+            $this->fail('psubscribe() should raise E_DEPRECATED without OPT_PSUBSCRIBE_PHPREDIS_ORDER');
+        } catch (ErrorException $e) {
+            $this->assertEquals(E_DEPRECATED, $e->getSeverity());
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertEquals($numpat, $this->valkey_glide->pubsub('numpat'));
+        $this->assertTrue($client->set('test_psub_dep_key', 'v'));
+        $this->assertEquals('v', $client->get('test_psub_dep_key'));
+        $client->del('test_psub_dep_key');
+        $client->close();
+    }
+
+    /* An error handler that closes the client during the notice makes psubscribe() throw
+     * instead of using the closed client */
+    public function testPSubscribeDeprecationHandlerClosesClient()
+    {
+        $client = $this->newInstance();
+        set_error_handler(function () use ($client) {
+            $client->close();
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe(['test_psub_close_*'], function () {
+            });
+            $this->fail('psubscribe() should throw when the error handler closed the client');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals('Client not connected', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /* An error handler that closes the client and connects again during the notice:
+     * psubscribe() subscribes on the new client, with the option the handler set */
+    public function testPSubscribeDeprecationHandlerReconnects()
+    {
+        $client = $this->newInstance();
+        $received = $this->psubscribeWithReconnectingHandler($client, function ($client) {
+            $client->close();
+            $client->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
+            $client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
+        });
+        $this->assertEquals(['test_psub_re_*', 'test_psub_re_x', 'm'], $received);
+        $client->close();
+    }
+
+    /* The same with a persistent client: the new client is marked as subscribed, so it is not
+     * kept when the object goes away */
+    public function testPSubscribeDeprecationHandlerReconnectsPersistent()
+    {
+        $id = 'test_psub_re_' . uniqid();
+        $client = new ValkeyGlide();
+        $client->pconnect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]], persistent_id: $id);
+        $discarded = $client->getStatistics()['persistent_clients_discarded_state'];
+        $received = $this->psubscribeWithReconnectingHandler($client, function ($client) use ($id) {
+            $client->close();
+            $client->pconnect(
+                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                persistent_id: $id
+            );
+        });
+        $this->assertEquals(['test_psub_re_x', 'm', 'test_psub_re_*'], $received);
+        unset($client);
+        gc_collect_cycles();
+        $this->assertEquals(
+            $discarded + 1,
+            $this->valkey_glide->getStatistics()['persistent_clients_discarded_state']
+        );
+    }
+
+    /* psubscribe('test_psub_re_*') with an E_DEPRECATED handler that runs $reconnect, while a
+     * helper process publishes 'm' on 'test_psub_re_x'; returns the arguments after $client
+     * that the callback got */
+    private function psubscribeWithReconnectingHandler(ValkeyGlide $client, callable $reconnect): ?array
+    {
+        $proc = proc_open(
+            $this->buildSubscriberCommand(
+                __DIR__ . '/scripts/publisher_repeat.php',
+                $this->getHost(),
+                $this->getPort(),
+                'test_psub_re_x',
+                'm'
+            ),
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes
+        );
+        $notices = 0;
+        set_error_handler(function () use ($client, $reconnect, &$notices) {
+            $notices++;
+            $reconnect($client);
+            return true;
+        }, E_DEPRECATED);
+        $received = null;
+        try {
+            $client->psubscribe(['test_psub_re_*'], function ($client, ...$args) use (&$received) {
+                $received = $args;
+                $client->punsubscribe();
+            });
+        } finally {
+            restore_error_handler();
+            foreach ($pipes as $pipe) {
+                @fclose($pipe);
+            }
+            @proc_terminate($proc);
+            @proc_close($proc);
+        }
+        $this->assertEquals(1, $notices);
+        return $received;
+    }
+
+    /* psubscribe([]) fails without subscribing, so it raises no order notice */
+    public function testPSubscribeEmptyPatternsNoDeprecation()
+    {
+        $client = $this->newInstance();
+        $notices = [];
+        set_error_handler(function ($errno, $errstr) use (&$notices) {
+            $notices[] = $errstr;
+            return true;
+        }, E_DEPRECATED);
+        try {
+            $client->psubscribe([], function () {
+            });
+            $this->fail('psubscribe([]) should throw');
+        } catch (ValkeyGlideException $e) {
+            $this->assertEquals([], $notices);
+        } finally {
+            restore_error_handler();
+        }
+        $client->close();
+    }
+
+    /* Publish $message on $channel to a psubscribe([$pattern]) helper process and check the
+     * arguments its callback gets: ($client, $pattern, $channel, $message) with
+     * OPT_PSUBSCRIBE_PHPREDIS_ORDER ($order 'phpredis'), or ($client, $channel, $message,
+     * $pattern) and one E_DEPRECATED notice without it ($order 'default') */
+    private function checkPSubscribeCallback(
+        string $pattern,
+        string $channel,
+        string $message,
+        string $order = 'phpredis'
+    ) {
         $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
         $result_file = tempnam(sys_get_temp_dir(), 'result_');
 
@@ -1298,7 +1474,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             $this->getPort(),
             $pattern,
             $sync_file,
-            $result_file
+            $result_file,
+            $order
         );
 
         $pub = new ValkeyGlide();
@@ -1343,11 +1520,27 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
 
         $pub->publish($channel, $message);
 
-        $expected = ['pattern' => $pattern, 'channel' => $channel, 'message' => $message];
-        $received = $this->waitForFileContent($result_file, json_encode($expected), 5)
-            ? $expected
-            : json_decode((string) @file_get_contents($result_file), true);
+        $expected = ['pattern' => $pattern, 'channel' => $channel, 'message' => $message, 'argc' => 4];
+        $received = null;
+        $timeout = microtime(true) + 5;
+        while ($received === null && microtime(true) < $timeout) {
+            usleep(50000);
+            $received = file_exists($result_file)
+                ? json_decode((string) file_get_contents($result_file), true)
+                : null;
+        }
+        $this->assertTrue(is_array($received), 'Pattern subscribe should receive matching messages');
+        $deprecations = is_array($received) ? $received['deprecations'] ?? null : null;
+        if (is_array($received)) {
+            unset($received['deprecations']);
+        }
         $this->assertEquals($expected, $received);
+        if ($order === 'phpredis') {
+            $this->assertEquals([], $deprecations);
+        } else {
+            $this->assertCount(1, $deprecations);
+            $this->assertStringContains('OPT_PSUBSCRIBE_PHPREDIS_ORDER', $deprecations[0] ?? '');
+        }
         $pub->close();
 
         foreach ($pipes as $pipe) {

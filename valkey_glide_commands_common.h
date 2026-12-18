@@ -961,6 +961,9 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 valkey_glide->throw_on_io_error = zend_is_true(value);        \
                 RETURN_TRUE;                                                  \
+            case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
+                valkey_glide->psubscribe_phpredis = zend_is_true(value);      \
+                RETURN_TRUE;                                                  \
             default:                                                          \
                 RETURN_FALSE;                                                 \
         }                                                                     \
@@ -1000,6 +1003,8 @@ static inline zend_long valkey_glide_scan_option(const valkey_glide_object* valk
                 RETURN_LONG(valkey_glide_scan_option(valkey_glide));          \
             case VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR:                          \
                 RETURN_BOOL(valkey_glide->throw_on_io_error);                 \
+            case VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER:                  \
+                RETURN_BOOL(valkey_glide->psubscribe_phpredis);               \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER: {                           \
                 /* A reused persistent client has no connection_request */    \
                 zend_class_entry* cluster_ce = get_valkey_glide_cluster_ce(); \
