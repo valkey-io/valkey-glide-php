@@ -367,11 +367,11 @@ LPOP_METHOD_IMPL(ValkeyGlide)
 RPOP_METHOD_IMPL(ValkeyGlide)
 /* }}} */
 
-/* {{{ proto array ValkeyGlide::blPop(array keys, double timeout) */
+/* {{{ proto array ValkeyGlide::blPop(array|string key [, string ...], double timeout) */
 BLPOP_METHOD_IMPL(ValkeyGlide)
 /* }}} */
 
-/* {{{ proto array ValkeyGlide::brPop(array keys, double timeout) */
+/* {{{ proto array ValkeyGlide::brPop(array|string key [, string ...], double timeout) */
 BRPOP_METHOD_IMPL(ValkeyGlide)
 /* }}} */
 /* {{{ proto boolean ValkeyGlide::rPush(string key, string value)

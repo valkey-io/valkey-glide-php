@@ -1481,40 +1481,62 @@ int execute_list_blocking_pop_command(
     zval* object, int argc, zval* return_value, enum RequestType cmd_type, zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
     zval*                keys;
-    double               timeout = 0;
+    zval*                z_args   = NULL;
+    int                  key_args = 0;
+    double               timeout  = 0;
+    zval                 z_keys_array;
 
-    /* Parse parameters */
-    if (zend_parse_method_parameters(argc, object, "Ozd", &object, ce, &keys, &timeout) ==
-        FAILURE) {
+    /* Every argument but the last is a key and the last is the timeout, as for bzPopMax(): both
+     * blPop(['a', 'b'], $timeout) and blPop('a', 'b', $timeout) */
+    if (zend_parse_method_parameters(
+            argc, object, "O+d", &object, ce, &z_args, &key_args, &timeout) == FAILURE) {
         return 0;
     }
 
     /* Get ValkeyGlide object */
     valkey_glide = VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
-
-    /* If we have a Glide client, use it */
-    if (valkey_glide->glide_client) {
-        list_command_args_t args;
-        INIT_LIST_COMMAND_ARGS(args);
-
-        args.glide_client              = valkey_glide->glide_client;
-        args.keys                      = keys;
-        args.blocking_opts.timeout     = timeout;
-        args.blocking_opts.has_timeout = 1;
-
-        int status = execute_list_generic_command(
-            valkey_glide, cmd_type, &args, NULL, process_list_blocking_result_async, return_value);
-
-        /* Return value is already set by execute_list_generic_command if successful */
-        if (status) {
-            if (valkey_glide->is_in_batch_mode) {
-                ZVAL_COPY(return_value, object);
-            }
-            return 1;
-        }
+    if (!valkey_glide->glide_client) {
         return 0;
     }
 
+    /* A single array argument holds the keys. Otherwise collect the key arguments into an array */
+    ZVAL_UNDEF(&z_keys_array);
+    if (key_args == 1 && Z_TYPE(z_args[0]) == IS_ARRAY) {
+        keys = &z_args[0];
+    } else {
+        array_init_size(&z_keys_array, key_args);
+        for (int i = 0; i < key_args; i++) {
+            if (Z_TYPE(z_args[i]) == IS_ARRAY) {
+                zend_argument_type_error(i + 1, "must be a string key when several keys are given");
+                zval_ptr_dtor(&z_keys_array);
+                return 0;
+            }
+            Z_TRY_ADDREF(z_args[i]);
+            add_next_index_zval(&z_keys_array, &z_args[i]);
+        }
+        keys = &z_keys_array;
+    }
+
+    list_command_args_t args;
+    INIT_LIST_COMMAND_ARGS(args);
+
+    args.glide_client              = valkey_glide->glide_client;
+    args.keys                      = keys;
+    args.blocking_opts.timeout     = timeout;
+    args.blocking_opts.has_timeout = 1;
+
+    int status = execute_list_generic_command(
+        valkey_glide, cmd_type, &args, NULL, process_list_blocking_result_async, return_value);
+
+    zval_ptr_dtor(&z_keys_array);
+
+    /* Return value is already set by execute_list_generic_command if successful */
+    if (status) {
+        if (valkey_glide->is_in_batch_mode) {
+            ZVAL_COPY(return_value, object);
+        }
+        return 1;
+    }
     return 0;
 }
 

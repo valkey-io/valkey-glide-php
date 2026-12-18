@@ -12672,6 +12672,63 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $this->valkey_glide->del('{blpop}1', '{blpop}2', '{blpop}ok', '5', '6', '7', '1.5');
     }
 
+    /* blPop() and brPop() take the keys as an array or as separate arguments before the timeout,
+     * as PHPRedis does */
+    public function testBlockingPopVariadicKeys()
+    {
+        $r = $this->valkey_glide;
+        $r->del('{blpop}1', '{blpop}2');
+
+        $r->rPush('{blpop}2', 'a', 'b');
+        $this->assertEquals(['{blpop}2', 'a'], $r->blPop('{blpop}1', '{blpop}2', 0.1));
+        $this->assertEquals(['{blpop}2', 'b'], $r->brPop('{blpop}1', '{blpop}2', 1));
+
+        /* One key with a timeout, and a numeric string timeout */
+        $r->rPush('{blpop}1', 'c', 'd');
+        $this->assertEquals(['{blpop}1', 'c'], $r->blPop('{blpop}1', '0.1'));
+        $this->assertEquals(['{blpop}1', 'd'], $r->brPop('{blpop}1', 1));
+
+        /* An integer key is sent as a string, as in the array form */
+        $r->del('5');
+        $r->rPush('5', 'e');
+        $this->assertEquals(['5', 'e'], $r->blPop(5, 0.1));
+
+        /* Nothing to pop: null after the timeout */
+        $this->assertNull($r->blPop('{blpop}1', '{blpop}2', 0.1));
+        $this->assertNull($r->brPop('{blpop}1', '{blpop}2', 0.1));
+
+        /* An array among several keys, or no timeout, throws and sends nothing */
+        $this->assertThrows(TypeError::class, fn () => $r->blPop(['{blpop}1'], '{blpop}2', 0.1));
+        $this->assertThrows(ArgumentCountError::class, fn () => $r->brPop('{blpop}1'));
+
+        if ($this->haveMulti()) {
+            $r->rPush('{blpop}2', 'f', 'g');
+            $this->assertEquals(
+                [['{blpop}2', 'f'], ['{blpop}2', 'g']],
+                $r->multi()->blPop('{blpop}1', '{blpop}2', 0.1)->brPop('{blpop}1', '{blpop}2', 0.1)->exec()
+            );
+        }
+
+        if ($this->havePipeline()) {
+            $r->rPush('{blpop}2', 'h', 'i');
+            $this->assertEquals(
+                [['{blpop}2', 'h'], ['{blpop}2', 'i']],
+                $r->pipeline()->blPop('{blpop}1', '{blpop}2', 0.1)->brPop('{blpop}1', '{blpop}2', 0.1)->exec()
+            );
+        }
+
+        /* OPT_PREFIX applies to every key */
+        $client = $this->newPrefixedInstance();
+        $p      = self::KEY_PREFIX;
+        $r->del("{$p}l1", "{$p}l2");
+        $r->rPush("{$p}l2", 'j', 'k');
+        $this->assertEquals(["{$p}l2", 'j'], $client->blPop('l1', 'l2', 0.1));
+        $this->assertEquals(["{$p}l2", 'k'], $client->brPop('l1', 'l2', 0.1));
+        $client->close();
+
+        $r->del('{blpop}1', '{blpop}2', '5', "{$p}l1", "{$p}l2");
+    }
+
     public function testZRandMemberMissingKey()
     {
         if (version_compare($this->version, '6.2.0') < 0) {
