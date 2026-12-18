@@ -1355,78 +1355,76 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
      * psubscribe() subscribes on the new client, with the option the handler set */
     public function testPSubscribeDeprecationHandlerReconnects()
     {
-        $client = $this->newInstance();
-        $received = $this->psubscribeWithReconnectingHandler($client, function ($client) {
-            $client->close();
-            $client->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
-            $client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
-        });
-        $this->assertEquals(['test_psub_re_*', 'test_psub_re_x', 'm'], $received);
-        $client->close();
+        $result = $this->psubscribeWithReconnectingHandler('plain');
+        $this->assertEquals(
+            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'discarded' => 0],
+            $result
+        );
     }
 
     /* The same with a persistent client: the new client is marked as subscribed, so it is not
      * kept when the object goes away */
     public function testPSubscribeDeprecationHandlerReconnectsPersistent()
     {
-        $id = 'test_psub_re_' . uniqid();
-        $client = new ValkeyGlide();
-        $client->pconnect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]], persistent_id: $id);
-        $discarded = $client->getStatistics()['persistent_clients_discarded_state'];
-        $received = $this->psubscribeWithReconnectingHandler($client, function ($client) use ($id) {
-            $client->close();
-            $client->pconnect(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
-                persistent_id: $id
-            );
-        });
-        $this->assertEquals(['test_psub_re_x', 'm', 'test_psub_re_*'], $received);
-        unset($client);
-        gc_collect_cycles();
+        $result = $this->psubscribeWithReconnectingHandler('persistent');
         $this->assertEquals(
-            $discarded + 1,
-            $this->valkey_glide->getStatistics()['persistent_clients_discarded_state']
+            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'discarded' => 1],
+            $result
         );
     }
 
-    /* psubscribe('test_psub_re_*') with an E_DEPRECATED handler that runs $reconnect, while a
-     * helper process publishes 'm' on 'test_psub_re_x'; returns the arguments after $client
-     * that the callback got */
-    private function psubscribeWithReconnectingHandler(ValkeyGlide $client, callable $reconnect): ?array
+    /* Run the reconnecting-handler subscriber script in $mode ('plain' or 'persistent') on
+     * 'test_psub_re_*', publish 'm' on 'test_psub_re_x' until it reports or 10 s pass, and
+     * return its result (null if none) */
+    private function psubscribeWithReconnectingHandler(string $mode): ?array
     {
+        $sync_file = tempnam(sys_get_temp_dir(), 'sync_');
+        $result_file = tempnam(sys_get_temp_dir(), 'result_');
+        $error_file = $result_file . '.error';
+        @unlink($sync_file);
+        @unlink($result_file);
+
         $proc = proc_open(
             $this->buildSubscriberCommand(
-                __DIR__ . '/scripts/publisher_repeat.php',
+                __DIR__ . '/scripts/subscriber_psubscribe_reconnect.php',
                 $this->getHost(),
                 $this->getPort(),
-                'test_psub_re_x',
-                'm'
+                'test_psub_re_*',
+                $mode,
+                $sync_file,
+                $result_file
             ),
             [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
             $pipes
         );
-        $notices = 0;
-        set_error_handler(function () use ($client, $reconnect, &$notices) {
-            $notices++;
-            $reconnect($client);
-            return true;
-        }, E_DEPRECATED);
-        $received = null;
-        try {
-            $client->psubscribe(['test_psub_re_*'], function ($client, ...$args) use (&$received) {
-                $received = $args;
-                $client->punsubscribe();
-            });
-        } finally {
-            restore_error_handler();
-            foreach ($pipes as $pipe) {
-                @fclose($pipe);
+
+        /* The subscriber may subscribe after any one publish, so publish until it reports */
+        $result = null;
+        $deadline = microtime(true) + 10;
+        while ($result === null && !file_exists($error_file) && microtime(true) < $deadline) {
+            if (file_exists($sync_file)) {
+                $this->valkey_glide->publish('test_psub_re_x', 'm');
             }
-            @proc_terminate($proc);
-            @proc_close($proc);
+            usleep(100000);
+            if (file_exists($result_file)) {
+                $result = json_decode((string) file_get_contents($result_file), true);
+            }
         }
-        $this->assertEquals(1, $notices);
-        return $received;
+        $error = file_exists($error_file) ? file_get_contents($error_file) : null;
+
+        foreach ($pipes as $pipe) {
+            @fclose($pipe);
+        }
+        @proc_terminate($proc);
+        @proc_close($proc);
+        @unlink($sync_file);
+        @unlink($result_file);
+        @unlink($result_file . '.tmp');
+        @unlink($error_file);
+
+        $this->assertNull($error);
+        $this->assertTrue($result !== null, 'The subscriber should report within 10 s');
+        return $result;
     }
 
     /* psubscribe([]) fails without subscribing, so it raises no order notice */

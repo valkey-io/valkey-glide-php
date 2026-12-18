@@ -72,16 +72,69 @@
 */
 
 
-/* Publish $message on $channel every 100 ms for 10 s, until the test stops this process */
+/* psubscribe() with an E_DEPRECATED handler that closes the client and connects again: 'plain'
+ * connects with connect() and sets OPT_PSUBSCRIBE_PHPREDIS_ORDER, 'persistent' uses pconnect().
+ * The result file gets the callback's arguments after $client, the number of order notices and,
+ * for 'persistent', persistent_clients_discarded_state before and after the object goes away. */
 $host = $argv[1];
 $port = (int)$argv[2];
-$channel = $argv[3];
-$message = $argv[4];
+$pattern = $argv[3];
+$mode = $argv[4];
+$sync_file = $argv[5];
+$result_file = $argv[6];
+$error_file = $result_file . '.error';
+$addresses = [['host' => $host, 'port' => $port]];
+$persistent_id = 'test_psub_re_' . getmypid();
 
-$client = new ValkeyGlide();
-$client->connect(addresses: [['host' => $host, 'port' => $port]]);
-for ($i = 0; $i < 100; $i++) {
-    usleep(100000);
-    $client->publish($channel, $message);
+try {
+    $client = new ValkeyGlide();
+    if ($mode === 'persistent') {
+        $client->pconnect(addresses: $addresses, persistent_id: $persistent_id);
+    } else {
+        $client->connect(addresses: $addresses);
+    }
+    $discarded_before = $client->getStatistics()['persistent_clients_discarded_state'];
+
+    $notices = 0;
+    set_error_handler(function ($errno, $errstr) use ($client, $mode, $addresses, $persistent_id, &$notices) {
+        if (!str_contains($errstr, 'OPT_PSUBSCRIBE_PHPREDIS_ORDER')) {
+            return false;
+        }
+        $notices++;
+        $client->close();
+        if ($mode === 'persistent') {
+            $client->pconnect(addresses: $addresses, persistent_id: $persistent_id);
+        } else {
+            $client->connect(addresses: $addresses);
+            $client->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
+        }
+        return true;
+    }, E_DEPRECATED);
+
+    file_put_contents($sync_file, '1');
+
+    $received = null;
+    $client->psubscribe([$pattern], function ($client, ...$args) use (&$received) {
+        $received = $args;
+        $client->punsubscribe();
+    });
+    restore_error_handler();
+
+    unset($client);
+    gc_collect_cycles();
+    $other = new ValkeyGlide();
+    $other->connect(addresses: $addresses);
+    $discarded_after = $other->getStatistics()['persistent_clients_discarded_state'];
+    $other->close();
+
+    /* Write then rename, so the test never reads a partial file */
+    file_put_contents($result_file . '.tmp', json_encode([
+        'received' => $received,
+        'notices' => $notices,
+        'discarded' => $discarded_after - $discarded_before,
+    ]));
+    rename($result_file . '.tmp', $result_file);
+} catch (Throwable $e) {
+    file_put_contents($error_file, $e->getMessage() . "\n" . $e->getTraceAsString());
+    file_put_contents($sync_file, 'error');
 }
-$client->close();
