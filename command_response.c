@@ -117,8 +117,8 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                 }
             } else if (strcasecmp(type_str, "routeByAddress") == 0) {
                 /* Route by address */
-                host_zv = zend_hash_str_find(route_ht, "host", sizeof("host") - 1);
-                port_zv = zend_hash_str_find(route_ht, "port", sizeof("port") - 1);
+                host_zv = zend_hash_str_find_deref(route_ht, "host", sizeof("host") - 1);
+                port_zv = zend_hash_str_find_deref(route_ht, "port", sizeof("port") - 1);
 
                 if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING) {
                     route->type                      = ROUTE_TYPE_HOST_PORT;
@@ -136,6 +136,17 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                     }
                     return 1;
                 }
+            }
+        } else if (!type_zv) {
+            /* PHPRedis node route: a [host, port] pair, as RedisCluster::_masters() returns */
+            host_zv = zend_hash_index_find_deref(route_ht, 0);
+            port_zv = zend_hash_index_find_deref(route_ht, 1);
+            if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING &&
+                Z_TYPE_P(port_zv) == IS_LONG) {
+                route->type                      = ROUTE_TYPE_HOST_PORT;
+                route->data.host_port_route.host = Z_STRVAL_P(host_zv);
+                route->data.host_port_route.port = Z_LVAL_P(port_zv);
+                return 1;
             }
         }
     }

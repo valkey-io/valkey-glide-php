@@ -1762,6 +1762,115 @@ GETOPTION_METHOD_IMPL(ValkeyGlideCluster)
 PREFIX_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
+/* A primary's address, split from the core's "host:port" */
+typedef struct {
+    const char* host;
+    size_t      host_len;
+    zend_long   port;
+} node_address_t;
+
+/* Split the core's "host:port" (string_value is not NUL-terminated, so stay within len). The port
+ * follows the last ':', so an IPv6 host keeps its colons, and a bracketed IPv6 host loses its
+ * brackets, as PHPRedis lists it. Returns 0 for an address without a host or a port in 1..65535 */
+static int parse_node_address(const char* address, size_t len, node_address_t* node) {
+    const char* colon = address ? zend_memrchr(address, ':', len) : NULL;
+    if (!colon || colon == address) {
+        return 0;
+    }
+    const char* digits  = colon + 1;
+    size_t      ndigits = len - (size_t) (digits - address);
+    if (ndigits == 0 || ndigits > 5) {
+        return 0;
+    }
+    zend_long port = 0;
+    for (size_t i = 0; i < ndigits; i++) {
+        if (digits[i] < '0' || digits[i] > '9') {
+            return 0;
+        }
+        port = port * 10 + (digits[i] - '0');
+    }
+    if (port < 1 || port > 65535) {
+        return 0;
+    }
+
+    size_t host_len = (size_t) (colon - address);
+    if (host_len > 2 && address[0] == '[' && address[host_len - 1] == ']') {
+        address++;
+        host_len -= 2;
+    }
+    node->host     = address;
+    node->host_len = host_len;
+    node->port     = port;
+    return 1;
+}
+
+/* Order node addresses by host, then by port */
+static int compare_node_addresses(const void* a, const void* b) {
+    const node_address_t* left  = a;
+    const node_address_t* right = b;
+    int cmp = memcmp(left->host, right->host, MIN(left->host_len, right->host_len));
+    if (cmp == 0) {
+        cmp = (left->host_len > right->host_len) - (left->host_len < right->host_len);
+    }
+    return cmp != 0 ? cmp : (left->port > right->port) - (left->port < right->port);
+}
+
+/* {{{ proto array|false ValkeyGlideCluster::_masters()
+ * The primaries as [host, port] pairs, as in PHPRedis. The core keys a reply from all primaries by
+ * the address it routes to, so the pairs work as [host, port] routes. */
+PHP_METHOD(ValkeyGlideCluster, _masters) {
+    ZEND_PARSE_PARAMETERS_NONE();
+
+    valkey_glide_object* valkey_glide =
+        VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
+    if (!valkey_glide || !valkey_glide->glide_client) {
+        RETURN_FALSE;
+    }
+
+    /* TIME has no response policy, so the core returns one reply per primary keyed by address */
+    zval route;
+    ZVAL_STRINGL(&route, "allPrimaries", sizeof("allPrimaries") - 1);
+    CommandResult* result =
+        execute_command_with_route(valkey_glide->glide_client, Time, 0, NULL, NULL, &route);
+    zval_ptr_dtor_str(&route);
+
+    if (!result || result->command_error || !result->response ||
+        result->response->response_type != Map) {
+        valkey_glide_record_command_error(valkey_glide, result);
+        if (result) {
+            free_command_result(result);
+        }
+        RETURN_FALSE;
+    }
+
+    CommandResponse* map   = result->response;
+    node_address_t*  nodes = safe_emalloc(map->array_value_len + 1, sizeof(node_address_t), 0);
+    size_t           count = 0;
+    for (int64_t i = 0; i < map->array_value_len; i++) {
+        CommandResponse* key = map->array_value[i].map_key;
+        if (!key || key->response_type != String || !key->string_value) {
+            continue;
+        }
+        if (parse_node_address(key->string_value, (size_t) key->string_value_len, &nodes[count])) {
+            count++;
+        }
+    }
+    qsort(nodes, count, sizeof(node_address_t), compare_node_addresses);
+
+    array_init_size(return_value, count);
+    for (size_t i = 0; i < count; i++) {
+        zval pair;
+        array_init_size(&pair, 2);
+        add_next_index_stringl(&pair, nodes[i].host, nodes[i].host_len);
+        add_next_index_long(&pair, nodes[i].port);
+        add_next_index_zval(return_value, &pair);
+    }
+
+    efree(nodes);
+    free_command_result(result);
+}
+/* }}} */
+
 /* {{{ proto string|null ValkeyGlideCluster::getLastError() */
 GETLASTERROR_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
