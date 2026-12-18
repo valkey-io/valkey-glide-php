@@ -1961,7 +1961,9 @@ int execute_cluster_scan_command(const void* glide_client,
 
     /* Call request_cluster_scan FFI function directly */
     CommandResult* result =
-        request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
+        valkey_glide_client_blocked(glide_client)
+            ? NULL
+            : request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
     valkey_glide_note_io_error(glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
@@ -2228,6 +2230,7 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
         if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
             return 0;
         }
+        valkey_glide_call_adopt(valkey_glide);
         /* Make sure we have a valid cursor - accept NULL or string */
         if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
             php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
@@ -2385,6 +2388,7 @@ int execute_scan_command_generic(
     if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
         return 0;
     }
+    valkey_glide_call_adopt(valkey_glide);
     /* Make sure we have a valid cursor - accept NULL or string */
     if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
         php_error_docref(NULL, E_WARNING, "Cursor must be string or null");

@@ -87,16 +87,18 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             args_len[0] = Z_STRLEN_P(arg);
         }
 
-        struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubChannels,
-                    argc,
-                    args,
-                    args_len,
-                    NULL,
-                    0,
-                    0);
+        struct CommandResult* result = NULL;
+        if (!valkey_glide_client_blocked(connection)) {
+            result = command(connection,
+                             0,
+                             (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubChannels,
+                             argc,
+                             args,
+                             args_len,
+                             NULL,
+                             0,
+                             0);
+        }
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
@@ -143,16 +145,18 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             args_len[0] = Z_STRLEN_P(arg);
         }
 
-        struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubShardChannels,
-                    argc,
-                    args,
-                    args_len,
-                    NULL,
-                    0,
-                    0);
+        struct CommandResult* result = NULL;
+        if (!valkey_glide_client_blocked(connection)) {
+            result = command(connection,
+                             0,
+                             (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubShardChannels,
+                             argc,
+                             args,
+                             args_len,
+                             NULL,
+                             0,
+                             0);
+        }
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
@@ -186,16 +190,18 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
                                return_value);
     } else if (strcasecmp(cmd, "numpat") == 0) {
         // PUBSUB NUMPAT
-        struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubNumPat,
-                    0,
-                    NULL,
-                    NULL,
-                    NULL,
-                    0,
-                    0);
+        struct CommandResult* result = NULL;
+        if (!valkey_glide_client_blocked(connection)) {
+            result = command(connection,
+                             0,
+                             (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubNumPat,
+                             0,
+                             NULL,
+                             NULL,
+                             NULL,
+                             0,
+                             0);
+        }
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();

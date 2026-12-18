@@ -920,6 +920,125 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * A channel whose conversion closes the client: the call sends nothing, fails as on a closed
+     * client, and the client is closed afterwards.
+     */
+    public function testPubSubChannelConversionClosesClient()
+    {
+        $closer = fn ($client) => new class ($client) {
+            public function __construct(private $client)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->client->close();
+                return 'test_close_conversion';
+            }
+        };
+        $calls = [
+            'subscribe' => fn ($c) => $c->subscribe([$closer($c)], fn () => null),
+            'psubscribe' => fn ($c) => $c->psubscribe([$closer($c)], fn () => null),
+            'unsubscribe' => fn ($c) => $c->unsubscribe([$closer($c)]),
+            'punsubscribe' => fn ($c) => $c->punsubscribe([$closer($c)]),
+            'publish' => fn ($c) => $c->publish($closer($c), 'message'),
+            'pubsub channels' => fn ($c) => $c->pubsub('channels', $closer($c)),
+            'pubsub numsub' => fn ($c) => $c->pubsub('numsub', [$closer($c)]),
+        ];
+        foreach ($calls as $name => $call) {
+            $client = $this->newInstance();
+            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+            try {
+                @$call($client);
+            } catch (ValkeyGlideException $e) {
+            }
+            $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
+        }
+    }
+
+    /**
+     * A client closed from a subscribe() callback, the subscribing one included, is closed at
+     * once, not when subscribe() returns.
+     */
+    public function testPubSubClientsClosedInCallbackCloseAtOnce()
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The subscriber script connects without TLS or auth');
+        }
+        /* The script polls up to 2 s for each connection to go */
+        [$result, $error, $exit_code] = $this->runCallbackSubscriber(
+            'subscriber_close_at_once_in_callback.php',
+            'test_close_at_once_cb_' . uniqid(),
+            10
+        );
+        $this->assertNull($error);
+        $this->assertEquals('closed at once', $result);
+        $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
+     * psubscribe() whose deprecation handler closes and reconnects the client, and a pattern that
+     * then closes the new client: the call fails without crashing and the client is closed.
+     */
+    public function testPubSubPsubscribeClientReplacedInNotice()
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The test reconnects without TLS or auth');
+        }
+        $client = $this->newInstance();
+        $pattern = new class ($client) {
+            public function __construct(private $client)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->client->close();
+                return 'test_replaced_*';
+            }
+        };
+        $host = $this->getHost();
+        $port = $this->getPort();
+        set_error_handler(function () use ($client, $host, $port) {
+            $client->close();
+            $client->connect(
+                addresses: [['host' => $host, 'port' => $port]],
+                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
+            );
+            return true;
+        }, E_DEPRECATED);
+        $thrown = null;
+        try {
+            $client->psubscribe([$pattern], fn () => null);
+        } catch (ValkeyGlideException $e) {
+            $thrown = $e;
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertNotNull($thrown);
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
+    }
+
+    /**
+     * A subscription started while a method converts its arguments does not unprotect that
+     * method's client: a callback closes it and the method still finishes.
+     */
+    public function testPubSubNestedSubscriptionKeepsOuterClient()
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The subscriber script connects without TLS or auth');
+        }
+        [$result, $error, $exit_code] = $this->runCallbackSubscriber(
+            'subscriber_nested_in_conversion.php',
+            'test_nested_conversion_' . uniqid()
+        );
+        $this->assertNull($error);
+        $this->assertEquals('finished', $result);
+        $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
+    }
+
+    /**
      * An exception thrown by the callback ends subscribe(), which unsubscribes and rethrows it to
      * its caller, instead of waiting for the next message.
      */
@@ -1357,7 +1476,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     {
         $result = $this->psubscribeWithReconnectingHandler('plain');
         $this->assertEquals(
-            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'discarded' => 0],
+            ['received' => ['test_psub_re_*', 'test_psub_re_x', 'm'], 'notices' => 1, 'first_closed' => true,
+                'discarded' => 0],
             $result
         );
     }
@@ -1368,7 +1488,8 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     {
         $result = $this->psubscribeWithReconnectingHandler('persistent');
         $this->assertEquals(
-            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'discarded' => 1],
+            ['received' => ['test_psub_re_x', 'm', 'test_psub_re_*'], 'notices' => 1, 'first_closed' => true,
+                'discarded' => 1],
             $result
         );
     }
