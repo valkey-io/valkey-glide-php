@@ -680,8 +680,7 @@ int execute_unlink_command(zval* object, int argc, zval* return_value, zend_clas
     /* Check if we have a single array argument */
     if (argc == 1 && Z_TYPE(z_args[0]) == IS_ARRAY) {
         /* Use array elements as keys */
-        if (execute_unlink_array(
-                valkey_glide->glide_client, Z_ARRVAL(z_args[0]), &result_value, return_value)) {
+        if (execute_unlink_array(valkey_glide, Z_ARRVAL(z_args[0]), &result_value, return_value)) {
             return 1;
         }
     } else {

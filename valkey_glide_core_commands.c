@@ -2279,12 +2279,12 @@ static bool borrow_keys_as_strings(HashTable* keys_hash, zval* keys_array) {
 }
 
 /* Helper function to execute del_command with arrays - MIGRATED TO CORE FRAMEWORK */
-int execute_del_array(const void* glide_client,
-                      HashTable*  keys_hash,
-                      long*       output_value,
-                      zval*       return_value) {
+int execute_del_array(valkey_glide_object* valkey_glide,
+                      HashTable*           keys_hash,
+                      long*                output_value,
+                      zval*                return_value) {
     /* Convert HashTable to zval array for core framework */
-    if (!glide_client || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
+    if (!valkey_glide || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
         return 0;
     }
 
@@ -2292,8 +2292,13 @@ int execute_del_array(const void* glide_client,
      * refcounted or destroyed */
     zval keys_array;
     bool owns_keys = borrow_keys_as_strings(keys_hash, &keys_array);
-    if (EG(exception)) {
-        zval_ptr_dtor(&keys_array);
+    /* The conversion can run __toString(), which may have closed the client: read the handle
+     * after it */
+    const void* glide_client = valkey_glide->glide_client;
+    if (EG(exception) || !glide_client) {
+        if (owns_keys) {
+            zval_ptr_dtor(&keys_array);
+        }
         return 0;
     }
 
@@ -2351,8 +2356,7 @@ int execute_del_command(zval* object, int argc, zval* return_value, zend_class_e
     }
 
     if (keys_count == 1 && Z_TYPE(keys[0]) == IS_ARRAY) {
-        result = execute_del_array(
-            valkey_glide->glide_client, Z_ARRVAL(keys[0]), &result_value, return_value);
+        result = execute_del_array(valkey_glide, Z_ARRVAL(keys[0]), &result_value, return_value);
     } else {
         result =
             execute_multi_key_command(valkey_glide, Del, keys, keys_count, object, return_value);
@@ -2372,12 +2376,12 @@ int execute_del_command(zval* object, int argc, zval* return_value, zend_class_e
 }
 
 /* Helper function to execute unlink_command with arrays - MIGRATED TO CORE FRAMEWORK */
-int execute_unlink_array(const void* glide_client,
-                         HashTable*  keys_hash,
-                         long*       output_value,
-                         zval*       return_value) {
+int execute_unlink_array(valkey_glide_object* valkey_glide,
+                         HashTable*           keys_hash,
+                         long*                output_value,
+                         zval*                return_value) {
     /* Convert HashTable to zval array for core framework */
-    if (!glide_client || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
+    if (!valkey_glide || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
         return 0;
     }
 
@@ -2385,8 +2389,13 @@ int execute_unlink_array(const void* glide_client,
      * refcounted or destroyed */
     zval keys_array;
     bool owns_keys = borrow_keys_as_strings(keys_hash, &keys_array);
-    if (EG(exception)) {
-        zval_ptr_dtor(&keys_array);
+    /* The conversion can run __toString(), which may have closed the client: read the handle
+     * after it */
+    const void* glide_client = valkey_glide->glide_client;
+    if (EG(exception) || !glide_client) {
+        if (owns_keys) {
+            zval_ptr_dtor(&keys_array);
+        }
         return 0;
     }
 

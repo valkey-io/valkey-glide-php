@@ -2184,19 +2184,29 @@ int execute_client_command(zval* object, int argc, zval* return_value, zend_clas
     }
 
     /* CLIENT SETNAME, TRACKING, REPLY, ... change the connection's state */
-    int sub_idx = (is_cluster && !valkey_glide->is_in_batch_mode && arg_count >= 2) ? 1 : 0;
-    if (arg_count > sub_idx) {
-        /* Convert in place, so the check sees the subcommand that is sent */
-        if (Z_TYPE(z_args[sub_idx]) != IS_STRING) {
-            convert_to_string(&z_args[sub_idx]);
+    bool was_batch = valkey_glide->is_in_batch_mode;
+    int  sub_idx   = (is_cluster && !was_batch && arg_count >= 2) ? 1 : 0;
+    /* Convert the subcommand and its arguments in place first, so the check sees the subcommand
+     * that is sent. Conversion can run user code (__toString(), an error handler) that closes
+     * the client or connects it again; doing it all here means that code runs before anything
+     * below reads the client, its batch state or its persistent state. */
+    for (int i = sub_idx; i < arg_count; i++) {
+        if (Z_TYPE(z_args[i]) != IS_STRING) {
+            convert_to_string(&z_args[i]);
             if (EG(exception)) {
                 return 0;
             }
         }
-        if (valkey_glide_command_changes_connection_state(
-                "CLIENT", 6, Z_STRVAL(z_args[sub_idx]), Z_STRLEN(z_args[sub_idx]))) {
-            valkey_glide_mark_connection_state_changed(valkey_glide);
-        }
+    }
+    /* Closed, or in cluster mode a batch opened or dropped, which moves the subcommand */
+    if (!valkey_glide->glide_client ||
+        (is_cluster && valkey_glide->is_in_batch_mode != was_batch)) {
+        return 0;
+    }
+    if (arg_count > sub_idx &&
+        valkey_glide_command_changes_connection_state(
+            "CLIENT", 6, Z_STRVAL(z_args[sub_idx]), Z_STRLEN(z_args[sub_idx]))) {
+        valkey_glide_mark_connection_state_changed(valkey_glide);
     }
 
     /* Check if we're in batch mode */
@@ -2363,17 +2373,23 @@ int execute_rawcommand_command(zval* object, int argc, zval* return_value, zend_
     }
 
     /* SELECT, AUTH, CLIENT SETNAME, SUBSCRIBE, ... change the connection's state.
-     * Convert the name and subcommand in place first, so the check sees the
-     * bytes that are sent (a Stringable converts once). The client is marked before the
+     * Convert every argument in place first, so the check sees the
+     * bytes that are sent (a Stringable converts once). Conversion can run user code
+     * (__toString(), an error handler) that closes the client or connects it again; doing it all
+     * here means that code runs before the checks below and before anything reads the client,
+     * its batch state or its persistent state. The client is marked before the
      * batch branch below on purpose: a command refused there, or queued and then discarded,
      * still stops a persistent client from being reused, which is the safe direction. */
-    for (int i = 0; i < arg_count && i < 2; i++) {
+    for (int i = 0; i < arg_count; i++) {
         if (Z_TYPE(z_args[i]) != IS_STRING) {
             convert_to_string(&z_args[i]);
             if (EG(exception)) {
                 return 0;
             }
         }
+    }
+    if (!valkey_glide->glide_client) {
+        return 0;
     }
     if (valkey_glide_refuse_tracking_change(
             valkey_glide, Z_STR(z_args[0]), arg_count > 1 ? Z_STR(z_args[1]) : NULL)) {

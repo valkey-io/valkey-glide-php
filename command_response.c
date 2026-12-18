@@ -51,6 +51,37 @@ typedef struct {
     } data;
 } cluster_route_t;
 
+/* Read a routeByAddress port without running user code: an integer, a finite float within
+ * the integer range, or a numeric string. Anything else is refused. */
+static bool route_port_to_long(zval* port_zv, zend_long* port) {
+    double dval;
+    switch (Z_TYPE_P(port_zv)) {
+        case IS_LONG:
+            *port = Z_LVAL_P(port_zv);
+            return true;
+        case IS_DOUBLE:
+            dval = Z_DVAL_P(port_zv);
+            break;
+        case IS_STRING:
+            switch (is_numeric_string(Z_STRVAL_P(port_zv), Z_STRLEN_P(port_zv), port, &dval, 0)) {
+                case IS_LONG:
+                    return true;
+                case IS_DOUBLE:
+                    break;
+                default:
+                    return false;
+            }
+            break;
+        default:
+            return false;
+    }
+    if (!zend_finite(dval) || !ZEND_DOUBLE_FITS_LONG(dval)) {
+        return false;
+    }
+    *port = (zend_long) dval;
+    return true;
+}
+
 /* Parse a cluster route parameter from a zval */
 int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
     /* Default to route by key */
@@ -119,21 +150,19 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                 /* Route by address */
                 host_zv = zend_hash_str_find(route_ht, "host", sizeof("host") - 1);
                 port_zv = zend_hash_str_find(route_ht, "port", sizeof("port") - 1);
+                if (port_zv) {
+                    ZVAL_DEREF(port_zv);
+                }
 
-                if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING) {
+                /* Only a port that converts to an integer without a warning is accepted: an
+                 * error handler run by a warning could close the client while the command is
+                 * being prepared */
+                zend_long port;
+                if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING &&
+                    route_port_to_long(port_zv, &port)) {
                     route->type                      = ROUTE_TYPE_HOST_PORT;
                     route->data.host_port_route.host = Z_STRVAL_P(host_zv);
-
-                    /* Get port from array */
-                    if (Z_TYPE_P(port_zv) == IS_LONG) {
-                        route->data.host_port_route.port = Z_LVAL_P(port_zv);
-                    } else {
-                        zval temp;
-                        ZVAL_COPY(&temp, port_zv);
-                        convert_to_long(&temp);
-                        route->data.host_port_route.port = Z_LVAL(temp);
-                        zval_ptr_dtor_nogc(&temp);
-                    }
+                    route->data.host_port_route.port = (int) port;
                     return 1;
                 }
             }
