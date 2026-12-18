@@ -870,7 +870,7 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
         RETURN_FALSE;
     }
 
-    /* TODO(#N): in 2.0 the PHPRedis order is the only one; drop the option and this notice */
+    /* TODO(#573): in 2.0 the PHPRedis order is the only one; drop the option and this notice */
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, ZEND_THIS);
     bool phpredis_order = valkey_glide->psubscribe_phpredis;
