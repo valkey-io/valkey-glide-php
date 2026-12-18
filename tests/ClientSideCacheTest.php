@@ -533,6 +533,32 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * Test that the refusal is checked on the connection the command is sent on, when an
+     * argument's __toString() reconnects the client with a server-assisted cache.
+     */
+    public function testServerAssistedRefusalAfterReconnectInToString()
+    {
+        $cache = $this->buildCache(maxCacheKb: self::LARGE_MAX_CACHE_KB, serverAssisted: true);
+        $client = $this->newInstance();
+        $reconnecting = new class ($client, $this->cachedConnectArguments($cache->toArray())) {
+            public function __construct(private $client, private array $arguments)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->client->close();
+                $this->client->connect(...$this->arguments);
+                return 'OFF';
+            }
+        };
+
+        $this->assertFalse($client->rawcommand('CLIENT', 'TRACKING', $reconnecting));
+        $this->assertStringContains('server-assisted', (string) $client->getLastError());
+        $client->close();
+    }
+
+    /**
      * Test that a client without server assistance can still run RESET.
      */
     public function testTtlOnlyCacheAllowsReset()
