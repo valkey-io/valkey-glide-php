@@ -12706,20 +12706,96 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         }
     }
 
+    /* How a Lua nil comes back: false on ValkeyGlide, as PHPRedis Redis returns it, and null on
+     * ValkeyGlideCluster, as PHPRedis RedisCluster returns it (#525) */
+    private function luaNil(): mixed
+    {
+        return $this->valkey_glide instanceof ValkeyGlideCluster ? null : false;
+    }
+
+    /* Run an eval-family call and check its reply, and that no error was recorded, so a failed
+     * call returning false is not taken for a nil */
+    private function assertEvalReply(mixed $expected, callable $call): void
+    {
+        $this->valkey_glide->clearLastError();
+        $this->assertEquals($expected, $call());
+        $this->assertNull($this->valkey_glide->getLastError());
+    }
+
     public function testEvalNilInBatch()
     {
-        /* A Lua nil is returned as null in a batch, as outside one */
-        $this->assertNull($this->valkey_glide->eval('return nil'));
+        /* A Lua nil is returned in a batch as outside one */
+        $nil = $this->luaNil();
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval('return nil'));
 
         $this->valkey_glide->multi();
         $this->valkey_glide->eval('return nil');
+        $this->valkey_glide->eval('return {1, false, 2}');
         $this->valkey_glide->eval('return 1');
-        $this->assertEquals([null, 1], $this->valkey_glide->exec());
+        $this->assertEquals([$nil, [1, $nil, 2], 1], $this->valkey_glide->exec());
 
         if ($this->havePipeline()) {
             $this->valkey_glide->pipeline();
             $this->valkey_glide->eval('return nil');
-            $this->assertEquals([null], $this->valkey_glide->exec());
+            $this->assertEquals([$nil], $this->valkey_glide->exec());
+        }
+    }
+
+    /* A Lua nil or false is false on ValkeyGlide and null on ValkeyGlideCluster, at the top level
+     * and inside a table, as in PHPRedis (#525) */
+    public function testEvalNilReply()
+    {
+        $nil = $this->luaNil();
+        $key = '{evalnil}' . uniqid();
+        $this->valkey_glide->del($key);
+
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval('return nil'));
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval('return false'));
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval(self::GET_KEY_SCRIPT, [$key], 1));
+        $this->assertEvalReply([1, $nil, 2], fn () => $this->valkey_glide->eval('return {1, false, 2}'));
+        $this->assertEvalReply([1, [$nil, 'a']], fn () => $this->valkey_glide->eval("return {1, {false, 'a'}}"));
+        // A Lua true is 1, and an empty table an empty array
+        $this->assertEvalReply(1, fn () => $this->valkey_glide->eval('return true'));
+        $this->assertEvalReply([], fn () => $this->valkey_glide->eval('return {}'));
+        // A failed script is false with the error recorded
+        $this->valkey_glide->clearLastError();
+        $this->assertFalse(@$this->valkey_glide->eval("return redis.error_reply('boom')"));
+        $this->assertStringContains('boom', (string) $this->valkey_glide->getLastError());
+
+        /* EVALSHA with the key, so cluster mode sends it to the node that EVAL with the same key
+         * cached the script on; the error check rules out NOSCRIPT */
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval('return nil', [$key], 1));
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->evalsha(sha1('return nil'), [$key], 1));
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->evalsha(sha1(self::GET_KEY_SCRIPT), [$key], 1));
+        $this->assertEvalReply([1, $nil], fn () => $this->valkey_glide->eval('return {1, false}', [$key], 1));
+        $this->assertEvalReply([1, $nil], fn () => $this->valkey_glide->evalsha(sha1('return {1, false}'), [$key], 1));
+
+        if (!$this->minVersionCheck('7.0.0')) {
+            return;
+        }
+
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->eval_ro(self::GET_KEY_SCRIPT, [$key], 1));
+        $this->assertEvalReply($nil, fn () => $this->valkey_glide->evalsha_ro(sha1(self::GET_KEY_SCRIPT), [$key], 1));
+
+        /* FCALL returns a top-level nil as false on both classes. A nil inside a table is false
+         * on ValkeyGlide and null on ValkeyGlideCluster, as eval() returns it. The calls pass a
+         * key so cluster mode routes them to a primary */
+        $lib = "#!lua name=evalnillib\n"
+            . "redis.register_function{function_name='evalnil_nil', callback=function(k, a) return nil end, flags={'no-writes'}}\n"
+            . "redis.register_function{function_name='evalnil_tbl', callback=function(k, a) return {1, false, 2} end, flags={'no-writes'}}";
+        $this->assertEquals('evalnillib', $this->valkey_glide->functionLoad($lib, true));
+        try {
+            $this->assertEvalReply(false, fn () => $this->valkey_glide->fcall('evalnil_nil', [$key]));
+            $this->assertEvalReply(false, fn () => $this->valkey_glide->fcall_ro('evalnil_nil', [$key]));
+            $this->assertEvalReply([1, $nil, 2], fn () => $this->valkey_glide->fcall('evalnil_tbl', [$key]));
+            $this->assertEvalReply([1, $nil, 2], fn () => $this->valkey_glide->fcall_ro('evalnil_tbl', [$key]));
+
+            $this->valkey_glide->multi();
+            $this->valkey_glide->fcall('evalnil_nil', [$key]);
+            $this->valkey_glide->fcall('evalnil_tbl', [$key]);
+            $this->assertEquals([false, [1, $nil, 2]], $this->valkey_glide->exec());
+        } finally {
+            $this->valkey_glide->functionDelete('evalnillib');
         }
     }
 

@@ -112,9 +112,21 @@ void execute_script_flush_command(zval* object, zval* return_value, bool is_clus
 }
 
 
-// Batch result processor for eval-style commands. A Lua nil is a valid reply,
-// so it is returned as null (as outside a batch) rather than as a failure.
+// Batch result processors for eval-style commands. A Lua nil is a valid reply,
+// not a failure, so it is returned as outside a batch: false on ValkeyGlide, as
+// PHPRedis Redis does, and null on ValkeyGlideCluster, as PHPRedis RedisCluster
+// does. A nil inside a returned table is converted the same way.
 static int process_eval_response(CommandResponse* response, void* output, zval* return_value) {
+    if (response && response->response_type == Null) {
+        ZVAL_FALSE(return_value);
+        return 1;
+    }
+    return command_response_to_zval(response, return_value, 0, true);
+}
+
+static int process_cluster_eval_response(CommandResponse* response,
+                                         void*            output,
+                                         zval*            return_value) {
     if (response && response->response_type == Null) {
         ZVAL_NULL(return_value);
         return 1;
@@ -132,7 +144,8 @@ static void execute_eval_style_command(const char* cmd_name,
                                        zend_long   num_keys,
                                        bool        num_keys_set,
                                        zval*       object,
-                                       zval*       return_value) {
+                                       zval*       return_value,
+                                       bool        is_cluster) {
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
 
@@ -190,13 +203,14 @@ static void execute_eval_style_command(const char* cmd_name,
 
     /* In multi() / pipeline(), queue the command and return $this for chaining */
     if (valkey_glide->is_in_batch_mode) {
-        int res = buffer_command_for_batch(valkey_glide,
-                                           CustomCommand,
-                                           is_prefixed ? prefixed.args : cmd_args,
-                                           is_prefixed ? prefixed.args_len : cmd_args_len,
-                                           cmd_count,
-                                           NULL,
-                                           process_eval_response);
+        int res = buffer_command_for_batch(
+            valkey_glide,
+            CustomCommand,
+            is_prefixed ? prefixed.args : cmd_args,
+            is_prefixed ? prefixed.args_len : cmd_args_len,
+            cmd_count,
+            NULL,
+            is_cluster ? process_cluster_eval_response : process_eval_response);
 
         valkey_glide_prefixed_args_free(&prefixed);
         efree(cmd_args);
@@ -221,7 +235,9 @@ static void execute_eval_style_command(const char* cmd_name,
 
     VALIDATE_SCRIPT_RESULT_NO_RESPONSE_OR_RETURN_FALSE(valkey_glide, result);
 
-    command_response_to_zval(result->response, return_value, 0, false);
+    /* A Lua nil (or false) is false on ValkeyGlide, as in PHPRedis Redis, and null on
+     * ValkeyGlideCluster, as in PHPRedis RedisCluster; inside a returned table too */
+    command_response_to_zval(result->response, return_value, 0, !is_cluster);
     free_command_result(result);
 }
 
@@ -318,7 +334,8 @@ static void execute_eval_generic(const char* command_name,
                                num_keys,
                                true,
                                object,
-                               return_value);
+                               return_value,
+                               is_cluster);
 
     if (keys_array && Z_TYPE_P(keys_array) == IS_ARRAY) {
         zval_ptr_dtor(keys_array);

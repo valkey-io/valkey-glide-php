@@ -2174,6 +2174,10 @@ class ValkeyGlideCluster
     public function zdiff(array $keys, ?array $options = null): ValkeyGlideCluster|array|false;
 
     /**
+     * A Lua nil or false is returned as null, including inside a returned table, as PHPRedis
+     * RedisCluster does (ValkeyGlide returns false). evalsha(), eval_ro() and evalsha_ro()
+     * return the same way.
+     *
      * @see ValkeyGlide::eval
      */
     public function eval(string $script, array $args = [], int $num_keys = 0): mixed;
