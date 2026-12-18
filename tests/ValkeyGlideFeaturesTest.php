@@ -2521,10 +2521,19 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     {
         // The compression connection option is the core compressing SET-family values in its own
         // format. It does not change OPT_COMPRESSION or _pack(), which never compress.
+        $credentials = null;
+        if ($this->getAuth()) {
+            $this->getAuthParts($user, $pass);
+            $credentials = ['password' => $pass];
+            if ($user) {
+                $credentials['username'] = $user;
+            }
+        }
         $client = new ValkeyGlide();
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
+            credentials: $credentials,
             advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
             compression: ['enabled' => true, 'min_compression_size' => 64]
         );

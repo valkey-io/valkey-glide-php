@@ -1997,7 +1997,9 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // The compression connection option is the core compressing SET-family values in its own
         // format. It does not change OPT_COMPRESSION or _pack(), which never compress.
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
             compression: ['enabled' => true, 'min_compression_size' => 64]
         );
 
