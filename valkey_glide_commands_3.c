@@ -576,8 +576,8 @@ static int process_function_command_reposonse(CommandResponse* response,
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP_FUNCTION, true);
 }
 
-/* FCALL on ValkeyGlideCluster: a nil inside a returned table is null, as eval() returns it there
- * (PHPRedis RedisCluster has no fcall()) */
+/* FCALL: a nil inside a returned table stays null (ValkeyGlideCluster, as its eval() returns it,
+ * since PHPRedis RedisCluster has no fcall(); ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE) */
 static int process_fcall_command_reposonse(CommandResponse* response,
                                            void*            output,
                                            zval*            return_value) {
@@ -591,6 +591,18 @@ static int process_standalone_fcall_command_response(CommandResponse* response,
                                                      zval*            return_value) {
     return command_response_to_zval(
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, true);
+}
+
+/* FCALL on ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE: a nil inside a returned table is null, with
+ * a deprecation notice (a top-level nil is already false). TODO(#N): remove in 2.0 */
+static int process_standalone_fcall_command_response_deprecated(CommandResponse* response,
+                                                                void*            output,
+                                                                zval*            return_value) {
+    int status = process_fcall_command_reposonse(response, output, return_value);
+    if (response && response->response_type != Null && command_response_contains_null(response)) {
+        valkey_glide_deprecate_script_nil();
+    }
+    return status;
 }
 
 /* Execute a FUNCTION command using the Valkey Glide client */
@@ -1303,10 +1315,12 @@ static int execute_fcall_command_internal(zval*                object,
      * __toString) throws; do not send or queue the command in that case */
     bool conversion_failed = EG(exception) != NULL;
 
+    /* TODO(#N): in 2.0, process_standalone_fcall_command_response without the option */
     z_result_processor_t processor =
         instanceof_function(Z_OBJCE_P(object), get_valkey_glide_cluster_ce())
             ? process_fcall_command_reposonse
-            : process_standalone_fcall_command_response;
+        : valkey_glide->script_nil_as_false ? process_standalone_fcall_command_response
+                                            : process_standalone_fcall_command_response_deprecated;
 
     CommandResult* result = NULL;
     if (conversion_failed) {
@@ -1365,9 +1379,20 @@ static int execute_fcall_command_internal(zval*                object,
         return 0;
     }
 
-    /* FCALL can return various types */
-    status = processor(result->response, NULL, return_value);
+    /* FCALL can return various types. Without OPT_SCRIPT_NIL_AS_FALSE, raise the notice after
+     * the result is freed, so an error handler that bails out cannot leak it */
+    z_result_processor_t direct  = processor;
+    bool                 has_nil = false;
+    if (processor == process_standalone_fcall_command_response_deprecated) {
+        direct  = process_fcall_command_reposonse;
+        has_nil = result->response->response_type != Null &&
+                  command_response_contains_null(result->response);
+    }
+    status = direct(result->response, NULL, return_value);
     free_command_result(result);
+    if (has_nil) {
+        valkey_glide_deprecate_script_nil();
+    }
     return status;
 }
 

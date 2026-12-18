@@ -82,6 +82,12 @@ int command_response_to_zval(CommandResponse* response,
                              bool             use_false_if_null);
 
 /*
+ * True if the response is Null or holds a Null at any depth that command_response_to_zval()
+ * returns as null or false (an array element, a map key or value)
+ */
+bool command_response_contains_null(const CommandResponse* response);
+
+/*
  * Helper function to convert a long value to a string
  * Returns a newly allocated string or NULL on error
  * The caller is responsible for freeing the string using efree()
