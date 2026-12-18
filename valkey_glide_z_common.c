@@ -1794,7 +1794,7 @@ int process_z_double_result(CommandResponse* response, void* output, zval* retur
  */
 int process_z_rank_result(CommandResponse* response, void* output, zval* return_value) {
     if (!response) {
-        return -1;
+        return 0;
     }
 
     if (response->response_type == Null) {
@@ -1807,8 +1807,9 @@ int process_z_rank_result(CommandResponse* response, void* output, zval* return_
         return 1;
     }
 
-
-    return -1;
+    /* An error reply (e.g. WRONGTYPE inside a batch) */
+    ZVAL_FALSE(return_value);
+    return 0;
 }
 
 int process_z_array_zrand_result(CommandResponse* response, void* output, zval* return_value) {
