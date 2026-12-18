@@ -216,9 +216,11 @@ class ValkeyGlideCluster
 
     /**
      * Runtime option: SCAN behaviour (PHPRedis OPT_SCAN).
-     * Accepts SCAN_RETRY, SCAN_NORETRY, SCAN_PREFIX or SCAN_NOPREFIX; the
-     * retry and prefix settings are independent. getOption() returns a
-     * bitmask of SCAN_RETRY and SCAN_PREFIX (0 by default).
+     * Accepts SCAN_RETRY, SCAN_NORETRY, SCAN_PREFIX, SCAN_NOPREFIX, and the
+     * GLIDE-only SCAN_FINISHED_FALSE or SCAN_FINISHED_RESTART; the retry,
+     * prefix and finished settings are independent, so set them with one
+     * setOption() call each. getOption() returns a bitmask of SCAN_RETRY,
+     * SCAN_PREFIX and SCAN_FINISHED_FALSE (0 by default), not a setOption() value.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_SCAN
@@ -276,6 +278,36 @@ class ValkeyGlideCluster
      *
      */
     public const SCAN_NOPREFIX = UNKNOWN;
+
+    /**
+     * OPT_SCAN value (GLIDE only, not in PHPRedis): sScan(), hScan() and
+     * zScan() return false for the finished "0" iterator and leave it
+     * unchanged, as PHPRedis does, so a loop that stops on false ends after
+     * the last page. Pass null to start a new scan. It does not apply to
+     * scan(), which takes a ClusterScanCursor: stop when
+     * ClusterScanCursor::isFinished() returns true.
+     *
+     * TODO(#572): in 2.0 this is the only behaviour and the constant is removed.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_SCAN_FINISHED_FALSE
+     *
+     */
+    public const SCAN_FINISHED_FALSE = UNKNOWN;
+
+    /**
+     * OPT_SCAN value (GLIDE only, the default): for sScan(), hScan() and
+     * zScan(), a finished "0" iterator starts a new scan and raises
+     * E_DEPRECATED. Its value is 8, so it is not one of
+     * the bitmasks getOption() returns.
+     *
+     * TODO(#572): removed in 2.0, where a finished "0" iterator returns false.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_SCAN_FINISHED_RESTART
+     *
+     */
+    public const SCAN_FINISHED_RESTART = UNKNOWN;
 
     /**
      * Runtime option: read routing, same as PHPRedis RedisCluster::OPT_SLAVE_FAILOVER. Takes one

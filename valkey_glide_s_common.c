@@ -851,6 +851,8 @@ int execute_s_generic_command(valkey_glide_object* valkey_glide,
             process_result = process_s_mixed_result_async;
             break;
         case S_RESPONSE_SCAN:
+            /* Callers pass a scan_iter (scan() and the keyed scans): on failure the processor
+             * resets that iterator and frees scan_data and its cursor copy */
             process_result = process_s_scan_result_async;
 
             scan_data            = emalloc(sizeof(scan_data_t));
@@ -887,6 +889,10 @@ int execute_s_generic_command(valkey_glide_object* valkey_glide,
          * The processors handle a NULL response by returning a false/empty value. */
         status = process_result(
             result->command_error ? NULL : result->response, scan_data, return_value);
+    } else if (scan_data) {
+        /* No result: still run the SCAN processor, so it resets the iterator and frees
+         * scan_data and its cursor copy */
+        status = process_result(NULL, scan_data, return_value);
     }
     free_command_result(result);
 
@@ -2024,6 +2030,30 @@ static const char* scan_iter_cursor(zval* z_iter) {
     return Z_TYPE_P(z_iter) == IS_STRING ? Z_STRVAL_P(z_iter) : NULL;
 }
 
+/* Whether a scan_iter zval holds a finished iterator, for which the command returns false and
+ * leaves the iterator alone, as PHPRedis does, instead of sending cursor 0 again and starting a
+ * new pass. A NULL iterator starts a scan. The int 0 is finished. The "0" string that the last
+ * page of a scan left is finished only with OPT_SCAN SCAN_FINISHED_FALSE; otherwise it still
+ * starts a new scan, as before, and raises E_DEPRECATED; the caller must check EG(exception)
+ * in case a user error handler threw for it.
+ * TODO(#572): in 2.0 the "0" string is always finished; drop the option and the notice */
+static bool scan_iter_finished(valkey_glide_object* valkey_glide, zval* z_iter) {
+    if (Z_TYPE_P(z_iter) == IS_LONG) {
+        return Z_LVAL_P(z_iter) == 0;
+    }
+    if (Z_TYPE_P(z_iter) != IS_STRING || !zend_string_equals_literal(Z_STR_P(z_iter), "0")) {
+        return false;
+    }
+    if (valkey_glide->scan_false_at_end) {
+        return true;
+    }
+    php_error_docref(NULL,
+                     E_DEPRECATED,
+                     "Passing the finished \"0\" iterator starts a new scan; it will return false "
+                     "in 2.0. Pass null to start a scan, or set OPT_SCAN to SCAN_FINISHED_FALSE");
+    return false;
+}
+
 /* Drop the empty page of the previous SCAN_RETRY round */
 static void scan_discard_page(zval* return_value) {
     zval_ptr_dtor(return_value);
@@ -2190,9 +2220,17 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
         /* Dereference if it's a reference */
         ZVAL_DEREF(z_iter);
 
+        if (scan_iter_finished(valkey_glide, z_iter) || EG(exception)) {
+            return 0;
+        }
+        /* The E_DEPRECATED handler may have closed the client or started a batch, where a SCAN
+         * would be queued with a pointer to the caller's iterator */
+        if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
+            return 0;
+        }
         /* Make sure we have a valid cursor - accept NULL or string */
         if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
-            php_error_docref(NULL, E_WARNING, "Cursor must be string");
+            php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
             return 0;
         }
 
@@ -2339,9 +2377,17 @@ int execute_scan_command_generic(
     /* Dereference if it's a reference */
     ZVAL_DEREF(z_iter);
 
+    if (scan_iter_finished(valkey_glide, z_iter) || EG(exception)) {
+        return 0;
+    }
+    /* The E_DEPRECATED handler may have closed the client or started a batch, where a SCAN
+     * would be queued with a pointer to the caller's iterator */
+    if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
+        return 0;
+    }
     /* Make sure we have a valid cursor - accept NULL or string */
     if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
-        php_error_docref(NULL, E_WARNING, "Cursor must be string");
+        php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
         return 0;
     }
 

@@ -947,6 +947,12 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
                     case VALKEY_GLIDE_SCAN_NOPREFIX:                          \
                         valkey_glide->scan_prefix = false;                    \
                         RETURN_TRUE;                                          \
+                    case VALKEY_GLIDE_SCAN_FINISHED_FALSE:                    \
+                        valkey_glide->scan_false_at_end = true;               \
+                        RETURN_TRUE;                                          \
+                    case VALKEY_GLIDE_SCAN_FINISHED_RESTART:                  \
+                        valkey_glide->scan_false_at_end = false;              \
+                        RETURN_TRUE;                                          \
                     default:                                                  \
                         RETURN_FALSE;                                         \
                 }                                                             \
@@ -967,10 +973,11 @@ static inline bool valkey_glide_legacy_reply_literal(zval* value) {
     }
 
 /* OPT_SCAN as getOption() reports it: a bitmask of SCAN_RETRY and SCAN_PREFIX,
- * as in PHPRedis */
+ * as in PHPRedis, and the GLIDE-only SCAN_FINISHED_FALSE */
 static inline zend_long valkey_glide_scan_option(const valkey_glide_object* valkey_glide) {
     return (valkey_glide->scan_retry ? VALKEY_GLIDE_SCAN_RETRY : 0) |
-           (valkey_glide->scan_prefix ? VALKEY_GLIDE_SCAN_PREFIX : 0);
+           (valkey_glide->scan_prefix ? VALKEY_GLIDE_SCAN_PREFIX : 0) |
+           (valkey_glide->scan_false_at_end ? VALKEY_GLIDE_SCAN_FINISHED_FALSE : 0);
 }
 
 #define GETOPTION_METHOD_IMPL(class_name)                                     \

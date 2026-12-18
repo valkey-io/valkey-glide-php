@@ -390,9 +390,11 @@ class ValkeyGlide
 
     /**
      * Runtime option: SCAN behaviour (PHPRedis OPT_SCAN).
-     * Accepts SCAN_RETRY, SCAN_NORETRY, SCAN_PREFIX or SCAN_NOPREFIX; the
-     * retry and prefix settings are independent. getOption() returns a
-     * bitmask of SCAN_RETRY and SCAN_PREFIX (0 by default).
+     * Accepts SCAN_RETRY, SCAN_NORETRY, SCAN_PREFIX, SCAN_NOPREFIX, and the
+     * GLIDE-only SCAN_FINISHED_FALSE or SCAN_FINISHED_RESTART; the retry,
+     * prefix and finished settings are independent, so set them with one
+     * setOption() call each. getOption() returns a bitmask of SCAN_RETRY,
+     * SCAN_PREFIX and SCAN_FINISHED_FALSE (0 by default), not a setOption() value.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_SCAN
@@ -450,6 +452,33 @@ class ValkeyGlide
      *
      */
     public const SCAN_NOPREFIX = UNKNOWN;
+
+    /**
+     * OPT_SCAN value (GLIDE only, not in PHPRedis): scan(), sScan(), hScan()
+     * and zScan() return false for the finished "0" iterator and leave it
+     * unchanged, as PHPRedis does, so a loop that stops on false ends after
+     * the last page. Pass null to start a new scan.
+     *
+     * TODO(#572): in 2.0 this is the only behaviour and the constant is removed.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_SCAN_FINISHED_FALSE
+     *
+     */
+    public const SCAN_FINISHED_FALSE = UNKNOWN;
+
+    /**
+     * OPT_SCAN value (GLIDE only, the default): a finished "0" iterator starts
+     * a new scan and raises E_DEPRECATED. Its value is 8, so it is not one of
+     * the bitmasks getOption() returns.
+     *
+     * TODO(#572): removed in 2.0, where a finished "0" iterator returns false.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_SCAN_FINISHED_RESTART
+     *
+     */
+    public const SCAN_FINISHED_RESTART = UNKNOWN;
 
     /**
      * Create a new ValkeyGlide instance with the provided configuration.
@@ -2312,14 +2341,20 @@ class ValkeyGlide
      * @param string $key       The hash to query.
      * @param int    $iterator  The scan iterator, which should be initialized to NULL before the first call.
      *                          This value will be updated after every call to hscan, until it reaches zero
-     *                          meaning the scan is complete.
+     *                          meaning the scan is complete.  Calling hscan() again with the "0" iterator
+     *                          starts a new scan and raises E_DEPRECATED; with OPT_SCAN set to
+     *                          SCAN_FINISHED_FALSE it returns false and leaves the iterator unchanged
+     *                          instead.  Pass NULL to start a new scan.  An int 0 is treated as a finished
+     *                          scan; other ints are rejected with a warning.
      * @param string|null $pattern An optional glob-style pattern to filter fields with.
      * @param int    $count     An optional hint to ValkeyGlide about how many fields and values to return per HSCAN.
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      *
-     * @return array|bool An array with a subset of fields and values.
+     * @return array|bool An array with a subset of fields and values, or false on failure, which also
+     *                    sets the iterator to "0".  With OPT_SCAN set to SCAN_FINISHED_FALSE, hscan()
+     *                    also returns false for the finished "0" iterator.
      *
      * @example
      * $valkey_glide = new ValkeyGlide(['host' => 'localhost']);
@@ -2334,9 +2369,13 @@ class ValkeyGlide
      *
      * $it = null;
      *
+     * // Scan the hash but limit it to fields that match '*:1?3'.  The scan is finished when the
+     * // iterator is "0".  False means the page failed, which also sets the iterator to "0".
      * do {
-     *     // Scan the hash but limit it to fields that match '*:1?3'
      *     $fields = $valkey_glide->hscan('big-hash', $it, '*:1?3');
+     *     if ($fields === false) {
+     *         break;
+     *     }
      *
      *     foreach ($fields as $field => $value) {
      *         echo "[$field] => $value\n";
@@ -3474,7 +3513,11 @@ class ValkeyGlide
      *                         the initial invocation of the call, it should be initialized by the
      *                         caller to NULL.  Each time SCAN is invoked, the iterator will be
      *                         updated to a new number, until finally ValkeyGlide will set the value to
-     *                         "0", indicating that the scan is complete.
+     *                         "0", indicating that the scan is complete.  Calling scan() again with
+     *                         the "0" iterator starts a new scan and raises E_DEPRECATED; with
+     *                         OPT_SCAN set to SCAN_FINISHED_FALSE it returns false and leaves the
+     *                         iterator unchanged instead.  Pass NULL to start a new scan.  An int 0
+     *                         is treated as a finished scan; other ints are rejected with a warning.
      *
      * @param string|null $pattern An optional glob-style pattern for matching key names.  If passed as
      *                         NULL, it is the equivalent of sending '*' (match every key).
@@ -3489,11 +3532,12 @@ class ValkeyGlide
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      *
-     * @return array|false     An array of keys, or false if no keys were returned for this
-     *                         invocation of scan.  Note that it is possible for ValkeyGlide to return
-     *                         zero keys before having scanned the entire key space, so the caller
-     *                         should instead continue to SCAN until the iterator reference is
-     *                         returned to zero.
+     * @return array|false     An array of keys, or false on failure, which also sets the iterator to
+     *                         "0".  With OPT_SCAN set to SCAN_FINISHED_FALSE, scan() also returns
+     *                         false for the finished "0" iterator.  Note that it is possible for
+     *                         ValkeyGlide to return zero keys before having scanned the entire key
+     *                         space, so the caller should instead continue to SCAN until the iterator
+     *                         is "0".
      *
      * @see https://valkey.io/commands/scan
      *
@@ -3503,24 +3547,35 @@ class ValkeyGlide
      *
      * $it = null;
      *
+     * // Without ValkeyGlide::SCAN_RETRY a page may be empty while the iterator is nonzero.  The scan
+     * // is finished when the iterator is "0".  False means the page failed, which also sets the
+     * // iterator to "0".
      * do {
      *     $keys = $valkey_glide->scan($it, '*zorg*');
+     *     if ($keys === false) {
+     *         break;
+     *     }
+     *
      *     foreach ($keys as $key) {
      *         echo "KEY: $key\n";
      *     }
-     * } while ($it != 0);
+     * } while ($it != "0");
      *
      * $it = null;
      *
-     * // When ValkeyGlide::SCAN_RETRY is enabled, we can use simpler logic, as we will never receive an
-     * // empty array of keys when the iterator is nonzero.
-     * while (true) {
-     *     $keys = $valkey_glide->scan($it, '*zorg*')
-     *     if ($it == "0") break;
+     * // When ValkeyGlide::SCAN_RETRY is enabled, we will never receive an empty array of keys when
+     * // the iterator is nonzero.  The same loop works.
+     * $valkey_glide->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_RETRY);
+     * do {
+     *     $keys = $valkey_glide->scan($it, '*zorg*');
+     *     if ($keys === false) {
+     *         break;
+     *     }
+     *
      *     foreach ($keys as $key) {
      *         echo "KEY: $key\n";
      *     }
-     * }
+     * } while ($it != "0");
      */
     public function scan(null|string &$iterator, ?string $pattern = null, int $count = 0, ?string $type = null): array|false;
 
@@ -3904,7 +3959,11 @@ class ValkeyGlide
      * @param string $iterator  A reference to an iterator which should be initialized to NULL that
      *                          PhpValkeyGlide will update with the value returned from ValkeyGlide after each
      *                          subsequent call to SSCAN.  Once this cursor is "0" you know all
-     *                          members have been traversed.
+     *                          members have been traversed.  Calling sscan() again with the "0" iterator
+     *                          starts a new scan and raises E_DEPRECATED; with OPT_SCAN set to
+     *                          SCAN_FINISHED_FALSE it returns false and leaves the iterator unchanged
+     *                          instead.  Pass NULL to start a new scan.  An int 0 is treated as a finished
+     *                          scan; other ints are rejected with a warning.
      * @param string|null $pattern An optional glob style pattern to match against, so ValkeyGlide only
      *                          returns the subset of members matching this pattern.
      * @param int    $count     A hint to ValkeyGlide as to how many members it should scan in one command
@@ -3912,6 +3971,10 @@ class ValkeyGlide
      *
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
+     *
+     * @return array|false An array of members, or false on failure, which also sets the iterator to
+     *                     "0".  With OPT_SCAN set to SCAN_FINISHED_FALSE, sscan() also returns false for
+     *                     the finished "0" iterator.
      *
      * @example
      * $valkey_glide->del('myset');
@@ -3924,30 +3987,39 @@ class ValkeyGlide
      * $it = null;
      *
      * // Without ValkeyGlide::SCAN_RETRY we may receive empty results and
-     * // a nonzero iterator.
+     * // a nonzero iterator.  The scan is finished when the iterator is "0".
+     * // False means the page failed, which also sets the iterator to "0".
      * do {
      *     // Scan members containing '5'
      *     $members = $valkey_glide->sscan('myset', $it, '*5*');
+     *     if ($members === false) {
+     *         break;
+     *     }
+     *
      *     foreach ($members as $member) {
      *          echo "NORETRY: $member\n";
      *          $scanned++;
      *     }
-     * } while ($it != 0);
+     * } while ($it != "0");
      * echo "TOTAL: $scanned\n";
      *
      * $scanned = 0;
      * $it = null;
      *
      * // With ValkeyGlide::SCAN_RETRY PhpValkeyGlide will never return an empty array
-     * // when the cursor is non-zero
-     * while (true) {
+     * // when the cursor is non-zero.  The same loop works.
+     * $valkey_glide->setOption(ValkeyGlide::OPT_SCAN, ValkeyGlide::SCAN_RETRY);
+     * do {
      *     $members = $valkey_glide->sscan('myset', $it, '*5*');
-     *     if ($it == "0") break;
+     *     if ($members === false) {
+     *         break;
+     *     }
+     *
      *     foreach ($members as $member) {
      *         echo "RETRY: $member\n";
      *         $scanned++;
      *     }
-     * }
+     * } while ($it != "0");
      */
     public function sscan(string $key, null|string &$iterator, ?string $pattern = null, int $count = 0): array|false;
 
@@ -5160,7 +5232,11 @@ class ValkeyGlide
      * @param string $key        The sorted set to scan.
      * @param string $iterator   A reference to an iterator that should be initialized to NULL initially, that
      *                           will be updated after each subsequent call to ZSCAN.  Once the iterator
-     *                           has returned to "0" the scan is complete
+     *                           has returned to "0" the scan is complete.  Calling zscan() again with the
+     *                           "0" iterator starts a new scan and raises E_DEPRECATED; with OPT_SCAN set
+     *                           to SCAN_FINISHED_FALSE it returns false and leaves the iterator unchanged
+     *                           instead.  Pass NULL to start a new scan.  An int 0 is treated as a finished
+     *                           scan; other ints are rejected with a warning.
      * @param string|null $pattern An optional glob-style pattern that limits which members are returned during
      *                           the scanning process.
      * @param int    $count      A hint for ValkeyGlide that tells it how many elements it should test before returning
@@ -5170,7 +5246,9 @@ class ValkeyGlide
      * @throws ValkeyGlideException In multi() or pipeline(), where SCAN commands can't be
      *                              queued. The batch stays open: call exec() or discard().
      *
-     * @return array|false An array of elements or false on failure.
+     * @return array|false An array of elements, or false on failure, which also sets the iterator to
+     *                     "0".  With OPT_SCAN set to SCAN_FINISHED_FALSE, zscan() also returns false for
+     *                     the finished "0" iterator.
      *
      * @see https://valkey.io/commands/zscan
      * @see https://valkey.io/commands/scan
