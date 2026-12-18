@@ -522,6 +522,41 @@ class IamAuthTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * After a failed renewal the next call waits longer than the minimum gap, so a provider that
+     * is down does not delay every command. The provider records when it ran: a stalled test
+     * machine can only make a later call legitimate, never a premature one.
+     */
+    public function testCredentialProviderBacksOffAfterFailure()
+    {
+        $this->skipIfTlsDisabled();
+        $starts = [];
+        $ends = [];
+        // Call 1 is the connect. Calls 2 and 3 fail and the rest succeed. Each credential set expires
+        // within the refresh interval, so a renewal is due again as soon as the wait allows
+        $client = $this->connectWithProvider(function () use (&$starts, &$ends) {
+            $starts[] = hrtime(true);
+            $ends[] = hrtime(true);
+            if (count($starts) === 2 || count($starts) === 3) {
+                throw new RuntimeException('vault unavailable');
+            }
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
+        });
+        $deadline = hrtime(true) + 15e9;
+        while (count($starts) < 5 && hrtime(true) < $deadline) {
+            $this->assertConnected($client);
+            usleep(100000);
+        }
+        $this->assertCount(5, $starts, 'The provider was not called again after each wait');
+        $wait = fn (int $call) => ($starts[$call] - $ends[$call - 1]) / 1e9;
+        // 2 s after the first failure, 4 s after the second
+        $this->assertTrue($wait(2) >= 1.95, "The provider was called again after {$wait(2)} s");
+        $this->assertTrue($wait(3) >= 3.95, "The provider was called again after {$wait(3)} s");
+        // A success resets the wait to the minimum of 1 s, not the 4 s it would be without the reset
+        $this->assertTrue($wait(4) >= 0.95 && $wait(4) < 3, "The provider was called again after {$wait(4)} s");
+        $client->close();
+    }
+
+    /**
      * The refresh interval counts from when the credentials are published, not from when the
      * call started: a provider slower than half the interval is not called before every command.
      * The provider records when it ran, so a stalled test machine cannot cause a false failure.
