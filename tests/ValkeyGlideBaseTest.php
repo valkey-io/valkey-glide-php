@@ -172,6 +172,41 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         }
         $this->fail('No ValkeyGlideException thrown');
     }
+
+    /* Asserts that $call throws a ValkeyGlideException (not any other Throwable) with $message */
+    protected function assertThrowsGlideException(string $message, callable $call, string $what = ''): bool
+    {
+        try {
+            $call();
+        } catch (Throwable $e) {
+            if (!$e instanceof ValkeyGlideException) {
+                return $this->fail("$what: expected ValkeyGlideException, got " . get_class($e) . ': ' . $e->getMessage());
+            }
+            return $this->assertEquals($message, $e->getMessage());
+        }
+        return $this->fail("$what: no exception");
+    }
+
+    /**
+     * Call $fn collecting E_DEPRECATED and E_USER_DEPRECATED messages; returns [result, messages].
+     * The extension's C code raises E_DEPRECATED (php_error_docref); PHP code such as the Search
+     * builders can only raise the E_USER_* levels (trigger_error), so both are collected.
+     */
+    protected function callCollectingDeprecations(callable $fn): array
+    {
+        $messages = [];
+        set_error_handler(function ($errno, $errstr) use (&$messages) {
+            $messages[] = $errstr;
+            return true;
+        }, E_DEPRECATED | E_USER_DEPRECATED);
+        try {
+            $result = $fn();
+        } finally {
+            restore_error_handler();
+        }
+        return [$result, $messages];
+    }
+
     public function __construct($host, $port, $auth, $tls)
     {
         parent::__construct($host, $port, $auth, $tls);

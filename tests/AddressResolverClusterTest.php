@@ -396,6 +396,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
             address_resolver: $resolver,
         );
         $this->assertConnected($client);
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
 
         $armed = true;
         $this->assertFalse(
@@ -403,7 +404,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         );
         $this->assertFalse($armed, 'The resolver must have run');
         $this->assertEquals('OPT_SLAVE_FAILOVER: client is closed', $client->getLastError());
-        $this->assertFalse(@$client->ping('allPrimaries'), 'The client must stay closed');
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->ping('allPrimaries'));
     }
 
     /**
@@ -456,11 +457,13 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         );
         $holder->client = $clientA;
         $this->assertConnected($clientA);
+        $clientA->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
 
         $armed = true;
         $clientA->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE);
         $this->assertNull($clientB, 'Resolver A must have closed client B');
-        $this->assertFalse(@$clientA->ping('allPrimaries'), 'B\'s destructor must have closed client A');
+        /* B's destructor must have closed client A */
+        $this->assertThrowsGlideException('Client is closed', fn () => $clientA->ping('allPrimaries'));
     }
 
     /**
@@ -558,5 +561,49 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         }
         $this->assertTrue($reconnected);
         $client->close();
+    }
+
+    /**
+     * close() drops the resolver callable after the client handle: a destructor that runs then
+     * and calls the client sees it closed.
+     */
+    public function testCommandFromResolverDestructorDuringCloseThrowsClosed()
+    {
+        $this->skipIfTlsEnabled();
+
+        $primaryAddress = $this->getReachableClusterAddress();
+        $realHost = $primaryAddress['host'];
+        $realPort = $primaryAddress['port'];
+        $state = new stdClass();
+        $state->client = null;
+        $state->message = null;
+        $sentinel = new class ($state) {
+            public function __construct(private stdClass $state)
+            {
+            }
+
+            public function __destruct()
+            {
+                try {
+                    $this->state->client->get('x');
+                } catch (ValkeyGlideException $e) {
+                    $this->state->message = $e->getMessage();
+                }
+            }
+        };
+        $resolver = function (string $host, int $port) use ($realHost, $realPort, $sentinel): array {
+            return ['host' => $realHost, 'port' => $realPort];
+        };
+
+        $client = $this->newClusterClient([$primaryAddress], $resolver);
+        $this->assertTrue($client->ping('allPrimaries'));
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        /* The client's resolver closure holds the only references */
+        unset($resolver, $sentinel);
+        $state->client = $client;
+
+        $client->close();
+        $state->client = null;
+        $this->assertEquals('Client is closed', $state->message);
     }
 }

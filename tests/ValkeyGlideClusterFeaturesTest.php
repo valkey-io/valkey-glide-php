@@ -3444,4 +3444,178 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $client->close();
         }
     }
+
+    /*
+     * With OPT_THROW_ON_IO_ERROR, a command on a closed client throws instead of returning false
+     * like a cache miss (#523)
+     */
+    public function testCommandOnClosedClientThrows()
+    {
+        $key = '{closed_client}' . uniqid();
+        $client = $this->newClusterInstance();
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        $this->assertTrue($client->set($key, 'before'));
+        $this->assertTrue($client->close());
+
+        $commands = [
+            'get' => fn () => $client->get($key),
+            'set' => fn () => $client->set($key, 'after'),
+            'multi' => fn () => $client->multi(),
+            'rawcommand' => fn () => $client->rawcommand($key, 'GET', $key),
+            'hScan' => function () use ($client, $key) {
+                $it = null;
+                return $client->hScan($key, $it);
+            },
+            'publish' => fn () => $client->publish('closed_client_channel', 'message'),
+        ];
+        foreach ($commands as $name => $command) {
+            $this->assertThrowsGlideException('Client is closed', $command, $name);
+        }
+
+        /* These do not use the client */
+        $this->assertTrue($client->close());
+        $this->assertNull($client->getLastError());
+        $this->assertTrue($client->clearLastError());
+        $this->assertFalse($client->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, 'closed:'));
+        $this->assertEquals('closed:k', $client->_prefix('k'));
+        $this->assertTrue($client->setOption(ValkeyGlide::OPT_PREFIX, ''));
+        $this->assertIsArray($client->getStatistics());
+
+        /* Constructing the object again makes it usable; the refused set wrote nothing */
+        $client->__construct(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+        );
+        $this->assertEquals('before', $client->get($key));
+        $this->assertEquals(1, $client->del($key));
+        $client->close();
+    }
+
+    /* An object whose constructor never connected throws "Client is not connected" */
+    public function testCommandBeforeConnectThrows()
+    {
+        $client = new class () extends ValkeyGlideCluster {
+            public function __construct()
+            {
+                /* Does not call parent::__construct(), so there is no client */
+            }
+        };
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        $this->assertThrowsGlideException('Client is not connected', fn () => $client->get('key'));
+        $this->assertThrowsGlideException('Client is not connected', fn () => $client->ping('allPrimaries'));
+        $this->assertNull($client->getLastError());
+        $this->assertIsArray($client->getStatistics());
+    }
+
+    /*
+     * Without OPT_THROW_ON_IO_ERROR, a command on a closed or never-connected client returns false
+     * as before and raises E_DEPRECATED: a later major release throws.
+     * TODO(#574): remove the *DeprecatedByDefault tests in 2.0.
+     */
+    public function testCommandOnClosedClientDeprecatedByDefault()
+    {
+        $key = '{closed_default}' . uniqid();
+        $client = $this->newClusterInstance();
+        $this->assertFalse($client->getOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR));
+        $this->assertTrue($client->set($key, 'before'));
+        $this->assertTrue($client->close());
+
+        [$result, $msgs] = $this->callCollectingDeprecations(fn () => $client->set($key, 'after'));
+        $this->assertFalse($result);
+        $this->assertCount(1, $msgs);
+        $this->assertStringContains('Client is closed: calling a command on it is deprecated', $msgs[0]);
+
+        [$result, $msgs] = $this->callCollectingDeprecations(fn () => $client->ping('allPrimaries'));
+        $this->assertFalse($result);
+        $this->assertCount(1, $msgs);
+
+        $unconnected = new class () extends ValkeyGlideCluster {
+            public function __construct()
+            {
+                /* Does not call parent::__construct(), so there is no client */
+            }
+        };
+        [$result, $msgs] = $this->callCollectingDeprecations(fn () => $unconnected->get($key));
+        $this->assertFalse($result);
+        $this->assertCount(1, $msgs);
+        $this->assertStringContains('Client is not connected: calling a command on it is deprecated', $msgs[0]);
+
+        /* The refused set wrote nothing */
+        $client->__construct(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: $this->getAuth(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+        );
+        $this->assertEquals('before', $client->get($key));
+        $this->assertEquals(1, $client->del($key));
+        $client->close();
+    }
+
+    /* A destructor that closes its client and then uses it gets false, not an exception */
+    public function testDestructorUsingClosedClientDeprecatedByDefault()
+    {
+        $state = new stdClass();
+        $state->result = null;
+        $owner = new class ($this->newClusterInstance(), $state) {
+            public function __construct(private ValkeyGlideCluster $client, private stdClass $state)
+            {
+            }
+
+            public function __destruct()
+            {
+                $this->client->close();
+                $this->state->result = $this->client->del('{closed_default}destructor');
+            }
+        };
+        [, $msgs] = $this->callCollectingDeprecations(function () use (&$owner) {
+            $owner = null;
+        });
+        $this->assertFalse($state->result);
+        $this->assertCount(1, $msgs);
+        $this->assertStringContains('Client is closed: calling a command on it is deprecated', $msgs[0]);
+    }
+
+    /*
+     * Methods that already threw without a client keep their own exception by default and get no
+     * notice; with OPT_THROW_ON_IO_ERROR they throw "Client is closed" like the other commands.
+     * TODO(#574): only the option-on half stays in 2.0.
+     */
+    public function testMethodsThatThrowOnClosedClientKeepTheirExceptionByDefault()
+    {
+        $client = $this->newClusterInstance();
+        $this->assertTrue($client->close());
+
+        $calls = [
+            'updateConnectionPassword' => [fn () => $client->updateConnectionPassword('password'),
+                'Invalid client object or client connection handle is NULL'],
+            'clearConnectionPassword' => [fn () => $client->clearConnectionPassword(),
+                'Invalid client object or client connection handle is NULL'],
+            'getCacheHitRate' => [fn () => $client->getCacheHitRate(),
+                'Invalid client object or client connection handle is NULL'],
+            'publish' => [fn () => $client->publish('closed_client_channel', 'message'), 'Client not connected'],
+            'spublish' => [fn () => $client->spublish('closed_client_channel', 'message'), 'Client not connected'],
+        ];
+        foreach ($calls as $name => [$call, $message]) {
+            [$e, $msgs] = $this->callCollectingDeprecations(function () use ($call) {
+                try {
+                    $call();
+                    return null;
+                } catch (Throwable $e) {
+                    return $e;
+                }
+            });
+            $this->assertTrue($e instanceof ValkeyGlideException, "$name must throw ValkeyGlideException");
+            $this->assertEquals($message, $e?->getMessage());
+            $this->assertCount(0, $msgs);
+        }
+
+        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
+        foreach ($calls as $name => [$call]) {
+            $this->assertThrowsGlideException('Client is closed', $call, $name);
+        }
+    }
 }

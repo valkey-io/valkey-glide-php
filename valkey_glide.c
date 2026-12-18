@@ -861,7 +861,10 @@ PHP_INI_END()
  * on a client inherited from the parent process throws instead of using it.
  * Methods run through valkey_glide_fork_guard(), which then calls the original
  * handler. Wrapping the handlers (rather than an object handler such as
- * get_method) also covers call_user_func(), Reflection and closures. */
+ * get_method) also covers call_user_func(), Reflection and closures. The same
+ * wrapper checks a ValkeyGlide or ValkeyGlideCluster method called without a
+ * client (after close() or before connecting): it throws with
+ * OPT_THROW_ON_IO_ERROR, and otherwise raises E_DEPRECATED. */
 #define FORK_GUARD_CLASSES 3
 #define FORK_GUARD_MONITOR 2 /* index of ValkeyGlideMonitor */
 static zend_class_entry* fork_guard_classes[FORK_GUARD_CLASSES];
@@ -877,6 +880,40 @@ static bool fork_guard_exempt(zend_string* name) {
            zend_string_equals_literal_ci(name, "getOption") ||
            zend_string_equals_literal_ci(name, "setOption") ||
            zend_string_equals_literal_ci(name, "_prefix");
+}
+
+/* Methods that also run without a client: those above (which are not wrapped), the ones that
+ * create the client, and getStatistics(), which reads process-wide counters. Every other method
+ * of ValkeyGlide and ValkeyGlideCluster is checked on a closed or never-connected client. */
+static bool closed_guard_exempt(zend_string* name) {
+    return fork_guard_exempt(name) || zend_string_equals_literal_ci(name, "__construct") ||
+           zend_string_equals_literal_ci(name, "connect") ||
+           zend_string_equals_literal_ci(name, "pconnect") ||
+           zend_string_equals_literal_ci(name, "getStatistics");
+}
+
+/* Methods whose handler already throws its own ValkeyGlideException without a client. Without
+ * OPT_THROW_ON_IO_ERROR they run as before and get no deprecation notice: they never returned
+ * false. TODO(#574): remove with the notice in 2.0. */
+static bool closed_guard_throws_own(zend_string* name) {
+    return zend_string_equals_literal_ci(name, "getCacheHitRate") ||
+           zend_string_equals_literal_ci(name, "getCacheMissRate") ||
+           zend_string_equals_literal_ci(name, "getCacheEntryCount") ||
+           zend_string_equals_literal_ci(name, "getCacheEvictions") ||
+           zend_string_equals_literal_ci(name, "getCacheExpirations") ||
+           zend_string_equals_literal_ci(name, "getCacheTotalLookups") ||
+           zend_string_equals_literal_ci(name, "updateConnectionPassword") ||
+           zend_string_equals_literal_ci(name, "clearConnectionPassword") ||
+           zend_string_equals_literal_ci(name, "refreshIamToken") ||
+           zend_string_equals_literal_ci(name, "subscribe") ||
+           zend_string_equals_literal_ci(name, "psubscribe") ||
+           zend_string_equals_literal_ci(name, "ssubscribe") ||
+           zend_string_equals_literal_ci(name, "unsubscribe") ||
+           zend_string_equals_literal_ci(name, "punsubscribe") ||
+           zend_string_equals_literal_ci(name, "sunsubscribe") ||
+           zend_string_equals_literal_ci(name, "publish") ||
+           zend_string_equals_literal_ci(name, "spublish") ||
+           zend_string_equals_literal_ci(name, "pubsub");
 }
 
 /* A handler that throws its own ValkeyGlideException for a failed request (publish(), pubsub(),
@@ -969,6 +1006,29 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         valkey_glide_object* valkey_glide =
             VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, object);
         inherited = valkey_glide->glide_client && valkey_glide->client_pid != getpid();
+        /* Without a client most handlers return false, which reads as a cache miss */
+        if (!inherited && !valkey_glide->glide_client &&
+            !closed_guard_exempt(func->common.function_name)) {
+            const char* message =
+                valkey_glide->closed ? VALKEY_GLIDE_CLOSED_ERROR : VALKEY_GLIDE_NOT_CONNECTED_ERROR;
+            if (valkey_glide->throw_on_io_error) {
+                /* The handler does not run, so a deprecated method gives no notice */
+                zend_throw_exception(get_valkey_glide_exception_ce(), message, 0);
+                RETURN_THROWS();
+            }
+            /* TODO(#574): throw by default in 2.0 and drop the notice */
+            if (!closed_guard_throws_own(func->common.function_name)) {
+                php_error_docref(NULL,
+                                 E_DEPRECATED,
+                                 "%s: calling a command on it is deprecated and throws "
+                                 "ValkeyGlideException in a later major release; set "
+                                 "OPT_THROW_ON_IO_ERROR to throw now",
+                                 message);
+            }
+            if (EG(exception)) {
+                RETURN_THROWS();
+            }
+        }
     }
     if (inherited) {
         zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_FORK_ERROR, 0);
@@ -1872,6 +1932,9 @@ PHP_METHOD(ValkeyGlide, close) {
     /* Read before valkey_glide_release_client() clears the handle */
     uintptr_t client_ptr = (uintptr_t) valkey_glide->glide_client;
     bool      owned      = client_ptr && valkey_glide->client_pid == getpid();
+    /* Before the release: dropping the resolver callable can run a destructor that calls
+     * this client, which must then report it closed */
+    valkey_glide->closed = true;
     /* close() also closes a persistent client, as in PHPRedis >= 4.2 */
     valkey_glide_release_client(valkey_glide, true);
     /* The registry lock may have been held at fork() by a thread the child

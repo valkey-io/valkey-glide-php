@@ -638,6 +638,9 @@ PHP_METHOD(ValkeyGlideCluster, close) {
     /* Read before valkey_glide_release_client() clears the handle */
     uintptr_t client_ptr = (uintptr_t) valkey_glide->glide_client;
     bool      owned      = client_ptr && valkey_glide->client_pid == getpid();
+    /* Before the release: dropping the resolver callable can run a destructor that calls
+     * this client, which must then report it closed */
+    valkey_glide->closed = true;
     /* close() also closes a persistent client, as in PHPRedis >= 4.2 */
     valkey_glide_release_client(valkey_glide, true);
     /* The registry lock may have been held at fork() by a thread the child
