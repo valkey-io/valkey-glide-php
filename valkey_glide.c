@@ -894,7 +894,7 @@ static bool closed_guard_exempt(zend_string* name) {
 
 /* Methods whose handler already throws its own ValkeyGlideException without a client. Without
  * OPT_THROW_ON_IO_ERROR they run as before and get no deprecation notice: they never returned
- * false. TODO(#N): remove with the notice in 2.0. */
+ * false. TODO(#574): remove with the notice in 2.0. */
 static bool closed_guard_throws_own(zend_string* name) {
     return zend_string_equals_literal_ci(name, "getCacheHitRate") ||
            zend_string_equals_literal_ci(name, "getCacheMissRate") ||
@@ -1016,7 +1016,7 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
                 zend_throw_exception(get_valkey_glide_exception_ce(), message, 0);
                 RETURN_THROWS();
             }
-            /* TODO(#N): throw by default in 2.0 and drop the notice */
+            /* TODO(#574): throw by default in 2.0 and drop the notice */
             if (!closed_guard_throws_own(func->common.function_name)) {
                 php_error_docref(NULL,
                                  E_DEPRECATED,

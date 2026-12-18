@@ -413,7 +413,7 @@ class ValkeyGlide
      * E_DEPRECATED: a later major release throws.
      * Methods that already throw there (getCache*(), updateConnectionPassword(),
      * the pub/sub methods, ...) keep their exception and get no notice.
-     * TODO(#N): throws whatever the option in 2.0.
+     * TODO(#574): throws whatever the option in 2.0.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR

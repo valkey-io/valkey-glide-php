@@ -6120,7 +6120,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
      * The notice is emitted before argument validation, so a call with invalid arguments still
      * gets it. A call without a client returns false after the closed-client notice and this one;
      * with OPT_THROW_ON_IO_ERROR it throws before the handler runs, so it gets no notice.
-     * TODO(#N): drop the default case in 2.0, when the call throws without the option.
+     * TODO(#574): drop the default case in 2.0, when the call throws without the option.
      */
     public function testFtAliasDeprecationNoticeBeforeArgumentValidation()
     {

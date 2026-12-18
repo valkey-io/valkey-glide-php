@@ -3513,7 +3513,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     /*
      * Without OPT_THROW_ON_IO_ERROR, a command on a closed or never-connected client returns false
      * as before and raises E_DEPRECATED: a later major release throws.
-     * TODO(#N): remove the *DeprecatedByDefault tests in 2.0.
+     * TODO(#574): remove the *DeprecatedByDefault tests in 2.0.
      */
     public function testCommandOnClosedClientDeprecatedByDefault()
     {
@@ -3582,7 +3582,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     /*
      * Methods that already threw without a client keep their own exception by default and get no
      * notice; with OPT_THROW_ON_IO_ERROR they throw "Client is closed" like the other commands.
-     * TODO(#N): only the option-on half stays in 2.0.
+     * TODO(#574): only the option-on half stays in 2.0.
      */
     public function testMethodsThatThrowOnClosedClientKeepTheirExceptionByDefault()
     {
