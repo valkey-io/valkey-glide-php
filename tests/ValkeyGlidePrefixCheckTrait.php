@@ -19,11 +19,13 @@ defined('VALKEY_GLIDE_PHP_TESTRUN') or die("Use TestValkeyGlide.php to run tests
  * prefixCheckMinVersions(), calls the running server cannot check: hash field expiry, hSetEx(),
  * hPSetEx(), hGetEx() and delIfEq() before Valkey 9.0, hGetDel() before 9.1, and delex() and
  * sIsMemberIfExists() before 9.2. prefixCheckSkippedModes() lists the calls the client or
- * server refuses before the ACL check in some mode; any other exception that comes with no ACL
- * denial, except the server's own error reply, fails the check. Data a call needs (for the
- * blocking pops) is written beforehand through the unrestricted client (prefixCheckSeeds()), so
- * each measured call sends only the command it checks. Over-prefixing, and arguments the server
- * does not treat as keys (SORT BY/GET patterns, SCAN MATCH), are not seen.
+ * server refuses before the ACL check in some mode; they still run, and the check fails once one
+ * is no longer refused. Any other exception that comes with no ACL denial fails the check, except
+ * the server's error reply from fcall(), fcall_ro() and the JSON methods, which throw it. Data a
+ * call needs (for the blocking pops) is written beforehand through the unrestricted client
+ * (prefixCheckSeeds()), so each measured call sends only the command it checks. Over-prefixing,
+ * and arguments the server does not treat as keys (SORT BY/GET patterns, SCAN MATCH), are not
+ * seen.
  *
  * Used by ValkeyGlideTest (and ValkeyGlideClusterTest) for every method but JSON, and by the
  * JSON test classes, which run against a server with the JSON module, for JSON methods.
@@ -403,11 +405,16 @@ trait ValkeyGlidePrefixCheckTrait
      * no ACL denial fails the check */
     protected function prefixCheckSkippedModes(): array
     {
-        $scan = 'the client refuses SCAN commands in a batch';
-        /* blPop('a', 'b', $timeout) throws ArgumentCountError: the method takes only an array of keys */
-        $blPop = 'blPop() refuses separate key arguments';
+        /* Each mode maps to [reason, how the call is refused]: an exception class, or false for a
+         * batched call whose exec() returns false. The check still runs these calls and fails once
+         * one is no longer refused that way, so a stale entry cannot hide a fixed command */
+        $scan = ['the client refuses SCAN commands in a batch', ValkeyGlideException::class];
+        /* The stub declares blPop('a', 'b', $timeout), but the method throws ArgumentCountError
+         * for it (valkey-io/valkey-glide-php#567). Remove this entry when #567 is fixed */
+        $blPop = ['blPop() with separate key arguments throws ArgumentCountError (#567)', ArgumentCountError::class];
         return [
-            'watch' => ['multi' => 'WATCH inside MULTI is refused before the ACL check'],
+            /* The server rejects the queued WATCH with "not allowed inside a transaction" */
+            'watch' => ['multi' => ['WATCH inside MULTI is refused before the ACL check', false]],
             'sscan' => ['pipeline' => $scan, 'multi' => $scan],
             'hscan' => ['pipeline' => $scan, 'multi' => $scan],
             'zscan' => ['pipeline' => $scan, 'multi' => $scan],
@@ -506,8 +513,20 @@ trait ValkeyGlidePrefixCheckTrait
         $known = array_merge($public, array_map(fn ($m) => $m->name, (new ReflectionClass($other))->getMethods()));
         $this->assertEquals([], array_values(array_diff($listed, $known)));
         $this->assertEquals([], array_values(array_diff(array_keys($this->prefixCheckMinVersions()), $listed)));
-        $skippedModes = array_map(fn ($k) => explode('#', $k)[0], array_keys($this->prefixCheckSkippedModes()));
-        $this->assertEquals([], array_values(array_diff($skippedModes, $listed)));
+        /* Each skip entry names a call that is run, and only the three modes */
+        $calls = array_merge($this->prefixKeyCalls(), $this->prefixJsonKeyCalls());
+        $badSkips = [];
+        foreach ($this->prefixCheckSkippedModes() as $entry => $modes) {
+            [$method, $index] = array_pad(explode('#', $entry, 2), 2, null);
+            $list = isset($calls[$method]) ? (is_array($calls[$method]) ? $calls[$method] : [$calls[$method]]) : null;
+            if ($list === null || ($index !== null && !array_key_exists((int) $index, $list))) {
+                $badSkips[] = $entry;
+            }
+            foreach (array_diff(array_keys($modes), ['direct', 'pipeline', 'multi']) as $mode) {
+                $badSkips[] = "$entry: $mode";
+            }
+        }
+        $this->assertEquals([], $badSkips);
         $this->assertEquals([], array_values(array_diff(array_keys($this->prefixCheckSeeds()), $listed)));
     }
 
@@ -545,7 +564,22 @@ trait ValkeyGlidePrefixCheckTrait
                             $skipMode = $skipModes["$method#$i"][$mode] ?? $skipModes[$method][$mode] ?? null;
                             if ($skipMode !== null) {
                                 if ($pass === 'reach') {
-                                    $skipped[$skipMode][] = $name;
+                                    [$reason, $refusal] = $skipMode;
+                                    $this->prefixCheckAcl('LOG', 'RESET');
+                                    [$ret, $error] = $this->prefixCheckCall($client, $call, $mode);
+                                    $refused = $refusal === false ? $error === null && $ret === false : $error instanceof $refusal;
+                                    if (!$refused || $this->prefixCheckDenials()) {
+                                        $failures[] = sprintf(
+                                            '%s: no longer refused (%s), remove it from prefixCheckSkippedModes(): %s',
+                                            $name,
+                                            $reason,
+                                            $error ? get_class($error) . ': ' . $error->getMessage() : var_export($ret, true)
+                                        );
+                                    }
+                                    if ($method === 'watch') {
+                                        $client->unwatch();
+                                    }
+                                    $skipped[$reason][] = $name;
                                 }
                                 continue;
                             }
@@ -554,7 +588,7 @@ trait ValkeyGlidePrefixCheckTrait
                                 $seed($this->valkey_glide, $p);
                             }
                             $this->prefixCheckAcl('LOG', 'RESET');
-                            $error = $this->prefixCheckCall($client, $call, $mode);
+                            [, $error] = $this->prefixCheckCall($client, $call, $mode);
                             $denials = $this->prefixCheckDenials();
                             if ($method === 'watch') {
                                 $client->unwatch();
@@ -569,15 +603,19 @@ trait ValkeyGlidePrefixCheckTrait
                             if ($denials) {
                                 continue;
                             }
-                            if ($tooOld) {
+                            $thrown = $error ? sprintf(' (threw %s: %s)', get_class($error), $error->getMessage()) : '';
+                            if ($tooOld && $error !== null && !$error instanceof ValkeyGlideException) {
+                                /* A broken call, which an old server must not hide */
+                                $failures[] = "$name ($pass pass):$thrown";
+                            } elseif ($tooOld) {
                                 if ($pass === 'reach') {
                                     $skipped["needs Valkey $minVersion"][] = $name;
                                 }
-                            } elseif ($error !== null && !$this->prefixCheckIsServerError($error)) {
+                            } elseif ($error !== null && !$this->prefixCheckIsServerError($method, $error)) {
                                 /* Not a listed refusal: a broken call or an unexpected failure */
-                                $failures[] = sprintf('%s (%s pass): %s: %s', $name, $pass, get_class($error), $error->getMessage());
+                                $failures[] = "$name ($pass pass):$thrown";
                             } elseif ($pass === 'reach') {
-                                $failures[] = "$name: sent no key or channel";
+                                $failures[] = "$name: sent no key or channel$thrown";
                             }
                         }
                     }
@@ -599,16 +637,18 @@ trait ValkeyGlidePrefixCheckTrait
         $this->assertEquals([], $failures);
     }
 
-    /* Whether $error is the server's error reply, which some methods (FCALL, JSON) throw. The
+    /* Whether $error is the server's error reply from a method that throws it instead of
+     * returning false: fcall(), fcall_ro() and the JSON methods (throw_command_error()). The
      * server got the command, so it saw its keys */
-    protected function prefixCheckIsServerError(Throwable $error): bool
+    protected function prefixCheckIsServerError(string $method, Throwable $error): bool
     {
         return $error instanceof ValkeyGlideException
-            && str_contains($error->getMessage(), 'An error was signalled by the server');
+            && (in_array($method, ['fcall', 'fcall_ro'], true) || str_starts_with($method, 'json'));
     }
 
-    /* Run one call in $mode. Returns what it threw, or null */
-    protected function prefixCheckCall($client, callable $call, string $mode): ?Throwable
+    /* Run one call in $mode. Returns [what the call returned (what exec() returned in a batch),
+     * what it threw or null] */
+    protected function prefixCheckCall($client, callable $call, string $mode): array
     {
         try {
             if ($mode === 'pipeline') {
@@ -616,11 +656,11 @@ trait ValkeyGlidePrefixCheckTrait
             } elseif ($mode === 'multi') {
                 $client->multi();
             }
-            @$call($client);
+            $ret = @$call($client);
             if ($mode !== 'direct') {
-                @$client->exec();
+                $ret = @$client->exec();
             }
-            return null;
+            return [$ret, null];
         } catch (Throwable $e) {
             if ($mode !== 'direct') {
                 /* A method that refuses a batch leaves it open */
@@ -629,7 +669,7 @@ trait ValkeyGlidePrefixCheckTrait
                 } catch (Throwable $ignored) {
                 }
             }
-            return $e;
+            return [null, $e];
         }
     }
 }
