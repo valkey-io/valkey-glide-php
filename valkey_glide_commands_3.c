@@ -595,7 +595,7 @@ static int process_standalone_fcall_command_response(CommandResponse* response,
 }
 
 /* FCALL on ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE: a nil inside a returned table is null, with
- * a deprecation notice (a top-level nil is already false). TODO(#N): remove in 2.0 */
+ * a deprecation notice (a top-level nil is already false). TODO(#576): remove in 2.0 */
 static int process_standalone_fcall_command_response_deprecated(CommandResponse* response,
                                                                 void*            output,
                                                                 zval*            return_value) {
@@ -1348,7 +1348,7 @@ static int execute_fcall_command_internal(zval*                object,
      * __toString) throws; do not send or queue the command in that case */
     bool conversion_failed = EG(exception) != NULL;
 
-    /* TODO(#N): in 2.0, process_standalone_fcall_command_response without the option */
+    /* TODO(#576): in 2.0, process_standalone_fcall_command_response without the option */
     z_result_processor_t processor =
         instanceof_function(Z_OBJCE_P(object), get_valkey_glide_cluster_ce())
             ? process_fcall_command_reposonse

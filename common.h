@@ -465,7 +465,7 @@ typedef enum {
      * OPT_REPLY_LITERAL bool. TODO(#575): remove when that becomes the default. */
     VALKEY_GLIDE_OPT_REPORT_SERIALIZER = 102,
     /* Return a Lua nil from the script commands as false, as PHPRedis Redis does; GLIDE-only, and
-     * ValkeyGlide only. TODO(#N): remove in 2.0, where false is the default */
+     * ValkeyGlide only. TODO(#576): remove in 2.0, where false is the default */
     VALKEY_GLIDE_OPT_SCRIPT_NIL_AS_FALSE = 103,
 } valkey_glide_option_t;
 
