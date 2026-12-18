@@ -332,6 +332,18 @@ $cluster->close();
 
 - PHP 8.3 or higher (required for `class_alias()` support with internal classes)
 
+**Laravel:** Laravel's PhpRedis connection treats the client as serializing values when
+`Redis::OPT_SERIALIZER` is defined and `getOption(Redis::OPT_SERIALIZER)` isn't the int
+`Redis::SERIALIZER_NONE`. In 1.x, GLIDE doesn't define `OPT_SERIALIZER`, so with
+`registerPHPRedisAliases()` alone nothing changes. If the PHPRedis extension is also loaded,
+`Redis::OPT_SERIALIZER` is defined, and GLIDE's `getOption(1)` returns the deprecated
+`OPT_REPLY_LITERAL` bool, so Laravel stores arrays as `"Array"`. Turn on the GLIDE-only
+`OPT_REPORT_SERIALIZER` on each client to make `getOption(1)` return `0`:
+
+```php
+$client->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true);
+```
+
 ### With IAM Authentication for AWS ElastiCache
 
 ```php
