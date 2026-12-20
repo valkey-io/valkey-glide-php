@@ -401,8 +401,9 @@ trait ValkeyGlidePrefixCheckTrait
     }
 
     /* Modes in which a method (or one call, as method#index) is refused before the ACL check,
-     * with the reason. These calls are not run in that mode; any other exception that comes with
-     * no ACL denial fails the check */
+     * with the reason. These calls are not checked for the prefix in that mode: the reach pass
+     * runs them only to confirm they are still refused. Any other exception that comes with no
+     * ACL denial fails the check */
     protected function prefixCheckSkippedModes(): array
     {
         /* Each mode maps to [reason, how the call is refused]: an exception class, or false for a
