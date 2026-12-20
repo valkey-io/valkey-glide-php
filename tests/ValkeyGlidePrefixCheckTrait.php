@@ -409,16 +409,12 @@ trait ValkeyGlidePrefixCheckTrait
          * batched call whose exec() returns false. The check still runs these calls and fails once
          * one is no longer refused that way, so a stale entry cannot hide a fixed command */
         $scan = ['the client refuses SCAN commands in a batch', ValkeyGlideException::class];
-        /* The stub declares blPop('a', 'b', $timeout), but the method throws ArgumentCountError
-         * for it (valkey-io/valkey-glide-php#567). Remove this entry when #567 is fixed */
-        $blPop = ['blPop() with separate key arguments throws ArgumentCountError (#567)', ArgumentCountError::class];
         return [
             /* The server rejects the queued WATCH with "not allowed inside a transaction" */
             'watch' => ['multi' => ['WATCH inside MULTI is refused before the ACL check', false]],
             'sscan' => ['pipeline' => $scan, 'multi' => $scan],
             'hscan' => ['pipeline' => $scan, 'multi' => $scan],
             'zscan' => ['pipeline' => $scan, 'multi' => $scan],
-            'blPop#1' => ['direct' => $blPop, 'pipeline' => $blPop, 'multi' => $blPop],
         ];
     }
 
