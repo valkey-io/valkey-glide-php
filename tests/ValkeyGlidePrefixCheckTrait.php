@@ -203,7 +203,10 @@ trait ValkeyGlidePrefixCheckTrait
                 fn ($c) => $c->blPop(['list', 'list2'], 1),
                 fn ($c) => $c->blPop('list', 'list2', 1),
             ],
-            'brPop' => fn ($c) => $c->brPop(['list', 'list2'], 1),
+            'brPop' => [
+                fn ($c) => $c->brPop(['list', 'list2'], 1),
+                fn ($c) => $c->brPop('list', 'list2', 1),
+            ],
             'blmove' => fn ($c) => $c->blmove('list2', 'list', 'LEFT', 'RIGHT', 1),
             'blmpop' => fn ($c) => $c->blmpop(1, ['list', 'list2'], 'LEFT'),
             'lInsert' => fn ($c) => $c->lInsert('list', 'BEFORE', 'a', 'b'),
