@@ -135,16 +135,21 @@ void valkey_glide_close_client(valkey_glide_object* valkey_glide);
 void valkey_glide_run_deferred_closes(void);
 
 /* Running method calls, tracked by the method wrapper. A call's client stays open until the call
- * returns, and its commands are refused once its object no longer holds that client (pop() returns
- * whether one was). adopt() moves an object's innermost call to its current client; suspend() lets
- * a subscribe() callback loop release its call's hold. */
-uint32_t valkey_glide_call_push(valkey_glide_object* valkey_glide, const void* glide_client);
-bool     valkey_glide_call_pop(uint32_t index);
-void     valkey_glide_call_adopt(valkey_glide_object* valkey_glide);
-void     valkey_glide_call_suspend(const void* glide_client, bool suspended);
-bool     valkey_glide_client_pinned(const void* glide_client);
-bool     valkey_glide_client_blocked(const void* glide_client);
-void     valkey_glide_calls_reset(void);
+ * returns, and its commands are refused once its object no longer holds that client. pop() returns
+ * whether one was, or the client went before the call sent anything. adopt() moves an object's
+ * innermost call to its current client; suspend() lets a subscribe() callback loop release its
+ * call's hold. */
+typedef struct valkey_glide_call valkey_glide_call_t;
+
+valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
+                                            const void*          glide_client);
+bool                 valkey_glide_call_pop(valkey_glide_call_t* call);
+void                 valkey_glide_call_adopt(valkey_glide_object* valkey_glide);
+void                 valkey_glide_call_suspend(const void* glide_client, bool suspended);
+
+bool valkey_glide_client_pinned(const void* glide_client);
+bool valkey_glide_client_blocked(const void* glide_client);
+void valkey_glide_calls_reset(void);
 /* Release cache_id (emalloc'd, taken over) once glide_client is no longer held */
 void valkey_glide_defer_cache_release(const void* glide_client, char* cache_id);
 

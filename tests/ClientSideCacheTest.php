@@ -825,20 +825,12 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         $client->connect(...$this->cachedConnectArguments($shared));
         $arguments = $this->cachedConnectArguments($shared, 'client_side_cache_closed_' . self::class);
         $arguments['database_id'] = self::CACHE_DB;
-        $key = new class ($client, $arguments) {
-            public function __construct(private $client, private array $arguments)
-            {
-            }
-
-            public function __toString(): string
-            {
-                $this->client->close();
-                $other = new ValkeyGlide();
-                $other->connect(...$this->arguments);
-                $other->ping();
-                return 'csc_closed_holder_key';
-            }
-        };
+        $key = $this->stringable(function () use ($client, $arguments) {
+            $client->close();
+            $other = new ValkeyGlide();
+            $other->connect(...$arguments);
+            $other->ping();
+        }, 'csc_closed_holder_key');
 
         $before = $this->valkey_glide->getStatistics()['persistent_clients_kept'];
         @$client->get($key);

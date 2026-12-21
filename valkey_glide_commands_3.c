@@ -248,7 +248,8 @@ int buffer_command_for_batch(valkey_glide_object* valkey_glide,
                              uintptr_t            arg_count,
                              void*                result_ptr,
                              z_result_processor_t process_result) {
-    if (!valkey_glide || !valkey_glide->is_in_batch_mode) {
+    if (!valkey_glide || !valkey_glide->is_in_batch_mode ||
+        valkey_glide_client_blocked(valkey_glide->glide_client)) {
         return 0;
     }
 

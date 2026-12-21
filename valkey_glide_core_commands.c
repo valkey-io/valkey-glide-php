@@ -1484,18 +1484,22 @@ int execute_setnx_command(zval* object, int argc, zval* return_value, zend_class
     }
 }
 
-/* A running method call, innermost last, with the client it started with (NULL for the methods
- * that create one). That client is held: closing it waits for the call, unless suspended. */
-typedef struct {
-    valkey_glide_object* object;
-    const void*          handle;
-    bool                 suspended;
-    bool                 blocked; /* a command was refused */
-} running_call_t;
+/* A running method call, with the client it started with (NULL for the methods that create one)
+ * and the Fiber it runs in. That client is held: closing it waits for the call, unless suspended.
+ * Calls in different Fibers can return in any order, so each is unlinked on its own. */
+struct valkey_glide_call {
+    valkey_glide_object*      object;
+    const void*               handle;
+    void*                     fiber;
+    bool                      suspended;
+    bool                      sent;    /* a command was sent or allowed */
+    bool                      blocked; /* a command was refused */
+    struct valkey_glide_call* prev;
+    struct valkey_glide_call* next;
+};
 
-ZEND_TLS running_call_t* g_calls          = NULL;
-ZEND_TLS uint32_t        g_calls_count    = 0;
-ZEND_TLS uint32_t        g_calls_capacity = 0;
+ZEND_TLS valkey_glide_call_t* g_calls      = NULL; /* newest first */
+ZEND_TLS valkey_glide_call_t* g_calls_free = NULL; /* popped records, reused */
 
 /* A postponed close of a core client (with its resolver), or release of a cache ID. Closes from a
  * resolver callable run after the core call that ran it (create_client(), or a lazy client's first
@@ -1515,56 +1519,74 @@ typedef struct deferred_close {
 ZEND_TLS deferred_close_t* g_deferred_closes = NULL;
 
 bool valkey_glide_client_pinned(const void* glide_client) {
-    for (uint32_t i = g_calls_count; glide_client && i > 0; i--) {
-        if (g_calls[i - 1].handle == glide_client && !g_calls[i - 1].suspended) {
+    for (valkey_glide_call_t* call = g_calls; glide_client && call; call = call->next) {
+        if (call->handle == glide_client && !call->suspended) {
             return true;
         }
     }
     return false;
 }
 
-static running_call_t* innermost_call(const valkey_glide_object* valkey_glide) {
-    for (uint32_t i = g_calls_count; i > 0; i--) {
-        if (g_calls[i - 1].object == valkey_glide) {
-            return &g_calls[i - 1];
+/* The object's innermost call in the running Fiber */
+static valkey_glide_call_t* innermost_call(const valkey_glide_object* valkey_glide) {
+    for (valkey_glide_call_t* call = g_calls; call; call = call->next) {
+        if (call->object == valkey_glide && call->fiber == EG(current_fiber_context)) {
+            return call;
         }
     }
     return NULL;
 }
 
-uint32_t valkey_glide_call_push(valkey_glide_object* valkey_glide, const void* glide_client) {
-    if (g_calls_count == g_calls_capacity) {
-        g_calls_capacity = g_calls_capacity ? g_calls_capacity * 2 : 8;
-        g_calls          = perealloc(g_calls, g_calls_capacity * sizeof(*g_calls), 1);
+valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
+                                            const void*          glide_client) {
+    valkey_glide_call_t* call = g_calls_free;
+    if (call) {
+        g_calls_free = call->next;
+    } else {
+        call = emalloc(sizeof(*call));
     }
-    running_call_t* call = &g_calls[g_calls_count];
-    call->object         = valkey_glide;
-    call->handle         = glide_client;
-    call->suspended      = false;
-    call->blocked        = false;
-    return g_calls_count++;
+    call->object    = valkey_glide;
+    call->handle    = glide_client;
+    call->fiber     = EG(current_fiber_context);
+    call->suspended = false;
+    call->sent      = false;
+    call->blocked   = false;
+    call->prev      = NULL;
+    call->next      = g_calls;
+    if (g_calls) {
+        g_calls->prev = call;
+    }
+    g_calls = call;
+    return call;
 }
 
-bool valkey_glide_call_pop(uint32_t index) {
-    if (index >= g_calls_count) {
-        return false;
+bool valkey_glide_call_pop(valkey_glide_call_t* call) {
+    if (call->prev) {
+        call->prev->next = call->next;
+    } else {
+        g_calls = call->next;
     }
-    running_call_t call = g_calls[index];
-    g_calls_count       = index;
+    if (call->next) {
+        call->next->prev = call->prev;
+    }
+    /* Closed or replaced before the call sent anything, as when a handler returns early */
+    bool lost    = call->handle && call->object->glide_client != call->handle;
+    bool blocked = call->blocked || (lost && !call->sent);
     /* A kept persistent client the object let go of stayed tracked while held */
-    if (call.handle && call.object->glide_client != call.handle &&
-        !valkey_glide_client_pinned(call.handle) &&
-        valkey_glide_prefix_find_object(call.handle) == call.object) {
-        valkey_glide_prefix_untrack_client(call.handle);
+    if (lost && !valkey_glide_client_pinned(call->handle) &&
+        valkey_glide_prefix_find_object(call->handle) == call->object) {
+        valkey_glide_prefix_untrack_client(call->handle);
     }
+    call->next   = g_calls_free;
+    g_calls_free = call;
     if (g_deferred_closes) {
         valkey_glide_run_deferred_closes();
     }
-    return call.blocked;
+    return blocked;
 }
 
 void valkey_glide_call_adopt(valkey_glide_object* valkey_glide) {
-    running_call_t* call = innermost_call(valkey_glide);
+    valkey_glide_call_t* call = innermost_call(valkey_glide);
     if (call) {
         call->handle = valkey_glide->glide_client;
     }
@@ -1574,9 +1596,10 @@ void valkey_glide_call_adopt(valkey_glide_object* valkey_glide) {
 }
 
 void valkey_glide_call_suspend(const void* glide_client, bool suspended) {
-    for (uint32_t i = g_calls_count; i > 0; i--) {
-        if (g_calls[i - 1].handle == glide_client && g_calls[i - 1].suspended != suspended) {
-            g_calls[i - 1].suspended = suspended;
+    for (valkey_glide_call_t* call = g_calls; call; call = call->next) {
+        if (call->handle == glide_client && call->suspended != suspended &&
+            call->fiber == EG(current_fiber_context)) {
+            call->suspended = suspended;
             break;
         }
     }
@@ -1585,12 +1608,13 @@ void valkey_glide_call_suspend(const void* glide_client, bool suspended) {
     }
 }
 
+
 bool valkey_glide_client_blocked(const void* glide_client) {
-    if (g_calls_count == 0) {
+    if (!g_calls) {
         return false;
     }
     valkey_glide_object* valkey_glide = valkey_glide_prefix_find_object(glide_client);
-    running_call_t*      call         = valkey_glide ? innermost_call(valkey_glide) : NULL;
+    valkey_glide_call_t* call         = valkey_glide ? innermost_call(valkey_glide) : NULL;
     if (!call || !call->handle) {
         return false;
     }
@@ -1598,15 +1622,22 @@ bool valkey_glide_client_blocked(const void* glide_client) {
         call->blocked = true;
         return true;
     }
+    call->sent = true;
     return false;
 }
 
-/* Drops the calls a bailout left */
+static void free_calls(valkey_glide_call_t** list) {
+    while (*list) {
+        valkey_glide_call_t* next = (*list)->next;
+        efree(*list);
+        *list = next;
+    }
+}
+
+/* Drops the calls a bailout left, and the reused records */
 void valkey_glide_calls_reset(void) {
-    pefree(g_calls, 1);
-    g_calls          = NULL;
-    g_calls_count    = 0;
-    g_calls_capacity = 0;
+    free_calls(&g_calls);
+    free_calls(&g_calls_free);
 }
 
 static void defer_close(const void* glide_client, AddressResolverCallback resolver_cb) {

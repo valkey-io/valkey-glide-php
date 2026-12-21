@@ -118,22 +118,12 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
     }
 
     /**
-     * A channel whose conversion closes the client: the call sends nothing, fails as on a closed
-     * client, and the client is closed afterwards.
+     * A channel whose conversion closes the client: the call sends nothing and throws, and the
+     * client is closed afterwards.
      */
     public function testPubSubChannelConversionClosesClient()
     {
-        $closer = fn ($client) => new class ($client) {
-            public function __construct(private $client)
-            {
-            }
-
-            public function __toString(): string
-            {
-                $this->client->close();
-                return 'test_close_conversion';
-            }
-        };
+        $closer = fn ($client) => $this->stringable(fn () => $client->close(), 'test_close_conversion');
         $calls = [
             'subscribe' => fn ($c) => $c->subscribe([$closer($c)], fn () => null),
             'psubscribe' => fn ($c) => $c->psubscribe([$closer($c)], fn () => null),
@@ -149,10 +139,7 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         foreach ($calls as $name => $call) {
             $client = $this->newInstance();
             $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
-            try {
-                @$call($client);
-            } catch (ValkeyGlideException $e) {
-            }
+            $this->assertThrows(ValkeyGlideException::class, fn () => @$call($client));
             $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping('{cc}'));
         }
     }
