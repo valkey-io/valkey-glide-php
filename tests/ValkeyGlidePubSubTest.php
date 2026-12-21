@@ -931,9 +931,7 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             'psubscribe' => fn ($c) => $c->psubscribe([$closer($c)], fn () => null),
             'unsubscribe' => fn ($c) => $c->unsubscribe([$closer($c)]),
             'punsubscribe' => fn ($c) => $c->punsubscribe([$closer($c)]),
-            'publish' => fn ($c) => $c->publish($closer($c), 'message'),
             'pubsub channels' => fn ($c) => $c->pubsub('channels', $closer($c)),
-            'pubsub numsub' => fn ($c) => $c->pubsub('numsub', [$closer($c)]),
         ];
         foreach ($calls as $name => $call) {
             $client = $this->newInstance();

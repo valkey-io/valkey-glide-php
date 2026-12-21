@@ -1604,9 +1604,6 @@ void valkey_glide_call_adopt(valkey_glide_object* valkey_glide) {
     if (call) {
         call->handle = valkey_glide->glide_client;
     }
-    if (g_deferred_closes) {
-        valkey_glide_run_deferred_closes();
-    }
 }
 
 void valkey_glide_call_suspend(const void* glide_client, bool suspended) {
@@ -1621,7 +1618,6 @@ void valkey_glide_call_suspend(const void* glide_client, bool suspended) {
         valkey_glide_run_deferred_closes();
     }
 }
-
 
 bool valkey_glide_client_blocked(const void* glide_client) {
     if (!g_calls) {
@@ -3144,15 +3140,6 @@ void execute_update_connection_password(zval*             object,
 
     /* The password conversion may have replaced the client; these calls use the current one */
     valkey_glide_call_adopt(valkey_glide);
-    /* Adopting drains deferred closes, whose resolver callables can close this object */
-    if (!valkey_glide->glide_client) {
-        if (!EG(exception)) {
-            zend_throw_exception(get_valkey_glide_exception_ce(),
-                                 "Invalid client object or client connection handle is NULL",
-                                 0);
-        }
-        return;
-    }
     /* The client's credentials no longer match its persistent key */
     valkey_glide_mark_connection_state_changed(valkey_glide);
 

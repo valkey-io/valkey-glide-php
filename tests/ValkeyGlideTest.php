@@ -4556,18 +4556,34 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 $this->assertFalse($this->valkey_glide->get('{cc}b'));
             }
 
-            /* An error handler that closes the client */
-            $client = $this->newInstance();
-            set_error_handler(function () use ($client) {
-                $client->close();
-                return true;
-            });
-            try {
-                $this->assertFalse(@$client->mset(['{cc}a' => ['not a string']]));
-            } finally {
-                restore_error_handler();
+            /* An error handler that closes the client, and one that also throws: the exception is the
+             * outcome. A route whose port cannot convert warns while the route is parsed (cluster) */
+            $withHandler = function ($client, bool $throw, callable $call) {
+                set_error_handler(function () use ($client, $throw) {
+                    $client->close();
+                    $throw && throw new RuntimeException('from handler');
+                    return true;
+                });
+                try {
+                    return @$call($client);
+                } finally {
+                    restore_error_handler();
+                }
+            };
+            $handled = ['mset' => fn ($c) => $c->mset(['{cc}a' => ['not a string']])];
+            if ($is_cluster) {
+                $handled['route'] = fn ($c) => $c->ping(['type' => 'routeByAddress', 'host' => $this->getHost(), 'port' => new stdClass()]);
             }
-            $this->assertFalse($this->valkey_glide->get('{cc}a'));
+            foreach ($handled as $name => $call) {
+                $this->assertFalse($withHandler($this->newInstance(), false, $call));
+                $this->assertFalse($this->valkey_glide->get('{cc}a'));
+                try {
+                    $withHandler($this->newInstance(), true, $call);
+                    $this->fail("$name did not throw");
+                } catch (RuntimeException $e) {
+                    $this->assertEquals([$name, 'from handler'], [$name, $e->getMessage()]);
+                }
+            }
 
             /* An exception thrown by the conversion is the outcome, not the closed client */
             foreach (['publish', 'pubsub numsub'] as $name) {
@@ -4581,37 +4597,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                     $this->fail("$name did not throw");
                 } catch (RuntimeException $e) {
                     $this->assertEquals([$name, 'from conversion'], [$name, $e->getMessage()]);
-                }
-            }
-
-            /* A route that cannot convert its port warns while the route is parsed */
-            if ($is_cluster) {
-                $client = $this->newInstance();
-                set_error_handler(function () use ($client) {
-                    $client->close();
-                    return true;
-                });
-                try {
-                    $this->assertFalse(@$client->ping(['type' => 'routeByAddress', 'host' => $this->getHost(), 'port' => new stdClass()]));
-                } finally {
-                    restore_error_handler();
-                }
-
-                /* An exception from the handler is the outcome, not the closed client */
-                $client = $this->newInstance();
-                set_error_handler(function () use ($client) {
-                    $client->close();
-                    throw new RuntimeException('from handler');
-                });
-                try {
-                    $client->ping(['type' => 'routeByAddress', 'host' => $this->getHost(), 'port' => new stdClass()]);
-                    $this->fail('No exception');
-                } catch (RuntimeException $e) {
-                    $this->assertEquals('from handler', $e->getMessage());
-                } catch (Throwable $e) {
-                    $this->assertEquals('from handler', get_class($e) . ': ' . $e->getMessage() . ' / ' . ($e->getPrevious()?->getMessage() ?? ''));
-                } finally {
-                    restore_error_handler();
                 }
             }
 

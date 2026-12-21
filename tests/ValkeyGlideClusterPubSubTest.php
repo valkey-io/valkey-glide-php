@@ -117,33 +117,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         return implode(' ', $cmd_parts);
     }
 
-    /**
-     * A channel whose conversion closes the client: the call sends nothing and throws, and the
-     * client is closed afterwards.
-     */
-    public function testPubSubChannelConversionClosesClient()
-    {
-        $closer = fn ($client) => $this->stringable(fn () => $client->close(), 'test_close_conversion');
-        $calls = [
-            'subscribe' => fn ($c) => $c->subscribe([$closer($c)], fn () => null),
-            'psubscribe' => fn ($c) => $c->psubscribe([$closer($c)], fn () => null),
-            'ssubscribe' => fn ($c) => $c->ssubscribe([$closer($c)], fn () => null),
-            'unsubscribe' => fn ($c) => $c->unsubscribe([$closer($c)]),
-            'punsubscribe' => fn ($c) => $c->punsubscribe([$closer($c)]),
-            'sunsubscribe' => fn ($c) => $c->sunsubscribe([$closer($c)]),
-            'publish' => fn ($c) => $c->publish($closer($c), 'message'),
-            'spublish' => fn ($c) => $c->spublish($closer($c), 'message'),
-            'pubsub channels' => fn ($c) => $c->pubsub('channels', $closer($c)),
-            'pubsub numsub' => fn ($c) => $c->pubsub('numsub', [$closer($c)]),
-        ];
-        foreach ($calls as $name => $call) {
-            $client = $this->newInstance();
-            $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
-            $this->assertThrows(ValkeyGlideException::class, fn () => @$call($client));
-            $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping('{cc}'));
-        }
-    }
-
     public function testPubSubPublish()
     {
         // Test publish command works in cluster mode

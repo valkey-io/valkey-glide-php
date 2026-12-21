@@ -2226,14 +2226,11 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
             return 0;
         }
         /* The E_DEPRECATED handler may have closed the client or started a batch, where a SCAN
-         * would be queued with a pointer to the caller's iterator. Adopting runs deferred
-         * closes, so check after it */
-        if (valkey_glide->glide_client) {
-            valkey_glide_call_adopt(valkey_glide);
-        }
-        if (!valkey_glide->glide_client || EG(exception) || scan_rejected_in_batch(valkey_glide)) {
+         * would be queued with a pointer to the caller's iterator */
+        if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
             return 0;
         }
+        valkey_glide_call_adopt(valkey_glide);
         /* Make sure we have a valid cursor - accept NULL or string */
         if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
             php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
@@ -2387,14 +2384,11 @@ int execute_scan_command_generic(
         return 0;
     }
     /* The E_DEPRECATED handler may have closed the client or started a batch, where a SCAN
-     * would be queued with a pointer to the caller's iterator. Adopting runs deferred
-     * closes, so check after it */
-    if (valkey_glide->glide_client) {
-        valkey_glide_call_adopt(valkey_glide);
-    }
-    if (!valkey_glide->glide_client || EG(exception) || scan_rejected_in_batch(valkey_glide)) {
+     * would be queued with a pointer to the caller's iterator */
+    if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
         return 0;
     }
+    valkey_glide_call_adopt(valkey_glide);
     /* Make sure we have a valid cursor - accept NULL or string */
     if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
         php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
