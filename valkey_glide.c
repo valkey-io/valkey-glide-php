@@ -1050,13 +1050,21 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         wrapped_without_client(func->common.function_name) ? NULL : valkey_glide->glide_client;
     valkey_glide_call_t* call = valkey_glide_call_push(valkey_glide, started);
     valkey_glide_io_error_call(handler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-    if (valkey_glide_call_pop(call) && !EG(exception)) {
+    bool refused;
+    bool blocked = valkey_glide_call_pop(call, &refused);
+    /* The handler's own failure for a refused send is the closed client */
+    if (refused && EG(exception)) {
+        zend_clear_exception();
+    }
+    if (blocked && !EG(exception)) {
         /* As for a call on a closed client; the methods that throw their own exception there
          * throw here too */
         if (valkey_glide->throw_on_io_error ||
             closed_guard_throws_own(func->common.function_name)) {
             zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_CLOSED_ERROR, 0);
         } else {
+            zval_ptr_dtor(return_value);
+            RETVAL_FALSE;
             php_error_docref(NULL,
                              E_DEPRECATED,
                              "%s: calling a command on it is deprecated and throws "

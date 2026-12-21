@@ -286,9 +286,6 @@ CommandResult* execute_command_with_route(const void*          glide_client,
         VALKEY_LOG_ERROR("route_processing", "arg_route is NULL");
         return NULL;
     }
-    if (valkey_glide_client_blocked(glide_client)) {
-        return NULL;
-    }
 
     /* Parse the route from the first parameter */
     cluster_route_t route;
@@ -323,6 +320,11 @@ CommandResult* execute_command_with_route(const void*          glide_client,
         return NULL;
     }
 
+    /* The route conversion above may have run user code that closed the client */
+    if (valkey_glide_client_blocked(glide_client)) {
+        cleanup_route(route_bytes, &route);
+        return NULL;
+    }
     /* Validate all parameters before FFI call */
     if (!validate_command_params(glide_client, arg_count, args, args_len)) {
         cleanup_route(route_bytes, &route);

@@ -1560,7 +1560,7 @@ valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
     return call;
 }
 
-bool valkey_glide_call_pop(valkey_glide_call_t* call) {
+bool valkey_glide_call_pop(valkey_glide_call_t* call, bool* refused) {
     if (call->prev) {
         call->prev->next = call->next;
     } else {
@@ -1572,6 +1572,7 @@ bool valkey_glide_call_pop(valkey_glide_call_t* call) {
     /* Closed or replaced before the call sent anything, as when a handler returns early */
     bool lost    = call->handle && call->object->glide_client != call->handle;
     bool blocked = call->blocked || (lost && !call->sent);
+    *refused     = call->blocked;
     /* A kept persistent client the object let go of stayed tracked while held */
     if (lost && !valkey_glide_client_pinned(call->handle) &&
         valkey_glide_prefix_find_object(call->handle) == call->object) {
@@ -3123,6 +3124,8 @@ void execute_update_connection_password(zval*             object,
         return;
     }
 
+    /* The password conversion may have replaced the client; these calls use the current one */
+    valkey_glide_call_adopt(valkey_glide);
     /* The client's credentials no longer match its persistent key */
     valkey_glide_mark_connection_state_changed(valkey_glide);
 

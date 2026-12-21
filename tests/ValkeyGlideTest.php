@@ -4520,29 +4520,41 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 $client = $this->newInstance();
                 $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
                 $object = $closing($client);
-                $this->assertThrows(ValkeyGlideException::class, fn () => $call($client, $object));
+                try {
+                    $call($client, $object);
+                    $this->fail("$name did not throw");
+                } catch (ValkeyGlideException $e) {
+                    $this->assertEquals([$name, 'Client is closed'], [$name, $e->getMessage()]);
+                }
                 $this->assertEquals([$name, 1], [$name, $object->conversions]);
                 $this->assertThrows(ValkeyGlideException::class, fn () => $client->get('{cc}a'));
             }
 
             /* Without the option: false and the notice, and nothing is written, inside multi() too */
-            $client = $this->newInstance();
-            $client->multi();
-            $client->set('{cc}b', 'queued');
-            $notices = [];
-            set_error_handler(function (int $errno, string $errstr) use (&$notices) {
-                $notices[] = $errstr;
-                return true;
-            }, E_DEPRECATED);
-            try {
-                $this->assertFalse($client->mset(['{cc}a' => $closing($client)]));
-            } finally {
-                restore_error_handler();
+            $queued = [
+                'mset' => fn ($c, $o) => $c->mset(['{cc}a' => $o]),
+                'sort' => fn ($c, $o) => $c->sort($o),
+                'fcall' => fn ($c, $o) => $c->fcall($o, []),
+            ];
+            foreach ($queued as $name => $call) {
+                $client = $this->newInstance();
+                $client->multi();
+                $client->set('{cc}b', 'queued');
+                $notices = [];
+                set_error_handler(function (int $errno, string $errstr) use (&$notices) {
+                    $notices[] = $errstr;
+                    return true;
+                }, E_DEPRECATED);
+                try {
+                    $this->assertFalse($call($client, $closing($client)));
+                } finally {
+                    restore_error_handler();
+                }
+                $this->assertEquals([$name, 1], [$name, count($notices)]);
+                $this->assertStringContains('Client is closed', $notices[0] ?? '');
+                $this->assertFalse($this->valkey_glide->get('{cc}a'));
+                $this->assertFalse($this->valkey_glide->get('{cc}b'));
             }
-            $this->assertCount(1, $notices);
-            $this->assertStringContains('Client is closed', $notices[0] ?? '');
-            $this->assertFalse($this->valkey_glide->get('{cc}a'));
-            $this->assertFalse($this->valkey_glide->get('{cc}b'));
 
             /* An error handler that closes the client */
             $client = $this->newInstance();
@@ -4556,6 +4568,20 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 restore_error_handler();
             }
             $this->assertFalse($this->valkey_glide->get('{cc}a'));
+
+            /* A route that cannot convert its port warns while the route is parsed */
+            if ($is_cluster) {
+                $client = $this->newInstance();
+                set_error_handler(function () use ($client) {
+                    $client->close();
+                    return true;
+                });
+                try {
+                    $this->assertFalse(@$client->ping(['type' => 'routeByAddress', 'host' => $this->getHost(), 'port' => new stdClass()]));
+                } finally {
+                    restore_error_handler();
+                }
+            }
 
             /* With OPT_PREFIX nothing is written to the prefixed key or to the bare one */
             $client = $this->newPrefixedInstance();
@@ -4632,6 +4658,10 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $client = $this->newInstance();
             $this->assertFalse(@$client->mget([$reconnecting($client, 0)]));
             $this->assertTrue($client->ping());
+
+            /* A call that reads the client after converting its argument uses the new client */
+            $client = $this->newInstance();
+            $this->assertEquals('OK', $client->updateConnectionPassword($reconnecting($client, 0), false));
         } finally {
             $this->valkey_glide->del('{cc}r');
             $db1->del('{cc}r');

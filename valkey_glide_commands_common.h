@@ -143,7 +143,7 @@ typedef struct valkey_glide_call valkey_glide_call_t;
 
 valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
                                             const void*          glide_client);
-bool                 valkey_glide_call_pop(valkey_glide_call_t* call);
+bool                 valkey_glide_call_pop(valkey_glide_call_t* call, bool* refused);
 void                 valkey_glide_call_adopt(valkey_glide_object* valkey_glide);
 void                 valkey_glide_call_suspend(const void* glide_client, bool suspended);
 
