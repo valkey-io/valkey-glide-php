@@ -1960,13 +1960,15 @@ int execute_cluster_scan_command(const void* glide_client,
     }
 
     /* Call request_cluster_scan FFI function directly */
+    bool           refused = valkey_glide_client_blocked(glide_client);
     CommandResult* result =
-        valkey_glide_client_blocked(glide_client)
-            ? NULL
-            : request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
+        refused ? NULL : request_cluster_scan(glide_client, 0, *cursor, arg_count, args, args_len);
     valkey_glide_note_io_error(glide_client, result);
-    /* A lazy client's resolver may have closed clients while it ran */
-    valkey_glide_run_deferred_closes();
+    /* A lazy client's resolver may have closed clients while it ran. A refused call leaves the
+     * drain to valkey_glide_call_pop(), after it replaces the refusal's exception */
+    if (!refused) {
+        valkey_glide_run_deferred_closes();
+    }
 
     int success = 0;
 
