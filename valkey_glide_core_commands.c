@@ -3146,9 +3146,11 @@ void execute_update_connection_password(zval*             object,
     valkey_glide_call_adopt(valkey_glide);
     /* Adopting drains deferred closes, whose resolver callables can close this object */
     if (!valkey_glide->glide_client) {
-        zend_throw_exception(get_valkey_glide_exception_ce(),
-                             "Invalid client object or client connection handle is NULL",
-                             0);
+        if (!EG(exception)) {
+            zend_throw_exception(get_valkey_glide_exception_ce(),
+                                 "Invalid client object or client connection handle is NULL",
+                                 0);
+        }
         return;
     }
     /* The client's credentials no longer match its persistent key */
@@ -3170,9 +3172,11 @@ void execute_update_connection_password(zval*             object,
             free_command_result(stored);
         /* The resolver may also have closed this client */
         if (!valkey_glide->glide_client) {
-            zend_throw_exception(get_valkey_glide_exception_ce(),
-                                 "Invalid client object or client connection handle is NULL",
-                                 0);
+            if (!EG(exception)) {
+                zend_throw_exception(get_valkey_glide_exception_ce(),
+                                     "Invalid client object or client connection handle is NULL",
+                                     0);
+            }
             return;
         }
     }
