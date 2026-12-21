@@ -1492,8 +1492,9 @@ struct valkey_glide_call {
     const void*               handle;
     void*                     fiber;
     bool                      suspended;
-    bool                      sent;    /* a command was sent or allowed */
-    bool                      blocked; /* a command was refused */
+    bool                      sent;           /* a command was sent or allowed */
+    bool                      blocked;        /* a command was refused */
+    zend_object*              user_exception; /* pending when a command was refused */
     struct valkey_glide_call* prev;
     struct valkey_glide_call* next;
 };
@@ -1545,14 +1546,15 @@ valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
     } else {
         call = emalloc(sizeof(*call));
     }
-    call->object    = valkey_glide;
-    call->handle    = glide_client;
-    call->fiber     = EG(current_fiber_context);
-    call->suspended = false;
-    call->sent      = false;
-    call->blocked   = false;
-    call->prev      = NULL;
-    call->next      = g_calls;
+    call->object         = valkey_glide;
+    call->handle         = glide_client;
+    call->fiber          = EG(current_fiber_context);
+    call->suspended      = false;
+    call->sent           = false;
+    call->blocked        = false;
+    call->user_exception = NULL;
+    call->prev           = NULL;
+    call->next           = g_calls;
     if (g_calls) {
         g_calls->prev = call;
     }
@@ -1560,7 +1562,7 @@ valkey_glide_call_t* valkey_glide_call_push(valkey_glide_object* valkey_glide,
     return call;
 }
 
-bool valkey_glide_call_pop(valkey_glide_call_t* call, bool* refused) {
+bool valkey_glide_call_pop(valkey_glide_call_t* call) {
     if (call->prev) {
         call->prev->next = call->next;
     } else {
@@ -1572,7 +1574,18 @@ bool valkey_glide_call_pop(valkey_glide_call_t* call, bool* refused) {
     /* Closed or replaced before the call sent anything, as when a handler returns early */
     bool lost    = call->handle && call->object->glide_client != call->handle;
     bool blocked = call->blocked || (lost && !call->sent);
-    *refused     = call->blocked;
+    /* A refused command makes its handler fail with its own exception, which the closed client
+     * replaces. An exception pending before the refusal is the user's and stays the outcome */
+    if (call->user_exception) {
+        if (EG(exception) && EG(exception) != call->user_exception) {
+            zend_clear_exception();
+            zend_throw_exception_internal(call->user_exception);
+        } else {
+            OBJ_RELEASE(call->user_exception);
+        }
+    } else if (call->blocked && EG(exception)) {
+        zend_clear_exception();
+    }
     /* A kept persistent client the object let go of stayed tracked while held */
     if (lost && !valkey_glide_client_pinned(call->handle) &&
         valkey_glide_prefix_find_object(call->handle) == call->object) {
@@ -1620,8 +1633,12 @@ bool valkey_glide_client_blocked(const void* glide_client) {
         return false;
     }
     if (valkey_glide->glide_client != glide_client || call->handle != glide_client) {
-        /* An exception already pending is the user's, and stays the call's outcome */
-        call->blocked = !EG(exception);
+        if (!EG(exception)) {
+            call->blocked = true;
+        } else if (!call->user_exception) {
+            call->user_exception = EG(exception);
+            GC_ADDREF(call->user_exception);
+        }
         return true;
     }
     call->sent = true;
@@ -3127,6 +3144,13 @@ void execute_update_connection_password(zval*             object,
 
     /* The password conversion may have replaced the client; these calls use the current one */
     valkey_glide_call_adopt(valkey_glide);
+    /* Adopting drains deferred closes, whose resolver callables can close this object */
+    if (!valkey_glide->glide_client) {
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             "Invalid client object or client connection handle is NULL",
+                             0);
+        return;
+    }
     /* The client's credentials no longer match its persistent key */
     valkey_glide_mark_connection_state_changed(valkey_glide);
 

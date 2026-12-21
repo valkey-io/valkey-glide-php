@@ -4569,6 +4569,21 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             }
             $this->assertFalse($this->valkey_glide->get('{cc}a'));
 
+            /* An exception thrown by the conversion is the outcome, not the closed client */
+            foreach (['publish', 'pubsub numsub'] as $name) {
+                $client = $this->newInstance();
+                $thrower = $this->stringable(function () use ($client) {
+                    $client->close();
+                    throw new RuntimeException('from conversion');
+                }, '{cc}k');
+                try {
+                    $calls[$name]($client, $thrower);
+                    $this->fail("$name did not throw");
+                } catch (RuntimeException $e) {
+                    $this->assertEquals([$name, 'from conversion'], [$name, $e->getMessage()]);
+                }
+            }
+
             /* A route that cannot convert its port warns while the route is parsed */
             if ($is_cluster) {
                 $client = $this->newInstance();

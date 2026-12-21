@@ -1050,12 +1050,7 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         wrapped_without_client(func->common.function_name) ? NULL : valkey_glide->glide_client;
     valkey_glide_call_t* call = valkey_glide_call_push(valkey_glide, started);
     valkey_glide_io_error_call(handler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-    bool refused;
-    bool blocked = valkey_glide_call_pop(call, &refused);
-    /* The handler's own failure for a refused send is the closed client */
-    if (refused && EG(exception)) {
-        zend_clear_exception();
-    }
+    bool blocked = valkey_glide_call_pop(call);
     if (blocked && !EG(exception)) {
         /* As for a call on a closed client; the methods that throw their own exception there
          * throw here too */
