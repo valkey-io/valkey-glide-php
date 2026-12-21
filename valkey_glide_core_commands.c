@@ -3176,7 +3176,18 @@ void execute_update_connection_password(zval*             object,
                                    immediate_auth);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();
-
+    /* An exception a resolver callable's destructor raised is the outcome; the core has the
+     * password all the same */
+    if (EG(exception)) {
+        if (result && !result->command_error && result->response &&
+            result->response->response_type == Ok) {
+            update_saved_request_password(valkey_glide, password);
+        }
+        if (result) {
+            free_command_result(result);
+        }
+        return;
+    }
     /* Check result */
     if (!result) {
         VALKEY_LOG_ERROR("update_connection_password", "FFI call returned NULL result");

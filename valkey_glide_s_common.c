@@ -2222,6 +2222,7 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
         /* Dereference if it's a reference */
         ZVAL_DEREF(z_iter);
 
+        const void* client_before = valkey_glide->glide_client;
         if (scan_iter_finished(valkey_glide, z_iter) || EG(exception)) {
             return 0;
         }
@@ -2230,7 +2231,10 @@ int execute_scan_command(zval* object, int argc, zval* return_value, zend_class_
         if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
             return 0;
         }
-        valkey_glide_call_adopt(valkey_glide);
+        /* Only the handler's replacement is adopted, not one made while converting arguments */
+        if (valkey_glide->glide_client != client_before) {
+            valkey_glide_call_adopt(valkey_glide);
+        }
         /* Make sure we have a valid cursor - accept NULL or string */
         if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
             php_error_docref(NULL, E_WARNING, "Cursor must be string or null");
@@ -2380,6 +2384,7 @@ int execute_scan_command_generic(
     /* Dereference if it's a reference */
     ZVAL_DEREF(z_iter);
 
+    const void* client_before = valkey_glide->glide_client;
     if (scan_iter_finished(valkey_glide, z_iter) || EG(exception)) {
         return 0;
     }
@@ -2388,7 +2393,10 @@ int execute_scan_command_generic(
     if (!valkey_glide->glide_client || scan_rejected_in_batch(valkey_glide)) {
         return 0;
     }
-    valkey_glide_call_adopt(valkey_glide);
+    /* Only the handler's replacement is adopted, not one made while converting arguments */
+    if (valkey_glide->glide_client != client_before) {
+        valkey_glide_call_adopt(valkey_glide);
+    }
     /* Make sure we have a valid cursor - accept NULL or string */
     if (Z_TYPE_P(z_iter) != IS_STRING && Z_TYPE_P(z_iter) != IS_NULL) {
         php_error_docref(NULL, E_WARNING, "Cursor must be string or null");

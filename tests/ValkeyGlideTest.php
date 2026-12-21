@@ -4676,6 +4676,11 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             $this->assertFalse(@$client->mget([$reconnecting($client, 0)]));
             $this->assertTrue($client->ping());
 
+            /* scan() adopts the client its deprecation notice replaced, not one replaced by the pattern */
+            $client = $this->newInstance();
+            $cursor = null;
+            $this->assertFalse(@$client->scan($cursor, $reconnecting($client, 0)));
+
             /* A call that reads the client after converting its argument uses the new client */
             $client = $this->newInstance();
             $this->assertEquals('OK', $client->updateConnectionPassword($reconnecting($client, 0), false));
