@@ -2396,6 +2396,43 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->markTestSkipped('Needs the same ACL user on every node');
     }
 
+    public function testServerErrorRecordedForLastError()
+    {
+        $user = 'glide_last_error';
+        $acl = fn (string ...$rules) => $this->valkey_glide->rawCommand('allNodes', 'ACL', 'SETUSER', $user, ...$rules);
+        $acl('reset', 'on', '>pw', '~*', '&*', '+@all');
+        $client = new ValkeyGlideCluster(
+            addresses: $this->getClusterAddresses(),
+            use_tls: (bool) ($this->getTLS() ?? false),
+            credentials: ['username' => $user, 'password' => 'pw'],
+        );
+        try {
+            $acl('-randomkey', ...$this->lastErrorDeniedCommands());
+
+            $this->checkServerErrorsRecorded($client, [
+                ['info', fn ($c) => $c->info('randomNode')],
+                ['info', fn ($c) => $c->info('randomNode', 'server')],
+                ['lcs', fn ($c) => $c->lcs('{k}a', '{k}b')],
+                ['client|getname', fn ($c) => $c->client('randomNode', 'getname')],
+                ['del', fn ($c) => $c->del(['{k}a', '{k}b'])],
+                ['unlink', fn ($c) => $c->unlink(['{k}a', '{k}b'])],
+                ['object|encoding', fn ($c) => $c->object('encoding', '{k}a')],
+                ['sort', fn ($c) => $c->sort('{k}a')],
+                ['sort_ro', fn ($c) => $c->sort_ro('{k}a')],
+                ['restore', fn ($c) => $c->restore('{k}a', 0, 'payload')],
+                ['config|get', fn ($c) => $c->config('randomNode', 'GET', 'maxmemory')],
+                ['randomkey', fn ($c) => $c->randomKey('randomNode')],
+                /* function() and script() return null, not false, when the command fails */
+                ['function|delete', fn ($c) => $c->function('delete', 'no_such_lib'), false],
+                ['function|restore', fn ($c) => $c->function('restore', 'payload'), false],
+                ['script|load', fn ($c) => $c->script('randomNode', 'load', 'return 1'), false],
+            ]);
+        } finally {
+            $client->close();
+            $this->valkey_glide->rawCommand('allNodes', 'ACL', 'DELUSER', $user);
+        }
+    }
+
     /* Collect every key matching $pattern across all primaries using cluster SCAN */
     /* A failed SCAN (here an unknown cursor id) returns false; it used to
      * corrupt the heap by freeing a string literal */

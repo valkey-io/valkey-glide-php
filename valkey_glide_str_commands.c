@@ -523,6 +523,7 @@ int execute_sort_command(zval* object, int argc, zval* return_value, zend_class_
         } else {
             /* Check if we have a valid result */
             if (!cmd_result || !cmd_result->response) {
+                valkey_glide_record_command_error(valkey_glide, cmd_result);
                 if (cmd_result)
                     free_command_result(cmd_result);
                 return 0;
@@ -613,6 +614,7 @@ int execute_sort_ro_command(zval* object, int argc, zval* return_value, zend_cla
         } else {
             /* Check if we have a valid result */
             if (!cmd_result || !cmd_result->response) {
+                valkey_glide_record_command_error(valkey_glide, cmd_result);
                 if (cmd_result)
                     free_command_result(cmd_result);
                 return 0;

@@ -2024,6 +2024,7 @@ int execute_info_command(zval* object, int argc, zval* return_value, zend_class_
     }
 
     if (cmd_result) {
+        valkey_glide_record_command_error(valkey_glide, cmd_result);
         free_command_result(cmd_result);
     }
     return 0;
@@ -2103,6 +2104,7 @@ int execute_randomkey_command(zval* object, int argc, zval* return_value, zend_c
         /* Execute the command with the route bytes */
         CommandResult* cmd_result = execute_command_with_route(
             valkey_glide->glide_client, RandomKey, 0, NULL, NULL, &args[0]);
+        valkey_glide_record_command_error(valkey_glide, cmd_result);
 
         /* Use the generic handler to process the result */
         char*  response     = NULL;
@@ -2283,13 +2285,15 @@ static bool borrow_keys_as_strings(HashTable* keys_hash, zval* keys_array) {
     return true;
 }
 
-/* Helper function to execute del_command with arrays - MIGRATED TO CORE FRAMEWORK */
-int execute_del_array(const void* glide_client,
-                      HashTable*  keys_hash,
-                      long*       output_value,
-                      zval*       return_value) {
-    /* Convert HashTable to zval array for core framework */
-    if (!glide_client || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
+/* Run DEL or UNLINK with the keys of one PHP array, through the core framework so the command is
+ * queued in multi()/pipeline() and a failure is recorded for getLastError() */
+int execute_keys_array_command(valkey_glide_object* valkey_glide,
+                               enum RequestType     cmd_type,
+                               HashTable*           keys_hash,
+                               zval*                object,
+                               zval*                return_value) {
+    if (!valkey_glide || !valkey_glide->glide_client || !keys_hash ||
+        zend_hash_num_elements(keys_hash) <= 0) {
         return 0;
     }
 
@@ -2302,48 +2306,35 @@ int execute_del_array(const void* glide_client,
         return 0;
     }
 
-    /* Use core framework with converted array */
     core_command_args_t args = {0};
-    args.glide_client        = glide_client;
-    args.cmd_type            = Del;
+    args.glide_client        = valkey_glide->glide_client;
+    args.cmd_type            = cmd_type;
 
     args.args[0].type                 = CORE_ARG_TYPE_ARRAY;
     args.args[0].data.array_arg.array = &keys_array;
     args.args[0].data.array_arg.count = zend_hash_num_elements(keys_hash);
     args.arg_count                    = 1;
 
-    /* Use direct command execution for legacy function */
-    uintptr_t*     cmd_args          = NULL;
-    unsigned long* cmd_args_len      = NULL;
-    char**         allocated_strings = NULL;
-    int            allocated_count   = 0;
-    int            arg_count         = 0;
-    int            result            = 0;
+    int result =
+        execute_core_command(valkey_glide, &args, NULL, process_core_int_result, return_value);
 
-    arg_count =
-        prepare_core_args(&args, &cmd_args, &cmd_args_len, &allocated_strings, &allocated_count);
-    if (arg_count >= 0) {
-        CommandResult* cmd_result =
-            execute_command(args.glide_client, args.cmd_type, arg_count, cmd_args, cmd_args_len);
-        if (cmd_result) {
-            result = process_core_int_result(cmd_result->response, output_value, return_value);
-            free_command_result(cmd_result);
-        }
-    }
     if (owns_keys) {
         zval_ptr_dtor(&keys_array);
     }
-    free_core_args(cmd_args, cmd_args_len, allocated_strings, allocated_count);
+
+    if (result && valkey_glide->is_in_batch_mode) {
+        /* In batch mode, return $this for method chaining */
+        ZVAL_COPY(return_value, object);
+    }
     return result;
 }
 
 /* Execute a DEL command using the Valkey Glide client */
 int execute_del_command(zval* object, int argc, zval* return_value, zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
-    long                 result_value = 0;
-    zval*                keys         = NULL;
-    int                  keys_count   = 0;
-    int                  result       = 0;
+    zval*                keys       = NULL;
+    int                  keys_count = 0;
+    int                  result     = 0;
 
     if (zend_parse_method_parameters(argc, object, "O*", &object, ce, &keys, &keys_count) ==
         FAILURE) {
@@ -2356,78 +2347,15 @@ int execute_del_command(zval* object, int argc, zval* return_value, zend_class_e
     }
 
     if (keys_count == 1 && Z_TYPE(keys[0]) == IS_ARRAY) {
-        result = execute_del_array(
-            valkey_glide->glide_client, Z_ARRVAL(keys[0]), &result_value, return_value);
+        result =
+            execute_keys_array_command(valkey_glide, Del, Z_ARRVAL(keys[0]), object, return_value);
     } else {
         result =
             execute_multi_key_command(valkey_glide, Del, keys, keys_count, object, return_value);
     }
 
-    if (result) {
-        if (valkey_glide->is_in_batch_mode) {
-            /* In batch mode, return $this for method chaining */
-            ZVAL_COPY(return_value, object);
-            return 1;
-        }
-
-        return 1;
-    }
-
-    return 0;
-}
-
-/* Helper function to execute unlink_command with arrays - MIGRATED TO CORE FRAMEWORK */
-int execute_unlink_array(const void* glide_client,
-                         HashTable*  keys_hash,
-                         long*       output_value,
-                         zval*       return_value) {
-    /* Convert HashTable to zval array for core framework */
-    if (!glide_client || !keys_hash || zend_hash_num_elements(keys_hash) <= 0) {
-        return 0;
-    }
-
-    /* The caller's array may be immutable (an opcache literal) and must not be written to,
-     * refcounted or destroyed */
-    zval keys_array;
-    bool owns_keys = borrow_keys_as_strings(keys_hash, &keys_array);
-    if (EG(exception)) {
-        zval_ptr_dtor(&keys_array);
-        return 0;
-    }
-
-    /* Use core framework with converted array */
-    core_command_args_t args = {0};
-    args.glide_client        = glide_client;
-    args.cmd_type            = Unlink;
-
-    args.args[0].type                 = CORE_ARG_TYPE_ARRAY;
-    args.args[0].data.array_arg.array = &keys_array;
-    args.args[0].data.array_arg.count = zend_hash_num_elements(keys_hash);
-    args.arg_count                    = 1;
-
-    /* Use direct command execution for legacy function */
-    uintptr_t*     cmd_args          = NULL;
-    unsigned long* cmd_args_len      = NULL;
-    char**         allocated_strings = NULL;
-    int            allocated_count   = 0;
-    int            arg_count         = 0;
-    int            result            = 0;
-
-    arg_count =
-        prepare_core_args(&args, &cmd_args, &cmd_args_len, &allocated_strings, &allocated_count);
-    if (arg_count >= 0) {
-        CommandResult* cmd_result =
-            execute_command(args.glide_client, args.cmd_type, arg_count, cmd_args, cmd_args_len);
-        if (cmd_result) {
-            result = process_core_int_result(cmd_result->response, output_value, return_value);
-            free_command_result(cmd_result);
-        }
-    }
-    if (owns_keys) {
-        zval_ptr_dtor(&keys_array);
-    }
-    free_core_args(cmd_args, cmd_args_len, allocated_strings, allocated_count);
-    return result;
+    /* Both paths already return $this in batch mode */
+    return result ? 1 : 0;
 }
 
 /* Execute a STRLEN command using the Valkey Glide client */
@@ -2895,6 +2823,8 @@ int execute_lcs_command(zval* object, int argc, zval* return_value, zend_class_e
         }
         if (cmd_result->response) {
             ret_val = process_lcs_result(cmd_result->response, NULL, return_value);
+        } else {
+            valkey_glide_record_command_error(valkey_glide, cmd_result);
         }
     }
 

@@ -431,6 +431,7 @@ int handle_string_response(CommandResult* result, char** output, size_t* output_
                              result->command_error->command_error_message
                                  ? result->command_error->command_error_message
                                  : "Unknown error");
+        free_command_result(result);
         return -1;
     }
 
