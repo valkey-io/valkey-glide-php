@@ -1620,7 +1620,8 @@ bool valkey_glide_client_blocked(const void* glide_client) {
         return false;
     }
     if (valkey_glide->glide_client != glide_client || call->handle != glide_client) {
-        call->blocked = true;
+        /* An exception already pending is the user's, and stays the call's outcome */
+        call->blocked = !EG(exception);
         return true;
     }
     call->sent = true;
