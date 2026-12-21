@@ -598,8 +598,14 @@ static void update_saved_request(valkey_glide_object*          valkey_glide,
 }
 
 /* Keep the saved connection request in step with updateConnectionPassword(), so a client recreated
- * by OPT_SLAVE_FAILOVER authenticates with the current password. NULL or "" clears it. */
-static void update_saved_request_password(valkey_glide_object* valkey_glide, const char* password) {
+ * by OPT_SLAVE_FAILOVER authenticates with the current password. NULL or "" clears it. Skipped when
+ * the object holds another client than sent_to: the saved request is that client's. */
+static void update_saved_request_password(valkey_glide_object* valkey_glide,
+                                          const void*          sent_to,
+                                          const char*          password) {
+    if (valkey_glide->glide_client != sent_to) {
+        return;
+    }
     saved_request_update_t update = {.password = password ? password : ""};
     update_saved_request(valkey_glide, &update);
 }
@@ -3147,13 +3153,13 @@ void execute_update_connection_password(zval*             object,
      * still leaves the core on the new password. Store it first, so the saved request used to
      * recreate the client follows the core even when AUTH then fails. */
     if (immediate_auth) {
-        CommandResult* stored =
-            update_connection_password(valkey_glide->glide_client, 0, password, false);
+        const void*    sent_to = valkey_glide->glide_client;
+        CommandResult* stored  = update_connection_password(sent_to, 0, password, false);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
         if (stored && !stored->command_error && stored->response &&
             stored->response->response_type == Ok) {
-            update_saved_request_password(valkey_glide, password);
+            update_saved_request_password(valkey_glide, sent_to, password);
         }
         if (stored)
             free_command_result(stored);
@@ -3169,8 +3175,9 @@ void execute_update_connection_password(zval*             object,
     }
 
     /* Call FFI function */
+    const void*    sent_to = valkey_glide->glide_client;
     CommandResult* result =
-        update_connection_password(valkey_glide->glide_client,
+        update_connection_password(sent_to,
                                    0, /* request_id - using 0 for synchronous call */
                                    password,
                                    immediate_auth);
@@ -3181,7 +3188,7 @@ void execute_update_connection_password(zval*             object,
     if (EG(exception)) {
         if (result && !result->command_error && result->response &&
             result->response->response_type == Ok) {
-            update_saved_request_password(valkey_glide, password);
+            update_saved_request_password(valkey_glide, sent_to, password);
         }
         if (result) {
             free_command_result(result);
@@ -3218,7 +3225,7 @@ void execute_update_connection_password(zval*             object,
 
     /* Process response */
     if (result->response->response_type == Ok) {
-        update_saved_request_password(valkey_glide, password);
+        update_saved_request_password(valkey_glide, sent_to, password);
         ZVAL_STRING(return_value, "OK");
     } else if (result->response->response_type == Error) {
         VALKEY_LOG_ERROR_FMT(
