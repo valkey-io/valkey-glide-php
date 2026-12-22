@@ -52,24 +52,34 @@ src/%.pb-c.h: ensure-submodules
 	@echo "PECL build: Protobuf header $@ depends on submodules being ready"
 endif
 
-# Arginfo header dependencies. build/gen_stub.php downloads PHP-Parser on first use, and a second
-# process started meanwhile finds the half-extracted directory, so the first header is made before the rest.
-cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php
+# Arginfo header dependencies. build/gen_stub.php downloads PHP-Parser on first use, and a process
+# started meanwhile finds the half-extracted directory. arginfo-parser installs it once, before any
+# generator starts, even when the first header is up to date.
+.PHONY: arginfo-parser
+arginfo-parser:
+	@ls -d $(top_srcdir)/build/PHP-Parser-* >/dev/null 2>&1 || php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php
+
+cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php cluster_scan_cursor.stub.php
 
-valkey_glide_arginfo.h: valkey_glide.stub.php | cluster_scan_cursor_arginfo.h
+
+valkey_glide_arginfo.h: valkey_glide.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide.stub.php
 
-valkey_glide_cluster_arginfo.h: valkey_glide_cluster.stub.php | cluster_scan_cursor_arginfo.h
+
+valkey_glide_cluster_arginfo.h: valkey_glide_cluster.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_cluster.stub.php
 
-valkey_glide_monitor_arginfo.h: valkey_glide_monitor.stub.php | cluster_scan_cursor_arginfo.h
+
+valkey_glide_monitor_arginfo.h: valkey_glide_monitor.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_monitor.stub.php
 
-logger_arginfo.h: logger.stub.php | cluster_scan_cursor_arginfo.h
+
+logger_arginfo.h: logger.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php logger.stub.php
 
-src/client_constructor_mock_arginfo.h: src/client_constructor_mock.stub.php | cluster_scan_cursor_arginfo.h
+
+src/client_constructor_mock_arginfo.h: src/client_constructor_mock.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php src/client_constructor_mock.stub.php
 
 GLIDE_NAME = GlidePHP

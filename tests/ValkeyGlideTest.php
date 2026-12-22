@@ -945,7 +945,8 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertBetween($ttl, max(0, (int) floor($seconds + 0.5 - $elapsed)), $seconds);
     }
 
-    /* pttl() of a key expiring at the absolute time $pxat (ms) lies between the clock reads taken around the call */
+    /* pttl() of a key expiring at the absolute time $pxat (ms) lies between the clock reads taken around the call.
+     * The 1000 ms slack allows for a server whose clock differs slightly from this one. */
     protected function assertPttlForPxat(string $key, int $pxat): void
     {
         $before = (int) floor(microtime(true) * 1000);
@@ -954,9 +955,13 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         if (!$this->assertIsInt($pttl)) {
             return;
         }
-        $this->assertBetween($pttl, $pxat - $after, $pxat - $before);
+        /* -1 means no expiry, -2 no key: only valid once the expiry has passed */
+        if ($pttl < 0) {
+            $this->assertTrue($pttl === -2 && $after - 1000 >= $pxat, "pttl() returned $pttl before the expiry");
+            return;
+        }
+        $this->assertBetween($pttl, $pxat - $after - 1000, $pxat - $before + 1000);
     }
-
     /* SET options passed by reference are applied like the same options passed by value */
     public function testSetReferencedOptions()
     {
