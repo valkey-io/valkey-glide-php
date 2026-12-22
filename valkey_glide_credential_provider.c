@@ -7,15 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
-#include <time.h>
-#include <unistd.h>
 
+#include "ext/standard/html.h"
 #include "zend_exceptions.h"
 
 zend_class_entry* get_valkey_glide_exception_ce(void);
-
-/* The core's default IAM token refresh interval */
-#define DEFAULT_REFRESH_INTERVAL_MS (300 * 1000)
 
 #define EXPIRED_ERROR                                                                       \
     "credentialProvider result: the credentials have already expired (expiresAt is a Unix " \
@@ -144,12 +140,6 @@ static void registry_remove(uintptr_t id) {
     entry_free(old);
 }
 
-static int64_t monotonic_ms(void) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (int64_t) now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 uint8_t valkey_glide_credential_callback(uintptr_t  client_id,
                                          uint8_t*   access_key_id_buf,
                                          uintptr_t  access_key_id_buf_len,
@@ -200,13 +190,8 @@ struct valkey_glide_credential_provider {
     bool      free_pending; /* freed while the callable ran: free when it returns */
     bool      listed;       /* in this thread's provider list */
     bool      owned;        /* held by a client, which frees it; else request shutdown does */
-    int64_t   interval_ms;
-    int64_t   last_attempt_ms; /* monotonic */
-    int64_t   last_success_ms; /* monotonic */
-    int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
     /* A parsed result not yet installed, freed at request shutdown after a bailout */
     struct credential_entry*                 candidate;
-    pid_t                                    pid;
     struct valkey_glide_credential_provider* next;
 };
 
@@ -251,46 +236,6 @@ static char* copy_field(zval* value) {
     return copy;
 }
 
-/* Decode the UTF-8 sequence at the start of s. Returns its length, or 0 if it is not valid
- * UTF-8 (truncated, overlong, a surrogate or above U+10FFFF), as Rust's str::from_utf8 */
-static size_t utf8_decode(const unsigned char* s, size_t len, uint32_t* code_point) {
-    if (s[0] < 0x80) {
-        *code_point = s[0];
-        return 1;
-    }
-    size_t   size;
-    uint32_t min;
-    if ((s[0] & 0xE0) == 0xC0) {
-        size        = 2;
-        min         = 0x80;
-        *code_point = s[0] & 0x1F;
-    } else if ((s[0] & 0xF0) == 0xE0) {
-        size        = 3;
-        min         = 0x800;
-        *code_point = s[0] & 0x0F;
-    } else if ((s[0] & 0xF8) == 0xF0) {
-        size        = 4;
-        min         = 0x10000;
-        *code_point = s[0] & 0x07;
-    } else {
-        return 0;
-    }
-    if (len < size) {
-        return 0;
-    }
-    for (size_t index = 1; index < size; index++) {
-        if ((s[index] & 0xC0) != 0x80) {
-            return 0;
-        }
-        *code_point = (*code_point << 6) | (s[index] & 0x3F);
-    }
-    if (*code_point < min || *code_point > 0x10FFFF ||
-        (*code_point >= 0xD800 && *code_point <= 0xDFFF)) {
-        return 0;
-    }
-    return size;
-}
-
 /* Unicode White_Space, which the core's str::trim() removes */
 static bool is_unicode_space(uint32_t code_point) {
     return (code_point >= 0x09 && code_point <= 0x0D) || code_point == 0x20 || code_point == 0x85 ||
@@ -307,14 +252,15 @@ static field_check_t check_field(zval* value) {
     const unsigned char* bytes = (const unsigned char*) Z_STRVAL_P(value);
     size_t               len   = Z_STRLEN_P(value);
     bool                 blank = true;
-    for (size_t index = 0; index < len;) {
-        uint32_t code_point;
-        size_t   size = utf8_decode(bytes + index, len - index, &code_point);
-        if (!size) {
+    /* php_next_utf8_char() rejects what Rust's str::from_utf8 does: truncated and overlong
+     * sequences, surrogates and code points above U+10FFFF */
+    for (size_t cursor = 0; cursor < len;) {
+        zend_result  status;
+        unsigned int code_point = php_next_utf8_char(bytes, len, &cursor, &status);
+        if (status == FAILURE) {
             return FIELD_NOT_UTF8;
         }
         blank = blank && is_unicode_space(code_point);
-        index += size;
     }
     return blank ? FIELD_BLANK : FIELD_OK;
 }
@@ -445,7 +391,6 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         return false;
     }
 
-    provider->last_attempt_ms = monotonic_ms();
     /* Both stay set until the last step that can run PHP code (destroying the result, the
      * exception or the callable), so a close there is deferred and the provider and the handle
      * of a pending command stay valid */
@@ -475,13 +420,8 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     bool installed = false;
     if (!error && !provider->free_pending) {
         /* A destructor can also take long enough for the credentials to expire */
-        int64_t expires_at_ms = entry->expires_at_ms;
         if (registry_store(entry)) {
-            provider->expires_at_ms = expires_at_ms;
-            /* From now, not from the start of the call: a slow provider would otherwise be
-             * due again as soon as it returns */
-            provider->last_success_ms = monotonic_ms();
-            installed                 = true;
+            installed = true;
         } else {
             entry_free(entry);
             error = EXPIRED_ERROR;
@@ -504,8 +444,7 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     return installed;
 }
 
-valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
-    zval* callable, int refresh_interval_seconds) {
+valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval* callable) {
     if (!zend_is_callable(callable, 0, NULL)) {
         zend_throw_exception(
             get_valkey_glide_exception_ce(), "iamConfig credentialProvider must be callable", 0);
@@ -514,9 +453,6 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
 
     valkey_glide_credential_provider_t* provider = pecalloc(1, sizeof(*provider), 1);
     provider->id                                 = atomic_fetch_add(&next_provider_id, 1);
-    provider->interval_ms = refresh_interval_seconds > 0 ? (int64_t) refresh_interval_seconds * 1000
-                                                         : DEFAULT_REFRESH_INTERVAL_MS;
-    provider->pid         = getpid();
     ZVAL_COPY(&provider->callable, callable);
     provider->has_callable = true;
     provider->next         = thread_providers;
