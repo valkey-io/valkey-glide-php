@@ -1836,6 +1836,14 @@ PHP_METHOD(ValkeyGlideCluster, _masters) {
         RETURN_FALSE;
     }
 
+    /* As execute_core_command() does for other commands */
+    if (is_client_in_subscribe_mode((uintptr_t) valkey_glide->glide_client)) {
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             "Client is in subscribe mode. Only unsubscribe commands are allowed.",
+                             0);
+        RETURN_THROWS();
+    }
+
     /* TIME has no response policy, so the core returns one reply per primary keyed by address */
     zval route;
     ZVAL_STRINGL(&route, "allPrimaries", sizeof("allPrimaries") - 1);

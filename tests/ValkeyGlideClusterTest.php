@@ -382,6 +382,13 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
             $this->assertEquals($error, $this->valkey_glide->getLastError());
         }
 
+        // The host would be cut at a NUL byte
+        foreach ([["$host\0.invalid", $port], ['type' => 'routeByAddress', 'host' => "$host\0", 'port' => $port]] as $bad) {
+            $this->valkey_glide->clearLastError();
+            $this->assertFalse(@$this->valkey_glide->dbSize($bad));
+            $this->assertEquals('Invalid route: host must not contain a NUL byte', $this->valkey_glide->getLastError());
+        }
+
         // An array that is no route form at all is reported too
         $this->valkey_glide->clearLastError();
         $this->assertFalse(@$this->valkey_glide->dbSize([$host]));
