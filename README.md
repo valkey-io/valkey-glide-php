@@ -383,9 +383,10 @@ $client->connect(
 );
 ```
 
-The provider is called once on connect, and the client signs its IAM tokens with the
-credentials it returns. A client with a credential provider is never persistent, cannot use
-`address_resolver` and cannot be used with `ValkeyGlideMonitor`.
+The provider is called on connect and by `refreshIamToken()`, and the client signs its IAM
+tokens with the last credentials it returned. When those credentials have an `expiresAt`, call
+`refreshIamToken()` to replace them before it passes. A client with a credential provider is
+never persistent, cannot use `address_resolver` and cannot be used with `ValkeyGlideMonitor`.
 
 ### With TLS
 

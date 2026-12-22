@@ -549,9 +549,11 @@ class ValkeyGlide
      *                                The optional credentialProvider is a callable returning
      *                                ['accessKeyId' => string, 'secretAccessKey' => string,
      *                                'sessionToken' => ?string, 'expiresAt' => ?int (Unix epoch ms)]
-     *                                instead of the default AWS credential chain. It is called once on
-     *                                connect. A client with a credential provider is never persistent
-     *                                and cannot use address_resolver.
+     *                                instead of the default AWS credential chain. It is called on connect
+     *                                and by refreshIamToken(); new IAM tokens are signed with the last
+     *                                credentials it returned, so call refreshIamToken() to replace
+     *                                credentials before their expiresAt. A client with a credential
+     *                                provider is never persistent and cannot use address_resolver.
      * @param int|null $read_from Read strategy: READ_FROM_PRIMARY, READ_FROM_PREFER_REPLICA, etc. (default: READ_FROM_PRIMARY)
      * @param int|null $request_timeout Request timeout in milliseconds
      * @param array|null $reconnect_strategy Reconnection configuration
@@ -1093,6 +1095,8 @@ class ValkeyGlide
      *
      * This method triggers an immediate refresh of the IAM authentication token.
      * It is only available when the client was created with IAM authentication enabled.
+     * With a custom credential provider, the provider is called first and the new
+     * token is signed with the credentials it returns; a provider failure throws.
      *
      * @return string Returns "OK" on success
      * @throws Exception if IAM authentication is not enabled or the operation fails

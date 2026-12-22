@@ -3281,6 +3281,20 @@ void execute_refresh_iam_token(zval* object, zval* return_value, zend_class_entr
         return;
     }
 
+    /* A custom credential provider is called first, so the new token is signed
+     * with the credentials it returns now */
+    if (valkey_glide->credential_provider) {
+        bool fetched = valkey_glide_credential_provider_fetch(valkey_glide->credential_provider);
+        if (!fetched || !valkey_glide->glide_client) {
+            /* The callable failed, or closed the client */
+            valkey_glide_run_deferred_closes();
+            if (!EG(exception)) {
+                zend_throw_exception(get_valkey_glide_exception_ce(), "Client is closed", 0);
+            }
+            return;
+        }
+    }
+
     /* Call FFI function */
     CommandResult* result = refresh_iam_token(valkey_glide->glide_client,
                                               0); /* request_id - using 0 for synchronous call */

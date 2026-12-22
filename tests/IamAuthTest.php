@@ -440,6 +440,46 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $client->close();
     }
 
+    public function testRefreshIamTokenCallsCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        });
+
+        $client->refreshIamToken();
+        $this->assertEquals(2, $calls);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testRefreshIamTokenCredentialProviderFailureThrows()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls > 1) {
+                throw new RuntimeException('vault unavailable');
+            }
+            return self::PROVIDER_CREDENTIALS;
+        });
+
+        try {
+            $client->refreshIamToken();
+            $this->fail('Expected refreshIamToken() to throw');
+        } catch (ValkeyGlideException $exception) {
+            $this->assertStringContains('credentialProvider threw an exception', $exception->getMessage());
+            $this->assertTrue($exception->getPrevious() instanceof RuntimeException);
+        }
+        // The client keeps working with the token it has
+        $this->assertConnected($client);
+        $client->close();
+    }
+
     public function testCredentialProviderReferencingItsClientIsCollected()
     {
         $this->skipIfTlsDisabled();
