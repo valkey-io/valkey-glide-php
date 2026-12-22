@@ -742,6 +742,10 @@ int execute_unlink_command(zval* object, int argc, zval* return_value, zend_clas
                                strcmp(#class_name, "ValkeyGlideCluster") == 0 \
                                    ? get_valkey_glide_cluster_ce()            \
                                    : get_valkey_glide_ce());                  \
+        /* No operation returns null on success: null means it failed */      \
+        if (Z_TYPE_P(return_value) == IS_NULL) {                              \
+            RETURN_FALSE;                                                     \
+        }                                                                     \
     }
 
 #define EVAL_METHOD_IMPL(class_name)                                          \
