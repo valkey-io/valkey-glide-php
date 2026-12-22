@@ -348,9 +348,8 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertTrue($this->valkey_glide->ping([&$refHost, &$refPort]));
         $this->assertTrue($this->valkey_glide->ping(['type' => 'routeByAddress', 'host' => &$refHost, 'port' => &$refPort]));
 
-        // An unknown node fails, and a pair needs an int port, as in PHPRedis
+        // An unknown node fails
         $this->assertFalse(@$this->valkey_glide->dbSize(['127.0.0.1', 1]));
-        $this->assertFalse(@$this->valkey_glide->dbSize([$masters[0][0], (string) $masters[0][1]]));
 
         // OPT_PREFIX does not change the addresses, and a batch does not queue the request
         $this->valkey_glide->setOption(ValkeyGlide::OPT_PREFIX, 'masters:');
@@ -368,6 +367,29 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = $this->newInstance();
         $client->close();
         $this->assertFalse(@$client->_masters());
+    }
+
+    /* A [host, port] route needs an int port in 1..65535, and a refused one sets getLastError() */
+    public function testNodeRoutePairPort()
+    {
+        [$host, $port] = $this->valkey_glide->_masters()[0];
+        $error = 'Invalid route: port must be an integer between 1 and 65535';
+
+        // 4294967296 + $port is $port when cut to 32 bits
+        foreach ([4294967296 + $port, 65536, 0, -1, PHP_INT_MIN, (string) $port, (float) $port, null] as $bad) {
+            $this->valkey_glide->clearLastError();
+            $this->assertFalse(@$this->valkey_glide->dbSize([$host, $bad]));
+            $this->assertEquals($error, $this->valkey_glide->getLastError());
+        }
+
+        // An array that is no route form at all is reported too
+        $this->valkey_glide->clearLastError();
+        $this->assertFalse(@$this->valkey_glide->dbSize([$host]));
+        $this->assertEquals('Invalid route', $this->valkey_glide->getLastError());
+
+        $this->valkey_glide->clearLastError();
+        $this->assertIsInt($this->valkey_glide->dbSize([$host, $port]));
+        $this->assertNull($this->valkey_glide->getLastError());
     }
 
     /**
