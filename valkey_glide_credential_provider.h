@@ -35,8 +35,10 @@ typedef struct valkey_glide_credential_provider valkey_glide_credential_provider
 /*
  * Call the callable, validate its result and register the snapshot.
  * Returns NULL with a ValkeyGlideException pending on failure.
+ * refresh_interval_seconds is the iamConfig value; 0 means the core's default.
  */
-valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval* callable);
+valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
+    zval* callable, int refresh_interval_seconds);
 
 /* The client_id to pass to create_client_with_credential_provider() */
 uintptr_t valkey_glide_credential_provider_id(const valkey_glide_credential_provider_t* provider);

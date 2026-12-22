@@ -7,8 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "common.h"
+#include "ext/standard/html.h"
 #include "logger.h"
 #include "valkey_glide_prefix.h"
 #include "zend_exceptions.h"
@@ -148,6 +151,12 @@ static void registry_remove(uintptr_t id) {
     entry_free(old);
 }
 
+static int64_t monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t) now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
 uint8_t valkey_glide_credential_callback(uintptr_t  client_id,
                                          uint8_t*   access_key_id_buf,
                                          uintptr_t  access_key_id_buf_len,
@@ -198,10 +207,13 @@ struct valkey_glide_credential_provider {
     bool      free_pending; /* freed while the callable ran: free when it returns */
     bool      listed;       /* in this thread's provider list */
     bool      owned;        /* held by a client, which frees it; else request shutdown does */
-    bool      has_fcc;      /* fcc holds the callable as resolved where the client connected */
-    /* A parsed result not yet installed, freed by fetch() after a bailout */
+    int64_t   interval_ms;
+    int64_t   last_attempt_ms; /* monotonic */
+    int64_t   last_success_ms; /* monotonic */
+    int64_t   expires_at_ms;   /* of the current snapshot, Unix epoch ms, 0 if none */
+    /* A parsed result not yet installed, freed at request shutdown after a bailout */
     struct credential_entry*                 candidate;
-    zend_fcall_info_cache                    fcc;
+    pid_t                                    pid;
     struct valkey_glide_credential_provider* next;
 };
 
@@ -457,6 +469,7 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         return false;
     }
 
+    provider->last_attempt_ms = monotonic_ms();
     /* Both stay set until the last step that can run PHP code (destroying the result, the
      * exception or the callable), so a close there is deferred and the provider and the handle
      * of a pending command stay valid */
@@ -494,8 +507,13 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     bool installed = false;
     if (!error && !provider->free_pending) {
         /* A destructor can also take long enough for the credentials to expire */
+        int64_t expires_at_ms = entry->expires_at_ms;
         if (registry_store(entry)) {
-            installed = true;
+            provider->expires_at_ms = expires_at_ms;
+            /* From now, not from the start of the call: a slow provider would otherwise be
+             * due again as soon as it returns */
+            provider->last_success_ms = monotonic_ms();
+            installed                 = true;
         } else {
             entry_free(entry);
             error = EXPIRED_ERROR;
@@ -543,17 +561,9 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
     return installed;
 }
 
-valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval* callable) {
-    /* Resolved here, in the scope of the code that connects, so a private method or a
-     * "self::" callable still works when a later renewal runs from another scope */
-    zend_fcall_info_cache fcc;
-    char*                 error = NULL;
-    memset(&fcc, 0, sizeof(fcc));
-    bool is_callable = zend_is_callable_ex(callable, NULL, 0, NULL, &fcc, &error);
-    if (error) {
-        efree(error);
-    }
-    if (!is_callable) {
+valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(
+    zval* callable, int refresh_interval_seconds) {
+    if (!zend_is_callable(callable, 0, NULL)) {
         zend_throw_exception(
             get_valkey_glide_exception_ce(), "iamConfig credentialProvider must be callable", 0);
         return NULL;
@@ -561,6 +571,9 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval
 
     valkey_glide_credential_provider_t* provider = pecalloc(1, sizeof(*provider), 1);
     provider->id                                 = atomic_fetch_add(&next_provider_id, 1);
+    provider->interval_ms = refresh_interval_seconds > 0 ? (int64_t) refresh_interval_seconds * 1000
+                                                         : DEFAULT_REFRESH_INTERVAL_MS;
+    provider->pid         = getpid();
     ZVAL_COPY(&provider->callable, callable);
     provider->has_callable = true;
     /* A trampoline (__call(), __callStatic()) is freed after one call: resolve it each time */

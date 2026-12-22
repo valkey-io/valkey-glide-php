@@ -431,7 +431,8 @@ static const ConnectionResponse* create_base_glide_client(
     if (config->credentials && config->credentials->iam_config &&
         config->credentials->iam_config->credential_provider) {
         provider = valkey_glide_credential_provider_create(
-            config->credentials->iam_config->credential_provider);
+            config->credentials->iam_config->credential_provider,
+            config->credentials->iam_config->refresh_interval_seconds);
         if (!provider) {
             /* The callable may have closed clients before it failed */
             valkey_glide_run_deferred_closes();
