@@ -1737,8 +1737,12 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
 
     if (conn_resp->connection_error_message) {
         VALKEY_LOG_ERROR("valkey_glide_create_connection", conn_resp->connection_error_message);
-        zend_throw_exception(
-            get_valkey_glide_exception_ce(), conn_resp->connection_error_message, 0);
+        /* A close() during connect (by the credential provider) decides the outcome */
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             valkey_glide->closed_while_connecting
+                                 ? VALKEY_GLIDE_CLOSED_WHILE_CONNECTING
+                                 : conn_resp->connection_error_message,
+                             0);
         valkey_glide_resolver_release(resolver_cb);
         free_connection_response((ConnectionResponse*) conn_resp);
         valkey_glide_cleanup_client_config(&client_config);

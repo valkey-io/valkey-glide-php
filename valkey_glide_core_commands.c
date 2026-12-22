@@ -1794,7 +1794,7 @@ bool valkey_glide_connect_cancelled(valkey_glide_object*                valkey_g
     valkey_glide_resolver_release(resolver_cb);
     valkey_glide_credential_provider_free(provider);
     free_connection_response((ConnectionResponse*) conn_resp);
-    zend_throw_exception(get_valkey_glide_exception_ce(), "Client was closed while connecting", 0);
+    zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_CLOSED_WHILE_CONNECTING, 0);
     return true;
 }
 

@@ -624,6 +624,32 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertThrowsMatch(null, fn () => $client->__construct(...$args), '/closed while connecting/');
         $this->assertFalse($client->ping('allPrimaries'));
     }
+    public function testCredentialProviderClosedDuringFailedConnect()
+    {
+        $client = new ValkeyGlide();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        });
+        // Nothing listens there, so the connection attempt fails after the provider returns
+        $args['addresses'] = [['host' => '127.0.0.1', 'port' => 1]];
+        $args['advanced_config']['connection_timeout'] = 500;
+        $this->assertThrowsMatch(null, fn () => $client->connect(...$args), '/closed while connecting/');
+        $this->assertFalse($client->ping());
+    }
+
+    public function testClusterCredentialProviderClosedDuringFailedConnect()
+    {
+        $client = (new ReflectionClass(ValkeyGlideCluster::class))->newInstanceWithoutConstructor();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        }, cluster: true);
+        $args['addresses'] = [['host' => '127.0.0.1', 'port' => 1]];
+        $args['advanced_config']['connection_timeout'] = 500;
+        $this->assertThrowsMatch(null, fn () => $client->__construct(...$args), '/closed while connecting/');
+    }
+
     public function testClusterCredentialProviderCannotReconnectWhileClosing()
     {
         $this->skipIfTlsDisabled();

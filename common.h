@@ -562,6 +562,8 @@ void valkey_glide_set_last_error(valkey_glide_object* valkey_glide, const char* 
 /* Throw and return true if connect() must not run on this object now: it is still connecting or
  * closing. class_name starts the message */
 bool valkey_glide_connect_busy(valkey_glide_object* valkey_glide, const char* class_name);
+/* The error connect() and the cluster constructor throw after close() ran during them */
+#define VALKEY_GLIDE_CLOSED_WHILE_CONNECTING "Client was closed while connecting"
 /* If close() ran during connect (inside the connection's credential provider), drop the new
  * client, throw and return true. Frees conn_resp, the resolver and the provider then */
 bool valkey_glide_connect_cancelled(valkey_glide_object*                valkey_glide,
