@@ -17,7 +17,8 @@ runs:
         # Same steps as https://packages.sury.org/php/README.txt
         "$GITHUB_WORKSPACE/.github/scripts/apt-get-update.sh"
         sudo apt-get install -y lsb-release ca-certificates curl
-        curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
+        # Retry every error, including DNS failures (curl exit 6)
+        curl -sSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
         sudo dpkg -i /tmp/debsuryorg-archive-keyring.deb
         # deb822 with the URIs and Suites lines setup-php matches on, so a setup-php step that runs
         # after this one finds the entry and reuses it instead of adding its own

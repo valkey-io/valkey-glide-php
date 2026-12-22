@@ -275,15 +275,17 @@ runs:
         # The step runs with -e and pipefail; keep going on failure so the diagnostics below run
         set +e
         if [ "$RUNNER_OS" = "macOS" ]; then
-          # setup-php leaves PEAR's temp directory unwritable for the runner user, so give pecl its own
+          # setup-php leaves PEAR's temp directory unwritable for the runner user, so give pecl its own.
+          # Keep the settings in a private config file: some runners cannot write ~/.pearrc.
           PEAR_DIR="$RUNNER_TEMP/pear"
+          PEAR_CONFIG="$PEAR_DIR/user.conf"
           for dir in temp download cache; do
             mkdir -p "$PEAR_DIR/$dir"
             # pear, not pecl: pecl applies config-set to its channel, which rejects these settings
-            pear config-set "${dir}_dir" "$PEAR_DIR/$dir"
+            pear -c "$PEAR_CONFIG" config-set "${dir}_dir" "$PEAR_DIR/$dir"
           done
           # setup-php's PHP on macOS is owned by the runner user, and root has no Rust toolchain
-          pecl install -f "$PACKAGE_FILE" 2>&1 | tee pecl_install.log
+          pecl -c "$PEAR_CONFIG" install -f "$PACKAGE_FILE" 2>&1 | tee pecl_install.log
         else
           sudo env "MAKEFLAGS=-j$(getconf _NPROCESSORS_ONLN)" "CARGO_BUILD_JOBS=$(getconf _NPROCESSORS_ONLN)" pecl install -f "$PACKAGE_FILE" 2>&1 | tee pecl_install.log
         fi

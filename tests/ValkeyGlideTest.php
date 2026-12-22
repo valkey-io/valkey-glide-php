@@ -945,6 +945,18 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertBetween($ttl, max(0, (int) floor($seconds + 0.5 - $elapsed)), $seconds);
     }
 
+    /* pttl() of a key expiring at the absolute time $pxat (ms) lies between the clock reads taken around the call */
+    protected function assertPttlForPxat(string $key, int $pxat): void
+    {
+        $before = (int) floor(microtime(true) * 1000);
+        $pttl   = $this->valkey_glide->pttl($key);
+        $after  = (int) ceil(microtime(true) * 1000);
+        if (!$this->assertIsInt($pttl)) {
+            return;
+        }
+        $this->assertBetween($pttl, $pxat - $after, $pxat - $before);
+    }
+
     /* SET options passed by reference are applied like the same options passed by value */
     public function testSetReferencedOptions()
     {
@@ -1630,8 +1642,9 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals('value', $this->valkey_glide->getEx('key', ['EXAT' => time() + 200]));
         $this->assertBetween($this->valkey_glide->ttl('key'), 195, 200);
 
-        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['PXAT' => (time() * 1000) + 25000]));
-        $this->assertBetween($this->valkey_glide->pttl('key'), 24000, 25000);
+        $pxat = (int) (microtime(true) * 1000) + 25000;
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['PXAT' => $pxat]));
+        $this->assertPttlForPxat('key', $pxat);
 
         $this->assertEquals('value', $this->valkey_glide->getEx('key', ['PERSIST' => true]));
         $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
@@ -1661,8 +1674,9 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertEquals('value', $this->valkey_glide->getEx('key', ['exAt' => time() + 200]));
         $this->assertBetween($this->valkey_glide->ttl('key'), 195, 200);
 
-        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['pxat' => (int) (microtime(true) * 1000) + 25000]));
-        $this->assertBetween($this->valkey_glide->pttl('key'), 24000, 25000);
+        $pxat = (int) (microtime(true) * 1000) + 25000;
+        $this->assertEquals('value', $this->valkey_glide->getEx('key', ['pxat' => $pxat]));
+        $this->assertPttlForPxat('key', $pxat);
 
         $this->assertEquals('value', $this->valkey_glide->getEx('key', ['persist' => true]));
         $this->assertEquals(-1, $this->valkey_glide->ttl('key'));
