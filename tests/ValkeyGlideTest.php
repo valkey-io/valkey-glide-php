@@ -12656,7 +12656,48 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         $this->assertEquals('replacelib', $this->valkey_glide->function('load', $replaceLibCode('v3'), true));
         $this->assertEquals('v3', $this->valkey_glide->fcall('replace_fn', ['{fn}key']));
 
+        /* The PHPRedis form puts REPLACE, in any case, before the code (#525) */
+        $this->assertEquals('replacelib', $this->valkey_glide->function('load', 'REPLACE', $replaceLibCode('v4')));
+        $this->assertEquals('v4', $this->valkey_glide->fcall('replace_fn', ['{fn}key']));
+        $this->assertEquals('replacelib', $this->valkey_glide->function('LOAD', 'replace', $replaceLibCode('v5')));
+        $this->assertEquals('v5', $this->valkey_glide->fcall('replace_fn', ['{fn}key']));
+
+        /* Without REPLACE an existing library is still not overwritten, and REPLACE needs code */
+        $this->assertFalse(@$this->valkey_glide->function('load', $replaceLibCode('v6')));
+        $warnings = [];
+        set_error_handler(function (int $errno, string $errstr) use (&$warnings) {
+            $warnings[] = $errstr;
+            return true;
+        }, E_WARNING);
+        try {
+            $this->assertFalse($this->valkey_glide->function('load', 'REPLACE'));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertCount(1, $warnings);
+        $this->assertStringContains('argument required', $warnings[0] ?? '');
+        $this->assertEquals('v5', $this->valkey_glide->fcall('replace_fn', ['{fn}key']));
+
+        $this->valkey_glide->multi();
+        $this->valkey_glide->function('load', 'Replace', $replaceLibCode('v7'));
+        $this->valkey_glide->fcall('replace_fn', ['{fn}key']);
+        $this->assertEquals(['replacelib', 'v7'], $this->valkey_glide->exec());
+
         $this->assertTrue($this->valkey_glide->functionDelete('replacelib'));
+        $this->assertEquals('replacelib', $this->valkey_glide->function('load', $replaceLibCode('v8')));
+        $this->assertEquals('v8', $this->valkey_glide->fcall('replace_fn', ['{fn}key']));
+        $this->assertTrue($this->valkey_glide->functionDelete('replacelib'));
+
+        /* A failed function() call returns false, as in PHPRedis, not null */
+        $this->assertFalse(@$this->valkey_glide->function('load'));
+        $this->assertFalse(@$this->valkey_glide->function('load', 'REPLACE', 123));
+        $this->assertFalse(@$this->valkey_glide->function('load', 123));
+        $this->assertFalse(@$this->valkey_glide->function('delete'));
+        $this->assertFalse(@$this->valkey_glide->function('restore'));
+        $this->assertFalse(@$this->valkey_glide->function('nosuchop'));
+        $this->valkey_glide->clearLastError();
+        $this->assertFalse(@$this->valkey_glide->function('delete', 'replacelib'));
+        $this->assertStringContains('Library not found', (string) $this->valkey_glide->getLastError());
     }
 
     public function testFunctionLoadInMulti()

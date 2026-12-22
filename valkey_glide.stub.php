@@ -1608,6 +1608,9 @@ class ValkeyGlide
      *
      * @param string $operation         The subcommand you intend to execute.  Valid options are as follows
      *                                  'LOAD'      - Create a new library with the given library name and code.
+     *                                                Replace an existing library with
+     *                                                function('load', 'REPLACE', $code), as in PHPRedis
+     *                                                (REPLACE in any case), or function('load', $code, true).
      *                                  'DELETE'    - Delete the given library.
      *                                  'LIST'      - Return general information on all the libraries
      *                                  'STATS'     - Return information about the current function running

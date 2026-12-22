@@ -584,7 +584,8 @@ static int process_fcall_command_reposonse(CommandResponse* response,
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, false);
 }
 
-/* Execute a FUNCTION command using the Valkey Glide client */
+/* Execute a FUNCTION command using the Valkey Glide client. function() returns whatever is in
+ * return_value, so every failure path sets false, as PHPRedis returns */
 int execute_function_command(zval* object, int argc, zval* return_value, zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
     char*                operation     = NULL;
@@ -606,6 +607,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
     if (valkey_glide->glide_client) {
         /* Check if operation is valid */
         if (!operation || operation_len == 0) {
+            ZVAL_FALSE(return_value);
             return 0;
         }
 
@@ -623,6 +625,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
             if (args_count > 0) {
                 /* Library name provided */
                 if (Z_TYPE(z_args[0]) != IS_STRING) {
+                    ZVAL_FALSE(return_value);
                     return 0;
                 }
                 return execute_function_list_command_with_args(
@@ -633,19 +636,35 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
             }
         } else if (strcasecmp(operation, "LOAD") == 0) {
             if (args_count < 1) {
+                ZVAL_FALSE(return_value);
                 return 0;
+            }
+
+            /* PHPRedis form: function('load', 'REPLACE', $code), REPLACE in any case. Library
+             * code starts with a #! line, so it is never the bare word REPLACE */
+            zend_bool replace  = 0;
+            int       code_idx = 0;
+            if (Z_TYPE(z_args[0]) == IS_STRING &&
+                zend_string_equals_literal_ci(Z_STR(z_args[0]), "REPLACE")) {
+                if (args_count < 2) {
+                    php_error_docref(NULL, E_WARNING, "argument required");
+                    ZVAL_FALSE(return_value);
+                    return 0;
+                }
+                replace  = 1;
+                code_idx = 1;
             }
 
             /* Extract library code - must be string */
-            if (Z_TYPE(z_args[0]) != IS_STRING) {
+            if (Z_TYPE(z_args[code_idx]) != IS_STRING) {
+                ZVAL_FALSE(return_value);
                 return 0;
             }
-            char*  library_code     = Z_STRVAL(z_args[0]);
-            size_t library_code_len = Z_STRLEN(z_args[0]);
+            char*  library_code     = Z_STRVAL(z_args[code_idx]);
+            size_t library_code_len = Z_STRLEN(z_args[code_idx]);
 
-            /* Extract optional replace flag */
-            zend_bool replace = 0;
-            if (args_count > 1) {
+            /* Extract optional replace flag: function('load', $code, true) */
+            if (code_idx == 0 && args_count > 1) {
                 /* Simple boolean conversion */
                 if (Z_TYPE(z_args[1]) == IS_TRUE) {
                     replace = 1;
@@ -663,11 +682,13 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
         } else if (strcasecmp(operation, "DELETE") == 0) {
             /* DELETE expects: library_name */
             if (args_count < 1) {
+                ZVAL_FALSE(return_value);
                 return 0;
             }
 
             /* Extract library name - must be string */
             if (Z_TYPE(z_args[0]) != IS_STRING) {
+                ZVAL_FALSE(return_value);
                 return 0;
             }
             char*  lib_name     = Z_STRVAL(z_args[0]);
@@ -685,6 +706,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
                 if (result) {
                     free_command_result(result);
                 }
+                ZVAL_FALSE(return_value);
                 return 0;
             }
 
@@ -694,11 +716,13 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
         } else if (strcasecmp(operation, "RESTORE") == 0) {
             /* RESTORE expects: payload */
             if (args_count < 1) {
+                ZVAL_FALSE(return_value);
                 return 0;
             }
 
             /* Extract payload - must be string */
             if (Z_TYPE(z_args[0]) != IS_STRING) {
+                ZVAL_FALSE(return_value);
                 return 0;
             }
             char*  payload     = Z_STRVAL(z_args[0]);
@@ -716,6 +740,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
                 if (result) {
                     free_command_result(result);
                 }
+                ZVAL_FALSE(return_value);
                 return 0;
             }
 
@@ -725,6 +750,7 @@ int execute_function_command(zval* object, int argc, zval* return_value, zend_cl
         }
     }
 
+    ZVAL_FALSE(return_value);
     return 0;
 }
 
