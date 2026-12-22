@@ -248,7 +248,8 @@ int buffer_command_for_batch(valkey_glide_object* valkey_glide,
                              uintptr_t            arg_count,
                              void*                result_ptr,
                              z_result_processor_t process_result) {
-    if (!valkey_glide || !valkey_glide->is_in_batch_mode) {
+    if (!valkey_glide || !valkey_glide->is_in_batch_mode ||
+        valkey_glide_client_blocked(valkey_glide->glide_client)) {
         return 0;
     }
 
@@ -1150,13 +1151,16 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
                                    .is_atomic = (valkey_glide->batch_type == MULTI)};
 
     /* Execute via FFI batch() function */
-    struct CommandResult* result = batch(valkey_glide->glide_client,
-                                         0, /* callback_index (not used for sync) */
-                                         &batch_info,
-                                         false, /* raise_on_error */
-                                         NULL,  /* options */
-                                         0      /* span_ptr */
-    );
+    struct CommandResult* result = NULL;
+    if (!valkey_glide_client_blocked(valkey_glide->glide_client)) {
+        result = batch(valkey_glide->glide_client,
+                       0, /* callback_index (not used for sync) */
+                       &batch_info,
+                       false, /* raise_on_error */
+                       NULL,  /* options */
+                       0      /* span_ptr */
+        );
+    }
     valkey_glide_note_io_error(valkey_glide->glide_client, result);
     /* A lazy client's resolver may have closed clients while it ran */
     valkey_glide_run_deferred_closes();

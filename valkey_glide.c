@@ -882,14 +882,18 @@ static bool fork_guard_exempt(zend_string* name) {
            zend_string_equals_literal_ci(name, "_prefix");
 }
 
-/* Methods that also run without a client: those above (which are not wrapped), the ones that
- * create the client, and getStatistics(), which reads process-wide counters. Every other method
- * of ValkeyGlide and ValkeyGlideCluster is checked on a closed or never-connected client. */
-static bool closed_guard_exempt(zend_string* name) {
-    return fork_guard_exempt(name) || zend_string_equals_literal_ci(name, "__construct") ||
+/* Wrapped methods that create the client or do not use it */
+static bool wrapped_without_client(zend_string* name) {
+    return zend_string_equals_literal_ci(name, "__construct") ||
            zend_string_equals_literal_ci(name, "connect") ||
            zend_string_equals_literal_ci(name, "pconnect") ||
            zend_string_equals_literal_ci(name, "getStatistics");
+}
+
+/* Methods that run without a client: the unwrapped ones above and wrapped_without_client(). Every
+ * other method is checked on a closed or never-connected client. */
+static bool closed_guard_exempt(zend_string* name) {
+    return fork_guard_exempt(name) || wrapped_without_client(name);
 }
 
 /* Methods whose handler already throws its own ValkeyGlideException without a client. Without
@@ -1039,7 +1043,31 @@ static ZEND_NAMED_FUNCTION(valkey_glide_fork_guard) {
         handler(INTERNAL_FUNCTION_PARAM_PASSTHRU);
         return;
     }
+
+    /* User code in the arguments may close or replace the client the handler holds */
+    valkey_glide_object* valkey_glide = VALKEY_GLIDE_PHP_GET_OBJECT(valkey_glide_object, object);
+    const void*          started =
+        wrapped_without_client(func->common.function_name) ? NULL : valkey_glide->glide_client;
+    valkey_glide_call_t* call = valkey_glide_call_push(valkey_glide, started);
     valkey_glide_io_error_call(handler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
+    bool blocked = valkey_glide_call_pop(call);
+    if (blocked && !EG(exception)) {
+        /* As for a call on a closed client; the methods that throw their own exception there
+         * throw here too */
+        if (valkey_glide->throw_on_io_error ||
+            closed_guard_throws_own(func->common.function_name)) {
+            zend_throw_exception(get_valkey_glide_exception_ce(), VALKEY_GLIDE_CLOSED_ERROR, 0);
+        } else {
+            zval_ptr_dtor(return_value);
+            RETVAL_FALSE;
+            php_error_docref(NULL,
+                             E_DEPRECATED,
+                             "%s: calling a command on it is deprecated and throws "
+                             "ValkeyGlideException in a later major release; set "
+                             "OPT_THROW_ON_IO_ERROR to throw now",
+                             VALKEY_GLIDE_CLOSED_ERROR);
+        }
+    }
 }
 
 static bool fork_guard_wraps(zend_class_entry* ce, zend_function* func) {
@@ -1170,8 +1198,9 @@ PHP_MSHUTDOWN_FUNCTION(valkey_glide) {
 PHP_RSHUTDOWN_FUNCTION(valkey_glide) {
     /* Clients still open (in static properties, for example) are freed after this */
     valkey_glide_resolver_request_shutdown();
-    /* Clients closed inside a resolver callable that no create_client() call has
-     * closed since; request shutdown has reset the callable count */
+    /* Closes deferred by a resolver callable or a running call; request shutdown has reset the
+     * callable count, and a bailout can leave calls behind */
+    valkey_glide_calls_reset();
     valkey_glide_run_deferred_closes();
     /* Pub/sub callbacks registered by this request are request memory */
     valkey_glide_pubsub_request_shutdown();

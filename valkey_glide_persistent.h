@@ -115,6 +115,9 @@ void valkey_glide_persistent_request_shutdown(void);
  * connection state; any other client is closed. */
 void valkey_glide_release_client(valkey_glide_object* valkey_glide, bool closing);
 
+/* Forget one object's use of a client-side cache ID */
+void valkey_glide_cache_release_id(const char* cache_id);
+
 /* Add the persistent-client counters of this process (thread under ZTS) to
  * the getStatistics() array. */
 void valkey_glide_persistent_add_statistics(zval* stats);

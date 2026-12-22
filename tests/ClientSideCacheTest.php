@@ -812,6 +812,32 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * Test that a persistent client is not kept when it uses the cache of a
+     * client that a running method still holds: user code in the method's
+     * arguments closed that client, whose core client lives until the method
+     * returns, and opened one with the same cache in another database.
+     */
+    public function testPersistentClientNotKeptWhileClosedClientHoldsCache()
+    {
+        $kb = self::LARGE_MAX_CACHE_KB + 11;
+        $shared = $this->buildCache(maxCacheKb: $kb, entryTtlMs: 0)->toArray();
+        $client = new ValkeyGlide();
+        $client->connect(...$this->cachedConnectArguments($shared));
+        $arguments = $this->cachedConnectArguments($shared, 'client_side_cache_closed_' . self::class);
+        $arguments['database_id'] = self::CACHE_DB;
+        $key = $this->stringable(function () use ($client, $arguments) {
+            $client->close();
+            $other = new ValkeyGlide();
+            $other->connect(...$arguments);
+            $other->ping();
+        }, 'csc_closed_holder_key');
+
+        $before = $this->valkey_glide->getStatistics()['persistent_clients_kept'];
+        @$client->get($key);
+        $this->assertEquals($before, $this->valkey_glide->getStatistics()['persistent_clients_kept']);
+    }
+
+    /**
      * Test that a persistent client is not kept when another client with the
      * same configuration and cache changed database, with select() or a raw
      * SELECT: the shared cache holds the other database's values.

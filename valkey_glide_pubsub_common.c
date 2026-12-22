@@ -473,6 +473,9 @@ struct CommandResult* pubsub_command(const void*          connection,
                                      const unsigned long* args_len) {
     valkey_glide_prefixed_args_t prefixed;
     struct CommandResult*        result;
+    if (valkey_glide_client_blocked(connection)) {
+        return NULL;
+    }
     if (valkey_glide_prefix_client_args(
             connection, command_type, arg_count, args, args_len, &prefixed)) {
         result = command(
@@ -498,6 +501,8 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
 
     info->unsub_type        = unsub_type;
     info->in_subscribe_mode = true;
+    /* A client the callbacks close is closed at once, unless an outer call holds it */
+    valkey_glide_call_suspend((const void*) connection, true);
 
     while (info->is_active && zend_hash_num_elements(info->subscribed_channels) > 0) {
         pubsub_message* msg = NULL;
@@ -596,6 +601,7 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
         }
     }
 
+    valkey_glide_call_suspend((const void*) connection, false);
     // Drops not reported yet because of the once-per-second limit
     mutex_lock(&info->queue_mutex);
     size_t dropped       = info->dropped_count;
@@ -888,6 +894,7 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
         /* The error handler may have closed the client, or closed it and connected again:
          * take the client the object has now, and check it again as the method did */
         connection = valkey_glide->glide_client;
+        valkey_glide_call_adopt(valkey_glide);
         if (!connection) {
             zend_throw_exception(get_valkey_glide_exception_ce(), "Client not connected", 0);
             RETURN_FALSE;
@@ -905,7 +912,6 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
     }
 
     php_register_pubsub_callback((uintptr_t) connection, callback, ZEND_THIS, phpredis_order);
-
     execute_subscribe_command(connection,
                               patterns,
                               timeout_ms,

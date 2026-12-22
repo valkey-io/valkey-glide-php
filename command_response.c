@@ -320,6 +320,11 @@ CommandResult* execute_command_with_route(const void*          glide_client,
         return NULL;
     }
 
+    /* The route conversion above may have run user code that closed the client */
+    if (valkey_glide_client_blocked(glide_client)) {
+        cleanup_route(route_bytes, &route);
+        return NULL;
+    }
     /* Validate all parameters before FFI call */
     if (!validate_command_params(glide_client, arg_count, args, args_len)) {
         cleanup_route(route_bytes, &route);
@@ -381,6 +386,10 @@ CommandResult* execute_command(const void*          glide_client,
                                const unsigned long* args_len) {
     /* Check if client is valid */
     if (!glide_client) {
+        return NULL;
+    }
+
+    if (valkey_glide_client_blocked(glide_client)) {
         return NULL;
     }
 

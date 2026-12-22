@@ -11,6 +11,18 @@
 #include "valkey_glide_pubsub_common.h"
 #include "zend_exceptions.h"
 
+// Send a PUBSUB command, unless the call's client was closed or replaced while it ran user code
+static struct CommandResult* pubsub_send(const void*      connection,
+                                         enum RequestType request_type,
+                                         uint32_t         argc,
+                                         uintptr_t*       args,
+                                         unsigned long*   args_len) {
+    if (valkey_glide_client_blocked(connection)) {
+        return NULL;
+    }
+    return command(connection, 0, request_type, argc, args, args_len, NULL, 0, 0);
+}
+
 // Helper: Execute PUBSUB NUMSUB or PUBSUB SHARDNUMSUB with an array of channels
 static void execute_numsub_command(const void*      connection,
                                    zval*            arg,
@@ -88,15 +100,11 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         }
 
         struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubChannels,
-                    argc,
-                    args,
-                    args_len,
-                    NULL,
-                    0,
-                    0);
+            pubsub_send(connection,
+                        (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubChannels,
+                        argc,
+                        args,
+                        args_len);
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
@@ -144,15 +152,11 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         }
 
         struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubShardChannels,
-                    argc,
-                    args,
-                    args_len,
-                    NULL,
-                    0,
-                    0);
+            pubsub_send(connection,
+                        (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubShardChannels,
+                        argc,
+                        args,
+                        args_len);
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();
@@ -187,15 +191,11 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
     } else if (strcasecmp(cmd, "numpat") == 0) {
         // PUBSUB NUMPAT
         struct CommandResult* result =
-            command(connection,
-                    0,
-                    (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubNumPat,
-                    0,
-                    NULL,
-                    NULL,
-                    NULL,
-                    0,
-                    0);
+            pubsub_send(connection,
+                        (enum RequestType) COMMAND_REQUEST__REQUEST_TYPE__PubSubNumPat,
+                        0,
+                        NULL,
+                        NULL);
         valkey_glide_note_io_error(connection, result);
         /* A lazy client's resolver may have closed clients while it ran */
         valkey_glide_run_deferred_closes();

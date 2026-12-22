@@ -73,16 +73,77 @@
 
 
 // Subscriber script for testPubSubCloseInCallback
-// Args: host, port, channel, sync_file, result_file
+// Args: host, port, channel, sync_file, result_file [, mode]
+// Modes: 'reconnect' (default); 'at-once': the callback closes the subscriber and another client,
+// and both connections must be gone while subscribe() still runs; 'nested': a subscription is
+// started while a method converts its arguments, and its callback closes that method's client
 
 $host = $argv[1];
 $port = (int)$argv[2];
 $channel = $argv[3];
 $sync_file = $argv[4];
 $result_file = $argv[5];
+$mode = $argv[6] ?? 'reconnect';
 $error_file = $result_file . '.error';
+$addresses = [['host' => $host, 'port' => $port]];
+
+function connectClient(array $addresses, ?string $name = null): ValkeyGlide
+{
+    $client = new ValkeyGlide();
+    $client->connect(addresses: $addresses, client_name: $name, advanced_config: ['connection_timeout' => 2000]);
+    return $client;
+}
 
 try {
+    if ($mode === 'at-once') {
+        $name = 'close-at-once-' . uniqid();
+        $subscriber = connectClient($addresses);
+        $other = connectClient($addresses, $name);
+        $admin = connectClient($addresses);
+        file_put_contents($sync_file, 'ready');
+
+        $listed = fn () => str_contains($admin->rawcommand('CLIENT', 'LIST'), "name=$name ");
+        $subscribers = fn () => $admin->pubsub('numsub', [$channel])[1] ?? -1;
+        // The server may take a moment to drop a connection, but not until subscribe() returns
+        $waitFor = function (callable $done) {
+            for ($i = 0; $i < 40 && !$done(); $i++) {
+                usleep(50000);
+            }
+            return $done();
+        };
+        $result = 'callback not called';
+        $subscriber->subscribe([$channel], function ($client) use ($other, $listed, $subscribers, $waitFor, &$result) {
+            $before = $listed() && $subscribers() === 1;
+            $other->close();
+            $client->close();
+            $gone = $waitFor(fn () => !$listed()) && $waitFor(fn () => $subscribers() === 0);
+            $result = $before && $gone ? 'closed at once' : "before=$before gone=$gone";
+        });
+        file_put_contents($result_file, $result);
+        return;
+    }
+    if ($mode === 'nested') {
+        $outer = connectClient($addresses);
+        $inner = connectClient($addresses);
+        $key = new class ($inner, $outer, $channel, $sync_file) {
+            public function __construct(private $inner, private $outer, private $channel, private $sync)
+            {
+            }
+
+            public function __toString(): string
+            {
+                file_put_contents($this->sync, 'ready');
+                $this->inner->subscribe([$this->channel], function ($client) {
+                    $this->outer->close();
+                    $client->unsubscribe([$this->channel]);
+                });
+                return 'nested_conversion_key';
+            }
+        };
+        $outer->mget([$key]);
+        file_put_contents($result_file, 'finished');
+        return;
+    }
     $subscriber = new ValkeyGlide();
     $subscriber->connect(addresses: [['host' => $host, 'port' => $port]]);
     file_put_contents($sync_file, 'ready');

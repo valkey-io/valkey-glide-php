@@ -396,6 +396,26 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         return $client;
     }
 
+    /* An object that runs $onConvert when it is converted to a string, as a key or value does inside
+     * a call, and converts to $value */
+    protected function stringable(callable $onConvert, string $value = 'k')
+    {
+        return new class ($onConvert, $value) {
+            public int $conversions = 0;
+
+            public function __construct(private $onConvert, private string $value)
+            {
+            }
+
+            public function __toString(): string
+            {
+                $this->conversions++;
+                ($this->onConvert)();
+                return $this->value;
+            }
+        };
+    }
+
     public function tearDown()
     {
         if ($this->valkey_glide) {
