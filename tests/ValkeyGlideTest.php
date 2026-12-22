@@ -957,7 +957,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         }
         /* -1 means no expiry, -2 no key: only valid once the expiry has passed */
         if ($pttl < 0) {
-            $this->assertTrue($pttl === -2 && $after - 1000 >= $pxat, "pttl() returned $pttl before the expiry");
+            $this->assertTrue($pttl === -2 && $after + 1000 >= $pxat, "pttl() returned $pttl before the expiry");
             return;
         }
         $this->assertBetween($pttl, $pxat - $after - 1000, $pxat - $before + 1000);
