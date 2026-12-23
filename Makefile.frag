@@ -53,11 +53,18 @@ src/%.pb-c.h: ensure-submodules
 endif
 
 # Arginfo header dependencies. build/gen_stub.php downloads PHP-Parser on first use, and a process
-# started meanwhile finds the half-extracted directory. arginfo-parser installs it once, before any
-# generator starts, even when the first header is up to date.
+# started meanwhile finds the half-extracted directory. When a header is out of date and the parser is
+# missing, arginfo-parser installs it once, before any generator starts. Current headers need nothing.
+ARGINFO_STUBS = cluster_scan_cursor.stub.php valkey_glide.stub.php valkey_glide_cluster.stub.php valkey_glide_monitor.stub.php logger.stub.php src/client_constructor_mock.stub.php
 .PHONY: arginfo-parser
 arginfo-parser:
-	@ls -d $(top_srcdir)/build/PHP-Parser-*/lib >/dev/null 2>&1 || php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php
+	@ls -d $(top_srcdir)/build/PHP-Parser-*/lib >/dev/null 2>&1 && exit 0; \
+	for s in $(ARGINFO_STUBS); do \
+		h=$${s%.stub.php}_arginfo.h; \
+		if [ ! -e $$h ] || [ $$s -nt $$h ]; then \
+			php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php; exit $$?; \
+		fi; \
+	done
 
 cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php cluster_scan_cursor.stub.php
