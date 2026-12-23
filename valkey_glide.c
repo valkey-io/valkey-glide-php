@@ -115,15 +115,15 @@ PHP_METHOD(ValkeyGlideCluster, __construct);
 //     PHP_ME(ValkeyGlide, __construct, arginfo_class_ValkeyGlide___construct, ZEND_ACC_PUBLIC |
 //     ZEND_ACC_CTOR)
 //         PHP_FE_END};
-/* Report the credential provider callable to the cycle collector: it is held outside the
- * object's properties, so a callable that captures its own client would otherwise never be
- * collected before request shutdown */
+/* Report the credential provider callable and its object to the cycle collector: they are held
+ * outside the object's properties, so a callable that captures its own client would otherwise
+ * never be collected before request shutdown */
 static HashTable* valkey_glide_get_gc(zend_object* object, zval** table, int* n) {
     valkey_glide_object* valkey_glide =
         (valkey_glide_object*) ((char*) object - offsetof(valkey_glide_object, std));
-    zval* callable = valkey_glide_credential_provider_callable(valkey_glide->credential_provider);
-    *table         = callable;
-    *n             = callable ? 1 : 0;
+    zend_get_gc_buffer* buffer = zend_get_gc_buffer_create();
+    valkey_glide_credential_provider_gc(valkey_glide->credential_provider, buffer);
+    zend_get_gc_buffer_use(buffer, table, n);
     return zend_std_get_properties(object);
 }
 

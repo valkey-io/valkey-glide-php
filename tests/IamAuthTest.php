@@ -549,6 +549,59 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertTrue($reference->get() === null);
     }
 
+    public function testCredentialProviderCallableThroughReferenceKeepsItsObject()
+    {
+        $this->skipIfTlsDisabled();
+
+        // [&$target, 'load'] reaches the object only through a reference, which is reassigned below
+        $log = new ArrayObject(['calls' => 0, 'destroyed' => false]);
+        $target = new class ($log) {
+            public function __construct(private ArrayObject $log)
+            {
+            }
+
+            public function load(): array
+            {
+                $this->log['calls']++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            public function __destruct()
+            {
+                $this->log['destroyed'] = true;
+            }
+        };
+        $client = $this->connectWithProvider([&$target, 'load']);
+        $target = null;
+        $this->assertFalse($log['destroyed'], 'The provider dropped the object it calls');
+        $client->refreshIamToken();
+        $this->assertEquals(2, $log['calls']);
+        $client->close();
+        $this->assertTrue($log['destroyed'], 'close() did not release the object');
+    }
+
+    public function testCredentialProviderObjectReferencingItsClientIsCollected()
+    {
+        $this->skipIfTlsDisabled();
+
+        // An invokable object that holds its own client: the cycle runs through the object the
+        // provider holds for the call
+        $provider = new class {
+            public ?ValkeyGlide $client = null;
+
+            public function __invoke(): array
+            {
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+        };
+        $client = $this->connectWithProvider($provider);
+        $provider->client = $client;
+        $reference = WeakReference::create($client);
+        unset($client, $provider);
+        gc_collect_cycles();
+        $this->assertTrue($reference->get() === null);
+    }
+
     public function testCredentialProviderReturningReference()
     {
         $this->skipIfTlsDisabled();
