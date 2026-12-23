@@ -41,9 +41,10 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval
 /* The client_id to pass to create_client_with_credential_provider() */
 uintptr_t valkey_glide_credential_provider_id(const valkey_glide_credential_provider_t* provider);
 
-/* The callable the provider holds, NULL if none: for the client's get_gc handler, so PHP can
- * collect a client that its own callable references */
-zval* valkey_glide_credential_provider_callable(valkey_glide_credential_provider_t* provider);
+/* Add the callable the provider holds, and the object it was resolved to, to the client's
+ * get_gc buffer, so PHP can collect a client that its own callable references. NULL adds nothing */
+void valkey_glide_credential_provider_gc(valkey_glide_credential_provider_t* provider,
+                                         zend_get_gc_buffer*                 buffer);
 
 /*
  * Call the callable now and replace the snapshot. The callable runs as resolved when the provider

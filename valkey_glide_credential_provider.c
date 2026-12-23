@@ -231,8 +231,15 @@ uintptr_t valkey_glide_credential_provider_id(const valkey_glide_credential_prov
     return provider->id;
 }
 
-zval* valkey_glide_credential_provider_callable(valkey_glide_credential_provider_t* provider) {
-    return provider && provider->has_callable ? &provider->callable : NULL;
+void valkey_glide_credential_provider_gc(valkey_glide_credential_provider_t* provider,
+                                         zend_get_gc_buffer*                 buffer) {
+    if (!provider || !provider->has_callable) {
+        return;
+    }
+    zend_get_gc_buffer_add_zval(buffer, &provider->callable);
+    if (provider->has_fcc && provider->fcc.object) {
+        zend_get_gc_buffer_add_obj(buffer, provider->fcc.object);
+    }
 }
 
 static void provider_unlist(valkey_glide_credential_provider_t* provider) {
@@ -410,14 +417,19 @@ static void provider_free_now(valkey_glide_credential_provider_t* provider) {
     entry_free(provider->candidate);
     zval callable;
     ZVAL_UNDEF(&callable);
+    zend_object* object = NULL;
     if (provider->has_callable) {
         ZVAL_COPY_VALUE(&callable, &provider->callable);
         provider->has_callable = false;
+        object                 = provider->has_fcc ? provider->fcc.object : NULL;
         provider->has_fcc      = false;
     }
     pefree(provider, 1);
-    /* Last: releasing the callable can run PHP code */
+    /* Last: releasing the callable and its object can run PHP code */
     zval_ptr_dtor(&callable);
+    if (object) {
+        OBJ_RELEASE(object);
+    }
 }
 
 /* Whether the pending exception ends the script (exit(), die() or another engine exit), so it
@@ -543,6 +555,11 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval
     if (fcc.function_handler->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE) {
         zend_release_fcall_info_cache(&fcc);
     } else {
+        /* The callable may reach its object only through a PHP reference ([&$target, 'method']),
+         * which can be reassigned later */
+        if (fcc.object) {
+            GC_ADDREF(fcc.object);
+        }
         provider->fcc     = fcc;
         provider->has_fcc = true;
     }
@@ -586,10 +603,14 @@ void valkey_glide_credential_request_shutdown(void) {
         if (provider->has_callable) {
             zval callable;
             ZVAL_COPY_VALUE(&callable, &provider->callable);
+            zend_object* object    = provider->has_fcc ? provider->fcc.object : NULL;
             provider->has_callable = false;
             provider->has_fcc      = false;
             /* Can free this provider (its client is freed) or others */
             zval_ptr_dtor(&callable);
+            if (object) {
+                OBJ_RELEASE(object);
+            }
         }
     }
     running_calls = NULL;
