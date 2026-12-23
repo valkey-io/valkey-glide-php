@@ -73,7 +73,8 @@
 
 
 // Subscriber script for testPubSubPrefix
-// Args: host, port, prefix, channel, sync_file, result_file
+// Args: host, port, prefix, channel, sync_file, result_file, pattern (optional: use
+// psubscribe() and punsubscribe() with it instead of subscribe() and unsubscribe())
 
 $host = $argv[1];
 $port = (int)$argv[2];
@@ -81,20 +82,33 @@ $prefix = $argv[3];
 $channel = $argv[4];
 $sync_file = $argv[5];
 $result_file = $argv[6];
+$pattern = $argv[7] ?? null;
 $error_file = $result_file . '.error';
 
 try {
     $subscriber = new ValkeyGlide();
     $subscriber->connect(addresses: [['host' => $host, 'port' => $port]]);
     $subscriber->setOption(ValkeyGlide::OPT_PREFIX, $prefix);
+    // How many subscriptions the server still has for the prefixed channel
+    $raw = new ValkeyGlide();
+    $raw->connect(addresses: [['host' => $host, 'port' => $port]]);
+    $remaining = fn () => $raw->publish($prefix . $channel, 'after');
     file_put_contents($sync_file, 'ready');
 
-    // OPT_PREFIX applies to the subscribed channel; the callback gets the
-    // channel as the server sends it, prefix included, as in PHPRedis
-    $subscriber->subscribe([$channel], function ($client, $ch, $msg) use ($result_file, $channel) {
-        file_put_contents($result_file, $ch . '|' . $msg);
-        $client->unsubscribe([$channel]);
-    });
+    // OPT_PREFIX applies to the subscribed channel or pattern; the callback gets
+    // both as the server sends them, prefix included, as in PHPRedis
+    if ($pattern !== null) {
+        $subscriber->setOption(ValkeyGlide::OPT_PSUBSCRIBE_PHPREDIS_ORDER, true);
+        $subscriber->psubscribe([$pattern], function ($client, $pat, $ch, $msg) use ($result_file, $pattern, $remaining) {
+            $client->punsubscribe([$pattern]);
+            file_put_contents($result_file, "$pat|$ch|$msg|" . $remaining());
+        });
+    } else {
+        $subscriber->subscribe([$channel], function ($client, $ch, $msg) use ($result_file, $channel, $remaining) {
+            $client->unsubscribe([$channel]);
+            file_put_contents($result_file, "$ch|$msg|" . $remaining());
+        });
+    }
 } catch (Exception $e) {
     file_put_contents($error_file, $e->getMessage() . "\n" . $e->getTraceAsString());
     file_put_contents($sync_file, 'error');

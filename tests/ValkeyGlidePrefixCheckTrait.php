@@ -78,7 +78,7 @@ trait ValkeyGlidePrefixCheckTrait
     }
 
     /* Methods that take a key, channel or pattern but that the ACL check cannot run, each with
-     * the reason and the test that covers it, if any */
+     * the reason and the test that covers it */
     protected function prefixUncheckedMethods(): array
     {
         return [
@@ -92,8 +92,8 @@ trait ValkeyGlidePrefixCheckTrait
              * check (P)UNSUBSCRIBE against channel permissions */
             'subscribe' => 'ValkeyGlidePubSubTest::testPubSubPrefix',
             'unsubscribe' => 'ValkeyGlidePubSubTest::testPubSubPrefix',
-            'psubscribe' => 'not covered by a test',
-            'punsubscribe' => 'not covered by a test',
+            'psubscribe' => 'ValkeyGlidePubSubTest::testPubSubPatternPrefix',
+            'punsubscribe' => 'ValkeyGlidePubSubTest::testPubSubPatternPrefix',
         ];
     }
 
