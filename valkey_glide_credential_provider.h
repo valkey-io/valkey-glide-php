@@ -13,6 +13,10 @@
 
 /* Largest accepted size of one credential field, and of all three together (the core's limit) */
 #define VALKEY_GLIDE_CREDENTIAL_MAX_BYTES (1024 * 1024)
+/* Largest accepted size of accessKeyId and sessionToken together once URL-encoded. The core signs
+ * them into a URL, which the http crate limits to 65,534 bytes (the signer panics above it); the
+ * rest is left for the host, user name and the other query parameters */
+#define VALKEY_GLIDE_CREDENTIAL_MAX_SIGNED_BYTES (60 * 1024)
 
 /*
  * A custom IAM credential provider: a PHP callable returning
@@ -42,7 +46,9 @@ uintptr_t valkey_glide_credential_provider_id(const valkey_glide_credential_prov
 zval* valkey_glide_credential_provider_callable(valkey_glide_credential_provider_t* provider);
 
 /*
- * Call the callable now and replace the snapshot. A failure throws
+ * Call the callable now and replace the snapshot. The callable runs as resolved when the provider
+ * was created, so it keeps the scope of the code that connected. A provider whose callable is
+ * still running, for example suspended in another Fiber, is not called again. A failure throws
  * ValkeyGlideException and the previous snapshot stays. Returns whether a new snapshot was
  * installed. The provider may have been freed on return when the callable closed its client.
  */
@@ -59,9 +65,10 @@ void valkey_glide_credential_provider_set_owned(valkey_glide_credential_provider
 void valkey_glide_credential_provider_free(valkey_glide_credential_provider_t* provider);
 
 /*
- * Whether a provider callable is running on this thread. A client closed from
- * inside one is closed after the core call that was about to run, like one
- * closed inside an address resolver callable.
+ * Whether a provider callable is running in the current Fiber. A client closed
+ * from inside one is closed after the core call that was about to run, like one
+ * closed inside an address resolver callable. A callable suspended in another
+ * Fiber does not count.
  */
 bool valkey_glide_credential_in_callable(void);
 

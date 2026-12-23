@@ -190,18 +190,41 @@ struct valkey_glide_credential_provider {
     bool      free_pending; /* freed while the callable ran: free when it returns */
     bool      listed;       /* in this thread's provider list */
     bool      owned;        /* held by a client, which frees it; else request shutdown does */
-    /* A parsed result not yet installed, freed at request shutdown after a bailout */
+    bool      has_fcc;      /* fcc holds the callable as resolved where the client connected */
+    /* A parsed result not yet installed, freed by fetch() after a bailout */
     struct credential_entry*                 candidate;
+    zend_fcall_info_cache                    fcc;
     struct valkey_glide_credential_provider* next;
 };
 
 /* Providers created by this thread whose callable is still held */
 ZEND_TLS valkey_glide_credential_provider_t* thread_providers = NULL;
-/* Provider callables running on this thread */
-ZEND_TLS int callable_depth = 0;
+/* A provider callable running on this thread, and the Fiber it runs in. Calls in different
+ * Fibers can return in any order, so each is unlinked on its own */
+typedef struct running_call {
+    void*                fiber;
+    struct running_call* next;
+} running_call_t;
+
+ZEND_TLS running_call_t* running_calls = NULL;
 
 bool valkey_glide_credential_in_callable(void) {
-    return callable_depth > 0;
+    for (running_call_t* call = running_calls; call; call = call->next) {
+        if (call->fiber == EG(current_fiber_context)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void running_call_remove(running_call_t* call) {
+    running_call_t** link = &running_calls;
+    while (*link && *link != call) {
+        link = &(*link)->next;
+    }
+    if (*link) {
+        *link = call->next;
+    }
 }
 
 uintptr_t valkey_glide_credential_provider_id(const valkey_glide_credential_provider_t* provider) {
@@ -246,6 +269,20 @@ static bool is_unicode_space(uint32_t code_point) {
 }
 
 typedef enum { FIELD_OK, FIELD_NOT_UTF8, FIELD_BLANK } field_check_t;
+
+/* The size of a field once percent-encoded in a SigV4 query: unreserved bytes stay, every other
+ * byte takes three */
+static size_t url_encoded_size(zval* value) {
+    const unsigned char* bytes = (const unsigned char*) Z_STRVAL_P(value);
+    size_t               size  = 0;
+    for (size_t index = 0; index < Z_STRLEN_P(value); index++) {
+        unsigned char c          = bytes[index];
+        bool          unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+        size += unreserved ? 1 : 3;
+    }
+    return size;
+}
 
 /* Check a string field the way the core does: valid UTF-8, and blank if it trims to nothing */
 static field_check_t check_field(zval* value) {
@@ -326,6 +363,11 @@ static const char* parse_result(zval* result, uintptr_t id, credential_entry_t**
     if (session_token && check_field(session_token) == FIELD_NOT_UTF8) {
         return "credentialProvider result: sessionToken must be valid UTF-8";
     }
+    if (url_encoded_size(access_key_id) + (session_token ? url_encoded_size(session_token) : 0) >
+        VALKEY_GLIDE_CREDENTIAL_MAX_SIGNED_BYTES) {
+        return "credentialProvider result: accessKeyId and sessionToken are too long to sign (over "
+               "60 KiB URL-encoded)";
+    }
 
     int64_t expires_at_ms = 0; /* none */
     if (expires_at && Z_TYPE_P(expires_at) == IS_LONG) {
@@ -371,6 +413,7 @@ static void provider_free_now(valkey_glide_credential_provider_t* provider) {
     if (provider->has_callable) {
         ZVAL_COPY_VALUE(&callable, &provider->callable);
         provider->has_callable = false;
+        provider->has_fcc      = false;
     }
     pefree(provider, 1);
     /* Last: releasing the callable can run PHP code */
@@ -384,21 +427,19 @@ static bool script_is_exiting(void) {
            (zend_is_unwind_exit(EG(exception)) || zend_is_graceful_exit(EG(exception)));
 }
 
-bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider) {
-    if (!provider->has_callable || provider->in_call) {
-        zend_throw_exception(
-            get_valkey_glide_exception_ce(), "credentialProvider cannot be called now", 0);
-        return false;
-    }
-
-    /* Both stay set until the last step that can run PHP code (destroying the result, the
-     * exception or the callable), so a close there is deferred and the provider and the handle
-     * of a pending command stay valid */
-    provider->in_call = true;
-    callable_depth++;
+/* fetch() once the provider is marked as running. Sets *freed before it frees the provider */
+static bool call_provider(valkey_glide_credential_provider_t* provider, volatile bool* freed) {
     zval retval;
     ZVAL_UNDEF(&retval);
-    int call_result = call_user_function(NULL, NULL, &provider->callable, &retval, 0, NULL);
+    zend_fcall_info fci;
+    fci.size = sizeof(fci);
+    ZVAL_COPY_VALUE(&fci.function_name, &provider->callable);
+    fci.retval       = &retval;
+    fci.params       = NULL;
+    fci.param_count  = 0;
+    fci.named_params = NULL;
+    fci.object       = provider->has_fcc ? provider->fcc.object : NULL;
+    int call_result  = zend_call_function(&fci, provider->has_fcc ? &provider->fcc : NULL);
 
     const char*         error = NULL;
     credential_entry_t* entry = NULL;
@@ -436,16 +477,59 @@ bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* 
         zend_throw_exception(get_valkey_glide_exception_ce(), error, 0);
     }
     if (provider->free_pending) {
+        *freed = true;
         provider_free_now(provider);
     } else {
         provider->in_call = false;
     }
-    callable_depth--;
+    return installed;
+}
+
+bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider) {
+    if (!provider->has_callable || provider->in_call) {
+        zend_throw_exception(
+            get_valkey_glide_exception_ce(), "credentialProvider cannot be called now", 0);
+        return false;
+    }
+
+    /* Both stay set until the last step that can run PHP code (destroying the result, the
+     * exception or the callable), so a close there is deferred and the provider and the handle
+     * of a pending command stay valid */
+    running_call_t call     = {.fiber = EG(current_fiber_context), .next = running_calls};
+    running_calls           = &call;
+    provider->in_call       = true;
+    volatile bool freed     = false;
+    volatile bool installed = false;
+    zend_try {
+        installed = call_provider(provider, &freed);
+    }
+    zend_catch {
+        /* A fatal error or timeout inside the callable. Shutdown functions run before request
+         * shutdown, so nothing may stay marked as running; no PHP code can run here */
+        running_call_remove(&call);
+        if (!freed) {
+            provider->in_call = false;
+            entry_free(provider->candidate);
+            provider->candidate = NULL;
+        }
+        zend_bailout();
+    }
+    zend_end_try();
+    running_call_remove(&call);
     return installed;
 }
 
 valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval* callable) {
-    if (!zend_is_callable(callable, 0, NULL)) {
+    /* Resolved here, in the scope of the code that connects, so a private method or a
+     * "self::" callable still works when a later renewal runs from another scope */
+    zend_fcall_info_cache fcc;
+    char*                 error = NULL;
+    memset(&fcc, 0, sizeof(fcc));
+    bool is_callable = zend_is_callable_ex(callable, NULL, 0, NULL, &fcc, &error);
+    if (error) {
+        efree(error);
+    }
+    if (!is_callable) {
         zend_throw_exception(
             get_valkey_glide_exception_ce(), "iamConfig credentialProvider must be callable", 0);
         return NULL;
@@ -455,9 +539,16 @@ valkey_glide_credential_provider_t* valkey_glide_credential_provider_create(zval
     provider->id                                 = atomic_fetch_add(&next_provider_id, 1);
     ZVAL_COPY(&provider->callable, callable);
     provider->has_callable = true;
-    provider->next         = thread_providers;
-    provider->listed       = true;
-    thread_providers       = provider;
+    /* A trampoline (__call(), __callStatic()) is freed after one call: resolve it each time */
+    if (fcc.function_handler->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE) {
+        zend_release_fcall_info_cache(&fcc);
+    } else {
+        provider->fcc     = fcc;
+        provider->has_fcc = true;
+    }
+    provider->next   = thread_providers;
+    provider->listed = true;
+    thread_providers = provider;
 
     if (!valkey_glide_credential_provider_fetch(provider)) {
         valkey_glide_credential_provider_free(provider);
@@ -487,11 +578,7 @@ void valkey_glide_credential_request_shutdown(void) {
         valkey_glide_credential_provider_t* provider = thread_providers;
         provider_unlist(provider);
         registry_remove(provider->id);
-        /* A bailout (fatal error, timeout) inside the callable skipped the end of fetch(), and
-         * one during connect() can leave a provider no client owns */
-        provider->in_call = false;
-        entry_free(provider->candidate);
-        provider->candidate = NULL;
+        /* A bailout (fatal error, timeout) during connect() can leave a provider no client owns */
         if (provider->free_pending || !provider->owned) {
             provider_free_now(provider);
             continue;
@@ -500,9 +587,10 @@ void valkey_glide_credential_request_shutdown(void) {
             zval callable;
             ZVAL_COPY_VALUE(&callable, &provider->callable);
             provider->has_callable = false;
+            provider->has_fcc      = false;
             /* Can free this provider (its client is freed) or others */
             zval_ptr_dtor(&callable);
         }
     }
-    callable_depth = 0;
+    running_calls = NULL;
 }
