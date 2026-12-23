@@ -386,13 +386,14 @@ $client->connect(
 The provider runs on connect, before a command once half the refresh interval has passed (or
 when the credentials expire within one interval), while `subscribe()`, `psubscribe()` or
 `ssubscribe()` waits for messages, and in `refreshIamToken()`. PHP code can only run in your
-script, so the provider is not called while the script is otherwise idle: the client signs
-new tokens with the last credentials until they expire. If a renewal before a command fails,
-the previous credentials stay, a warning is logged, and the next attempt waits 2 seconds after
-the first failure and twice as long after each further failure in a row, up to 30 seconds.
-Inside the provider, `multi()`, `pipeline()` and `setOption(OPT_SLAVE_FAILOVER)` are refused.
-A client with a credential provider is never persistent, cannot use `address_resolver` and
-cannot be used with `ValkeyGlideMonitor`.
+script, so the provider is not called while the script is otherwise idle: the client signs new
+tokens with the last credentials until they expire. Each renewal also signs a new token at
+once, so a reconnect after the script resumes uses the new credentials. If a renewal before a
+command fails, the previous credentials stay, a warning is logged, and the next attempt waits
+2 seconds after the first failure and twice as long after each further failure in a row, up to
+30 seconds. Inside the provider, `multi()`, `pipeline()` and `setOption(OPT_SLAVE_FAILOVER)`
+are refused. A client with a credential provider is never persistent, cannot use
+`address_resolver` and cannot be used with `ValkeyGlideMonitor`.
 
 ### With TLS
 
