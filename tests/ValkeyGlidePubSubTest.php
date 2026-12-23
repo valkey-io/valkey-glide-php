@@ -1013,6 +1013,78 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * A channel or pattern whose __toString() throws stops the pub/sub commands before they send
+     * anything, and the exception reaches the caller.
+     */
+    public function testPubSubChannelToStringThrows()
+    {
+        $thrower = new class {
+            public function __toString(): string
+            {
+                throw new RuntimeException('thrown by __toString()');
+            }
+        };
+        $expectThrown = function (string $label, callable $call) {
+            try {
+                $call();
+                $this->fail("$label should throw");
+            } catch (RuntimeException $e) {
+                $this->assertEquals('thrown by __toString()', $e->getMessage());
+            }
+        };
+
+        foreach (['subscribe', 'psubscribe'] as $command) {
+            $expectThrown("$command()", function () use ($command, $thrower) {
+                $this->valkey_glide->$command(['first', $thrower, 'last'], function () {
+                });
+            });
+        }
+        foreach (['unsubscribe', 'punsubscribe'] as $command) {
+            $channels = ['first', $thrower];
+            $expectThrown("$command()", function () use ($command, $channels) {
+                $this->valkey_glide->$command($channels);
+            });
+            /* A failed conversion must not leave '' in the array, as it did when it was sent */
+            $this->assertTrue($channels[1] === $thrower);
+        }
+        $channels = ['first', $thrower];
+        $expectThrown("pubsub('numsub')", function () use ($channels) {
+            $this->valkey_glide->pubsub('numsub', $channels);
+        });
+        $this->assertTrue($channels[1] === $thrower);
+        foreach (['channels'] as $subcommand) {
+            $expectThrown("pubsub('$subcommand')", function () use ($subcommand, $thrower) {
+                $this->valkey_glide->pubsub($subcommand, $thrower);
+            });
+        }
+
+        $this->assertIsInt($this->valkey_glide->publish('test_after_throw_' . uniqid(), 'message'));
+    }
+
+    /**
+     * Stringable channels still work, and the caller's array keeps its values.
+     */
+    public function testPubSubStringableChannels()
+    {
+        $channel = new class ('test_stringable_' . uniqid()) {
+            public function __construct(private string $name)
+            {
+            }
+
+            public function __toString(): string
+            {
+                return $this->name;
+            }
+        };
+        $channels = [$channel, 571];
+
+        $this->assertEquals(0, $this->valkey_glide->publish($channel, $channel));
+        $this->assertTrue($this->valkey_glide->unsubscribe($channels));
+        $this->assertTrue($this->valkey_glide->punsubscribe($channels));
+        $this->assertTrue($channels[0] === $channel && $channels[1] === 571);
+    }
+
+    /**
      * Verify OPT_PREFIX applies to SUBSCRIBE, PUBLISH and PUBSUB NUMSUB channels, as in PHPRedis.
      */
     public function testPubSubPrefix()

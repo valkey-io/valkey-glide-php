@@ -36,27 +36,26 @@ static void execute_numsub_command(const void*      connection,
         RETURN_FALSE;
     }
 
-    HashTable* channels_ht = Z_ARRVAL_P(arg);
-    uint32_t   argc        = zend_hash_num_elements(channels_ht);
+    uint32_t      argc     = 0;
+    zend_string** channels = pubsub_strings_from_array(Z_ARRVAL_P(arg), &argc);
+    if (!channels) {
+        RETURN_FALSE;
+    }
 
     uintptr_t*     args     = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
     unsigned long* args_len = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
-    uint32_t i = 0;
-    zval*    channel_zv;
-    ZEND_HASH_FOREACH_VAL(channels_ht, channel_zv) {
-        convert_to_string(channel_zv);
-        args[i]     = (uintptr_t) Z_STRVAL_P(channel_zv);
-        args_len[i] = Z_STRLEN_P(channel_zv);
-        i++;
+    for (uint32_t i = 0; i < argc; i++) {
+        args[i]     = (uintptr_t) ZSTR_VAL(channels[i]);
+        args_len[i] = ZSTR_LEN(channels[i]);
     }
-    ZEND_HASH_FOREACH_END();
 
     struct CommandResult* result = pubsub_command(connection, request_type, argc, args, args_len);
     if (args)
         efree(args);
     if (args_len)
         efree(args_len);
+    pubsub_strings_free(channels, argc);
 
     if (result && result->response && !result->command_error) {
         command_response_to_zval(result->response, return_value, 0, false);
@@ -93,10 +92,16 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         uintptr_t*     args     = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
         unsigned long* args_len = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
+        zend_string* pattern = NULL;
         if (arg) {
-            convert_to_string(arg);
-            args[0]     = (uintptr_t) Z_STRVAL_P(arg);
-            args_len[0] = Z_STRLEN_P(arg);
+            pattern = zval_try_get_string(arg);
+            if (!pattern) {
+                efree(args);
+                efree(args_len);
+                RETURN_FALSE;
+            }
+            args[0]     = (uintptr_t) ZSTR_VAL(pattern);
+            args_len[0] = ZSTR_LEN(pattern);
         }
 
         struct CommandResult* result =
@@ -112,6 +117,8 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             efree(args);
         if (args_len)
             efree(args_len);
+        if (pattern)
+            zend_string_release(pattern);
 
         if (result && result->response && !result->command_error) {
             command_response_to_zval(result->response, return_value, 0, false);
@@ -145,10 +152,16 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
         uintptr_t*     args        = argc ? emalloc(argc * sizeof(uintptr_t)) : NULL;
         unsigned long* args_len    = argc ? emalloc(argc * sizeof(unsigned long)) : NULL;
 
+        zend_string* pattern = NULL;
         if (has_pattern) {
-            convert_to_string(arg);
-            args[0]     = (uintptr_t) Z_STRVAL_P(arg);
-            args_len[0] = Z_STRLEN_P(arg);
+            pattern = zval_try_get_string(arg);
+            if (!pattern) {
+                efree(args);
+                efree(args_len);
+                RETURN_FALSE;
+            }
+            args[0]     = (uintptr_t) ZSTR_VAL(pattern);
+            args_len[0] = ZSTR_LEN(pattern);
         }
 
         struct CommandResult* result =
@@ -164,6 +177,8 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
             efree(args);
         if (args_len)
             efree(args_len);
+        if (pattern)
+            zend_string_release(pattern);
 
         if (result && result->response && !result->command_error) {
             command_response_to_zval(result->response, return_value, 0, false);
