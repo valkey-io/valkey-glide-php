@@ -2695,6 +2695,14 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->assertTrue('42' === $this->valkey_glide->$method('42'));
             $this->assertTrue('' === $this->valkey_glide->$method(''));
         }
+
+        // They do not use the connection, so they also work on a closed client
+        $client = $this->newInstance();
+        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
+        $client->close();
+        foreach (['_serialize', '_pack', '_unserialize', '_unpack'] as $method) {
+            $this->assertTrue('value' === $client->$method('value'));
+        }
     }
 
     public function testOptReplyLiteralLegacyValueThrowingHandler()
