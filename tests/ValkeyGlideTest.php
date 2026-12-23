@@ -4766,7 +4766,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
             }
 
             /* An error handler that closes the client, and one that also throws: the exception is the
-             * outcome. A route whose port cannot convert warns while the route is parsed (cluster) */
+             * outcome */
             $withHandler = function ($client, bool $throw, callable $call) {
                 set_error_handler(function () use ($client, $throw) {
                     $client->close();
@@ -4780,9 +4780,6 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 }
             };
             $handled = ['mset' => fn ($c) => $c->mset(['{cc}a' => ['not a string']])];
-            if ($is_cluster) {
-                $handled['route'] = fn ($c) => $c->ping(['type' => 'routeByAddress', 'host' => $this->getHost(), 'port' => new stdClass()]);
-            }
             foreach ($handled as $name => $call) {
                 $this->assertFalse($withHandler($this->newInstance(), false, $call));
                 $this->assertFalse($this->valkey_glide->get('{cc}a'));

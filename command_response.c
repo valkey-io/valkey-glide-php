@@ -51,8 +51,63 @@ typedef struct {
     } data;
 } cluster_route_t;
 
-/* Parse a cluster route parameter from a zval */
-int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
+#define ROUTE_PORT_ERROR "Invalid route: port must be an integer between 1 and 65535"
+
+/* Read a node route's port: an integer, a finite float, or a numeric string, in 1..65535.
+ * Anything else is refused without a conversion that could warn: an error handler run by a
+ * warning could close the client while the command is being prepared. */
+static bool route_port_to_int(zval* port_zv, int* port) {
+    zend_long  lval = 0;
+    double     dval = 0;
+    zend_uchar type = Z_TYPE_P(port_zv);
+
+    if (type == IS_LONG) {
+        lval = Z_LVAL_P(port_zv);
+    } else if (type == IS_DOUBLE) {
+        dval = Z_DVAL_P(port_zv);
+    } else if (type == IS_STRING) {
+        type = is_numeric_string(Z_STRVAL_P(port_zv), Z_STRLEN_P(port_zv), &lval, &dval, 0);
+    }
+    if (type == IS_DOUBLE && zend_finite(dval) && ZEND_DOUBLE_FITS_LONG(dval)) {
+        lval = (zend_long) dval;
+    } else if (type != IS_LONG) {
+        return false;
+    }
+    if (lval < 1 || lval > 65535) {
+        return false;
+    }
+    *port = (int) lval;
+    return true;
+}
+
+/* Fill a node route from a string host and a port. Returns 0 and sets *error if either is
+ * invalid. */
+static int set_address_route(cluster_route_t* route,
+                             zval*            host_zv,
+                             zval*            port_zv,
+                             const char**     error) {
+    int port;
+
+    /* The host reaches the core as a C string, which would end at the NUL */
+    if (memchr(Z_STRVAL_P(host_zv), '\0', Z_STRLEN_P(host_zv))) {
+        *error = "Invalid route: host must not contain a NUL byte";
+        return 0;
+    }
+    if (!route_port_to_int(port_zv, &port)) {
+        *error = ROUTE_PORT_ERROR;
+        return 0;
+    }
+    route->type                      = ROUTE_TYPE_HOST_PORT;
+    route->data.host_port_route.host = Z_STRVAL_P(host_zv);
+    route->data.host_port_route.port = port;
+    return 1;
+}
+
+/* Parse a cluster route parameter from a zval. On failure returns 0 and sets *error to a
+ * static message. */
+static int parse_cluster_route(zval* route_zval, cluster_route_t* route, const char** error) {
+    *error = "Invalid route";
+
     /* Default to route by key */
     route->type                         = ROUTE_TYPE_KEY;
     route->data.key_route.key_allocated = 0;
@@ -117,24 +172,11 @@ int parse_cluster_route(zval* route_zval, cluster_route_t* route) {
                 }
             } else if (strcasecmp(type_str, "routeByAddress") == 0) {
                 /* Route by address */
-                host_zv = zend_hash_str_find(route_ht, "host", sizeof("host") - 1);
-                port_zv = zend_hash_str_find(route_ht, "port", sizeof("port") - 1);
+                host_zv = zend_hash_str_find_deref(route_ht, "host", sizeof("host") - 1);
+                port_zv = zend_hash_str_find_deref(route_ht, "port", sizeof("port") - 1);
 
                 if (host_zv && port_zv && Z_TYPE_P(host_zv) == IS_STRING) {
-                    route->type                      = ROUTE_TYPE_HOST_PORT;
-                    route->data.host_port_route.host = Z_STRVAL_P(host_zv);
-
-                    /* Get port from array */
-                    if (Z_TYPE_P(port_zv) == IS_LONG) {
-                        route->data.host_port_route.port = Z_LVAL_P(port_zv);
-                    } else {
-                        zval temp;
-                        ZVAL_COPY(&temp, port_zv);
-                        convert_to_long(&temp);
-                        route->data.host_port_route.port = Z_LVAL(temp);
-                        zval_ptr_dtor_nogc(&temp);
-                    }
-                    return 1;
+                    return set_address_route(route, host_zv, port_zv, error);
                 }
             }
         }
@@ -290,9 +332,11 @@ CommandResult* execute_command_with_route(const void*          glide_client,
     /* Parse the route from the first parameter */
     cluster_route_t route;
     memset(&route, 0, sizeof(cluster_route_t));
-    if (!parse_cluster_route(arg_route, &route)) {
+    const char* route_error;
+    if (!parse_cluster_route(arg_route, &route, &route_error)) {
         /* Failed to parse the route */
         VALKEY_LOG_ERROR("route_processing", "Failed to parse cluster route");
+        valkey_glide_set_last_error(valkey_glide_prefix_find_object(glide_client), route_error);
         return NULL;
     }
 
@@ -320,7 +364,7 @@ CommandResult* execute_command_with_route(const void*          glide_client,
         return NULL;
     }
 
-    /* The route conversion above may have run user code that closed the client */
+    /* User code run while the caller converted its arguments may have closed the client */
     if (valkey_glide_client_blocked(glide_client)) {
         cleanup_route(route_bytes, &route);
         return NULL;
