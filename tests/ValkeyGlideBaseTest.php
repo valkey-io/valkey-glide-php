@@ -272,6 +272,18 @@ abstract class ValkeyGlideBaseTest extends TestSuite
     {
         return isset($info['server_name']) && $info['server_name'] === 'valkey';
     }
+    /* INFO of a random cluster node. A client whose first connection times out fails info() with false, so retry with a new client */
+    protected function randomNodeInfo(int $attempts = 3): array
+    {
+        for ($i = 0; $i < $attempts; $i++) {
+            $this->valkey_glide = $this->newInstance();
+            $info               = $this->valkey_glide->info("randomNode");
+            if (is_array($info)) {
+                return $info;
+            }
+        }
+        throw new Exception("Failed to get INFO from the cluster after $attempts attempts. Please ensure the cluster is running and accessible.");
+    }
 
     protected function compare_major_version_number($minMajorVersion)
     {

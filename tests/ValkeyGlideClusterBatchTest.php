@@ -30,8 +30,7 @@ class ValkeyGlideClusterBatchTest extends ValkeyGlideBatchTest
       /* Override setUp to get info from a specific node */
     public function setUp(): void
     {
-        $this->valkey_glide    = $this->newInstance();
-        $info           = $this->valkey_glide->info("randomNode");
+        $info           = $this->randomNodeInfo();
         $this->version  = $info['valkey_version'] ?? $info['redis_version'] ?? '0.0.0';
 
         $this->is_valkey = $this->detectValkey($info);

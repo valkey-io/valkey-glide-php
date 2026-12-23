@@ -52,24 +52,42 @@ src/%.pb-c.h: ensure-submodules
 	@echo "PECL build: Protobuf header $@ depends on submodules being ready"
 endif
 
-# Arginfo header dependencies
-cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php cluster_scan_cursor.stub.php || echo "cluster_scan_cursor arginfo generation failed"
+# Arginfo header dependencies. build/gen_stub.php downloads PHP-Parser on first use, and a process
+# started meanwhile finds the half-extracted directory. When a header is out of date and the parser is
+# missing, arginfo-parser installs it once, before any generator starts. Current headers need nothing.
+ARGINFO_STUBS = cluster_scan_cursor.stub.php valkey_glide.stub.php valkey_glide_cluster.stub.php valkey_glide_monitor.stub.php logger.stub.php src/client_constructor_mock.stub.php
+.PHONY: arginfo-parser
+arginfo-parser:
+	@ls -d $(top_srcdir)/build/PHP-Parser-*/lib >/dev/null 2>&1 && exit 0; \
+	for s in $(ARGINFO_STUBS); do \
+		h=$${s%.stub.php}_arginfo.h; \
+		if [ ! -e $$h ] || [ $$s -nt $$h ]; then \
+			php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php; exit $$?; \
+		fi; \
+	done
 
-valkey_glide_arginfo.h: valkey_glide.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide.stub.php || echo "valkey_glide arginfo generation failed"
+cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php cluster_scan_cursor.stub.php
 
-valkey_glide_cluster_arginfo.h: valkey_glide_cluster.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_cluster.stub.php || echo "valkey_glide_cluster arginfo generation failed"
 
-valkey_glide_monitor_arginfo.h: valkey_glide_monitor.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_monitor.stub.php || echo "valkey_glide_monitor arginfo generation failed"
+valkey_glide_arginfo.h: valkey_glide.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide.stub.php
 
-logger_arginfo.h: logger.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php logger.stub.php || echo "logger arginfo generation failed"
 
-src/client_constructor_mock_arginfo.h: src/client_constructor_mock.stub.php
-	@php -f $(top_srcdir)/build/gen_stub.php src/client_constructor_mock.stub.php || echo "client_constructor_mock arginfo generation failed"
+valkey_glide_cluster_arginfo.h: valkey_glide_cluster.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_cluster.stub.php
+
+
+valkey_glide_monitor_arginfo.h: valkey_glide_monitor.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php valkey_glide_monitor.stub.php
+
+
+logger_arginfo.h: logger.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php logger.stub.php
+
+
+src/client_constructor_mock_arginfo.h: src/client_constructor_mock.stub.php | arginfo-parser
+	@php -f $(top_srcdir)/build/gen_stub.php src/client_constructor_mock.stub.php
 
 GLIDE_NAME = GlidePHP
 GLIDE_VERSION ?= $(shell grep -o '\#define VALKEY_GLIDE_PHP_VERSION "[^"]*"' common.h | sed 's/.*"\([^"]*\)"/\1/')
