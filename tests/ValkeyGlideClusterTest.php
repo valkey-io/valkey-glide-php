@@ -3109,4 +3109,53 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $writer->close();
         $client->close();
     }
+
+    /* A routeByAddress port must be in 1..65535, and a refused one sets getLastError() */
+    public function testRouteByAddressPort()
+    {
+        $nodes = $this->valkey_glide->rawcommand('randomNode', 'CLUSTER', 'NODES');
+        $this->assertEquals(1, preg_match('/ (\S+):(\d+)@\S+ \S*master /', $nodes, $match));
+        $port  = (int) $match[2];
+        $route = fn ($port) => ['type' => 'routeByAddress', 'host' => $match[1], 'port' => $port];
+
+        // 4294967296 + $port is $port when cut to 32 bits. No port is converted, so none warns
+        $object = new stdClass();
+        $by_ref = $route(null);
+        $by_ref['port'] = &$object;
+        $bad_routes = array_map(
+            $route,
+            [4294967296 + $port, 65536, 0, -1, '65536', 65536.0, NAN, INF, 1e30, 'abc', "{$port}abc", null, [], $object]
+        );
+        $bad_routes[] = $by_ref;
+        foreach ($bad_routes as $bad_route) {
+            $this->valkey_glide->clearLastError();
+            $warnings = [];
+            set_error_handler(function (int $errno, string $errstr) use (&$warnings) {
+                $warnings[] = $errstr;
+                return true;
+            });
+            try {
+                $this->assertFalse($this->valkey_glide->dbSize($bad_route));
+            } finally {
+                restore_error_handler();
+            }
+            $this->assertEquals([], $warnings);
+            $this->assertEquals(
+                'Invalid route: port must be an integer between 1 and 65535',
+                $this->valkey_glide->getLastError()
+            );
+        }
+
+        // The host would be cut at a NUL byte
+        $this->valkey_glide->clearLastError();
+        $this->assertFalse($this->valkey_glide->dbSize(['host' => "$match[1]\0.invalid"] + $route($port)));
+        $this->assertEquals('Invalid route: host must not contain a NUL byte', $this->valkey_glide->getLastError());
+
+        // Numeric strings and floats are still accepted
+        $this->valkey_glide->clearLastError();
+        foreach ([$port, (string) $port, (float) $port] as $good) {
+            $this->assertIsInt($this->valkey_glide->dbSize($route($good)));
+        }
+        $this->assertNull($this->valkey_glide->getLastError());
+    }
 }
