@@ -14,6 +14,8 @@
  *   another client.
  * - exception_destructor: the provider throws an exception whose destructor closes the client.
  * - fatal: a fatal error inside the provider ends the script without a crash.
+ * - timeout_shutdown: the provider exceeds the time limit; a shutdown function then starts a
+ *   transaction on another client and calls the provider again.
  */
 [$script, $scenario, $host, $port, $certs] = $argv;
 $port = (int) $port;
@@ -159,6 +161,34 @@ switch ($scenario) {
         echo 'ping after: ' . var_export($client->ping(), true) . "\n";
         break;
 
+    case 'timeout_shutdown':
+        $other = new ValkeyGlide();
+        $other->connect(...connect_args($host, $port, $certs));
+        $client = connect_with_provider($host, $port, $certs, function () use (&$calls, $credentials) {
+            if (++$calls === 2) {
+                echo "looping\n";
+                set_time_limit(1);
+                while (true) {
+                }
+            }
+            return $credentials;
+        });
+        register_shutdown_function(function () use ($client, $other) {
+            set_time_limit(0);
+            $multi = $other->multi();
+            echo 'shutdown multi: ' . (is_object($multi) ? 'ok' : 'refused') . "\n";
+            if (is_object($multi)) {
+                $other->exec();
+            }
+            try {
+                echo 'shutdown refresh: ' . var_export($client->refreshIamToken(), true) . "\n";
+            } catch (Throwable $exception) {
+                echo 'shutdown refresh threw: ' . $exception->getMessage() . "\n";
+            }
+        });
+        $client->refreshIamToken();
+        echo "continued\n";
+        break;
     case 'fatal':
         ini_set('memory_limit', '32M');
         $client = connect_with_provider($host, $port, $certs, function () use (&$calls, $credentials) {

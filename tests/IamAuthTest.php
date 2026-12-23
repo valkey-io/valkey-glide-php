@@ -1645,6 +1645,18 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertStringContains("done\n", $out);
     }
 
+    public function testCredentialProviderTimeoutLeavesShutdownFunctionsWorking()
+    {
+        $this->skipIfTlsDisabled();
+        [$status, $out] = $this->runProviderScenario('timeout_shutdown');
+        $this->assertEquals(255, $status);
+        $this->assertStringContains("looping\n", $out);
+        $this->assertFalse(str_contains($out, 'continued'));
+        // The callable that timed out no longer counts as running
+        $this->assertStringContains("shutdown multi: ok\n", $out);
+        $this->assertStringContains("shutdown refresh: 'OK'\n", $out);
+    }
+
     public function testCredentialProviderFatalErrorStopsScript()
     {
         $this->skipIfTlsDisabled();
