@@ -438,6 +438,12 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $client = $this->connectWithProvider(fn () => $credentials);
         $this->assertConnected($client);
         $client->close();
+
+        // The largest accessKeyId and sessionToken the core can sign into its URL
+        $credentials['sessionToken'] = str_repeat('t', 60 * 1024 - strlen($credentials['accessKeyId']));
+        $client = $this->connectWithProvider(fn () => $credentials);
+        $this->assertConnected($client);
+        $client->close();
     }
 
     public function testRefreshIamTokenCallsCredentialProvider()
@@ -477,6 +483,53 @@ class IamAuthTest extends ValkeyGlideBaseTest
         }
         // The client keeps working with the token it has
         $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderPrivateMethodKeepsItsScope()
+    {
+        $this->skipIfTlsDisabled();
+
+        // The callable is resolved where the client connects, not where it is called later
+        $owner = new class {
+            public int $calls = 0;
+            private static int $staticCalls = 0;
+
+            private function load(): array
+            {
+                $this->calls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            private static function loadStatic(): array
+            {
+                self::$staticCalls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            public static function staticCalls(): int
+            {
+                return self::$staticCalls;
+            }
+
+            public function connect(array $args, bool $static): ValkeyGlide
+            {
+                $args['credentials']['iamConfig'][ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER] =
+                    $static ? [self::class, 'loadStatic'] : [$this, 'load'];
+                $client = new ValkeyGlide();
+                $client->connect(...$args);
+                return $client;
+            }
+        };
+
+        $client = $owner->connect($this->credentialProviderArgs(null), false);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner->calls);
+        $client->close();
+
+        $client = $owner->connect($this->credentialProviderArgs(null), true);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner::staticCalls());
         $client->close();
     }
 
@@ -717,6 +770,9 @@ class IamAuthTest extends ValkeyGlideBaseTest
             'accessKeyId must be valid UTF-8  ' => fn () => ['accessKeyId' => "\xf4\x90\x80\x80"] + $valid,
             'accessKeyId must be a non-blank string   ' => fn () => ['accessKeyId' => "\u{00A0}\u{3000}"] + $valid,
             'exceed 1 MiB' => fn () => ['sessionToken' => str_repeat('t', 1024 * 1024 + 1)] + $valid,
+            'too long to sign' => fn () => ['sessionToken' => str_repeat('t', 60 * 1024)] + $valid,
+            // '+' takes three bytes URL-encoded
+            'too long to sign ' => fn () => ['sessionToken' => str_repeat('+', 20475)] + $valid,
             'exceed 1 MiB ' => fn () => [
                 'accessKeyId' => str_repeat('a', 400000),
                 'secretAccessKey' => str_repeat('s', 400000),
