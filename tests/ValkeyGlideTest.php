@@ -4699,6 +4699,111 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
         $this->assertFalse($this->valkey_glide->msetnx([])); // set ø → FALSE
     }
 
+    /* Values that are not strings are converted, sent as strings, and their conversions freed */
+    public function testMsetNonStringValues()
+    {
+        $stringable = new class {
+            public string $value = '';
+
+            public function __toString(): string
+            {
+                return $this->value . '!';
+            }
+        };
+        $stringable->value = str_repeat('s', 1000);
+        $ref = 'r';
+
+        $this->valkey_glide->del('{mset}a', '{mset}b', '{mset}c', '{mset}d', '{mset}e');
+        $this->assertTrue($this->valkey_glide->mset(
+            ['{mset}a' => 12345, '{mset}b' => 1.5, '{mset}c' => $stringable, '{mset}d' => &$ref]
+        ));
+        $this->assertEquals(
+            ['12345', '1.5', $stringable->value . '!', 'r'],
+            $this->valkey_glide->mget(['{mset}a', '{mset}b', '{mset}c', '{mset}d'])
+        );
+        $this->assertTrue($this->valkey_glide->msetnx(['{mset}e' => 678]));
+        $this->assertEquals('678', $this->valkey_glide->get('{mset}e'));
+
+        $calls = [
+            'mset int' => fn() => $this->valkey_glide->mset(['{mset}a' => 12345]),
+            'mset Stringable' => fn() => $this->valkey_glide->mset(['{mset}c' => $stringable]),
+            'mset reference' => function () use (&$ref) {
+                $ref = str_repeat('r', 1000) . mt_rand();
+                return $this->valkey_glide->mset(['{mset}d' => &$ref]);
+            },
+            'mset float' => fn() => $this->valkey_glide->mset(['{mset}b' => 1.5]),
+            'msetnx int' => fn() => $this->valkey_glide->msetnx(['{mset}e' => 678]),
+        ];
+        /* In a batch the arguments are copied when queued and freed at once */
+        if ($this->havePipeline()) {
+            $calls['mset Stringable, pipeline'] = function () use ($stringable) {
+                $this->valkey_glide->pipeline();
+                $this->valkey_glide->mset(['{mset}c' => $stringable]);
+                return $this->valkey_glide->exec();
+            };
+        }
+        if ($this->haveMulti()) {
+            $calls['mset int, multi'] = function () {
+                $this->valkey_glide->multi();
+                $this->valkey_glide->mset(['{mset}a' => 12345]);
+                return $this->valkey_glide->exec();
+            };
+        }
+        foreach ($calls as $call) {
+            for ($i = 0; $i < 20; $i++) {
+                $call();
+            }
+            /* Before the fix each call leaked the converted string: 32 bytes for an int, and the
+             * whole string for a Stringable or a referenced value */
+            $before = memory_get_usage();
+            for ($i = 0; $i < 500; $i++) {
+                $call();
+            }
+            $this->assertLT(4096, memory_get_usage() - $before);
+        }
+
+        $this->valkey_glide->del('{mset}a', '{mset}b', '{mset}c', '{mset}d', '{mset}e');
+    }
+
+    /* A value or array element whose conversion throws: nothing is sent, directly or in a batch,
+     * and the exception reaches the caller */
+    public function testConversionExceptionSendsNothing()
+    {
+        $thrower = $this->stringable(fn () => throw new RuntimeException('from conversion'), 'unused');
+        $keys = ['{ct}a', '{ct}b', '{ct}c', '{ct}h', '{ct}d'];
+        /* An int first, so a converted copy is already held when the next element throws */
+        $calls = [
+            'mset' => fn ($c) => $c->mset(['{ct}a' => 1, '{ct}b' => $thrower, '{ct}c' => 'x']),
+            'msetnx' => fn ($c) => $c->msetnx(['{ct}a' => 1, '{ct}b' => $thrower, '{ct}c' => 'x']),
+            'pfadd' => fn ($c) => $c->pfadd('{ct}h', [1, $thrower, 'x']),
+            'pfmerge' => fn ($c) => $c->pfmerge('{ct}d', ['{ct}a', $thrower]),
+            'bitop' => fn ($c) => $c->bitop('OR', '{ct}d', '{ct}a', $thrower),
+        ];
+        $expectThrown = function (string $name, callable $call) {
+            try {
+                $call($this->valkey_glide);
+                $this->fail("$name did not throw");
+            } catch (RuntimeException $e) {
+                $this->assertEquals([$name, 'from conversion'], [$name, $e->getMessage()]);
+            }
+        };
+
+        $this->valkey_glide->del($keys);
+        foreach ($calls as $name => $call) {
+            $expectThrown($name, $call);
+            $this->assertEquals([$name, 0], [$name, $this->valkey_glide->exists($keys)]);
+
+            if ($this->haveMulti()) {
+                $this->valkey_glide->multi();
+                $expectThrown("$name in multi()", $call);
+                $this->valkey_glide->set('{ct}c', 'queued');
+                $this->assertEquals([true], $this->valkey_glide->exec());
+                $this->assertEquals([$name, 1], [$name, $this->valkey_glide->exists($keys)]);
+                $this->valkey_glide->del($keys);
+            }
+        }
+    }
+
     /* A client that user code closes while a method converts its arguments: the call sends nothing
      * and fails as on a closed client */
     public function testClientClosedDuringArgumentConversion()
