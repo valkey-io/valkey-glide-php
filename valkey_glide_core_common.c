@@ -373,6 +373,40 @@ void free_core_args(uintptr_t*     cmd_args,
  * ARGUMENT PREPARATION HELPERS
  * ==================================================================== */
 
+/* Add a non-string argument as a string copy that free_core_args() frees. False if the
+ * conversion threw: the command must not be sent then, or it would carry an empty string */
+static bool add_converted_arg(zval*          value,
+                              uintptr_t*     cmd_args,
+                              unsigned long* cmd_args_len,
+                              int*           arg_idx,
+                              char**         allocated_strings,
+                              int*           allocated_count) {
+    zend_string* str = zval_try_get_string(value);
+    if (!str) {
+        return false;
+    }
+    char* str_copy         = estrndup(ZSTR_VAL(str), ZSTR_LEN(str));
+    cmd_args[*arg_idx]     = (uintptr_t) str_copy;
+    cmd_args_len[*arg_idx] = ZSTR_LEN(str);
+    add_tracked_string(allocated_strings, allocated_count, str_copy);
+    (*arg_idx)++;
+    zend_string_release(str);
+    return true;
+}
+
+/* Free what a prepare function allocated before it failed. Returns its error result */
+static int fail_core_args(uintptr_t**     cmd_args,
+                          unsigned long** cmd_args_len,
+                          char***         allocated_strings,
+                          int*            allocated_count) {
+    free_core_args(*cmd_args, *cmd_args_len, *allocated_strings, *allocated_count);
+    *cmd_args          = NULL;
+    *cmd_args_len      = NULL;
+    *allocated_strings = NULL;
+    *allocated_count   = 0;
+    return -1;
+}
+
 /**
  * Prepare arguments for zero-argument operations (RANDOMKEY, etc.)
  */
@@ -517,23 +551,14 @@ int prepare_key_value_args(core_command_args_t* args,
                             (*cmd_args)[arg_idx]     = (uintptr_t) Z_STRVAL_P(element);
                             (*cmd_args_len)[arg_idx] = Z_STRLEN_P(element);
                             arg_idx++;
-                        } else {
-                            /* Convert non-string to string */
-                            zend_string* str = zval_get_string(element);
-                            if (str) {
-                                size_t len      = ZSTR_LEN(str);
-                                char*  str_copy = emalloc(len + 1);
-                                if (str_copy) {
-                                    memcpy(str_copy, ZSTR_VAL(str), len);
-                                    str_copy[len]            = '\0';
-                                    (*cmd_args)[arg_idx]     = (uintptr_t) str_copy;
-                                    (*cmd_args_len)[arg_idx] = len;
-                                    add_tracked_string(
-                                        *allocated_strings, allocated_count, str_copy);
-                                    arg_idx++;
-                                }
-                                zend_string_release(str);
-                            }
+                        } else if (!add_converted_arg(element,
+                                                      *cmd_args,
+                                                      *cmd_args_len,
+                                                      &arg_idx,
+                                                      *allocated_strings,
+                                                      allocated_count)) {
+                            return fail_core_args(
+                                cmd_args, cmd_args_len, allocated_strings, allocated_count);
                         }
                     }
                     ZEND_HASH_FOREACH_END();
@@ -793,14 +818,13 @@ int prepare_key_value_pairs_args(core_command_args_t* args,
             (*cmd_args)[arg_idx]     = (uintptr_t) Z_STRVAL_P(data);
             (*cmd_args_len)[arg_idx] = Z_STRLEN_P(data);
             arg_idx++;
-        } else {
-            /* Convert non-string value to string using safe method */
-            zend_string* str = zval_get_string(data);
-            if (str) {
-                (*cmd_args)[arg_idx]     = (uintptr_t) ZSTR_VAL(str);
-                (*cmd_args_len)[arg_idx] = ZSTR_LEN(str);
-                arg_idx++;
-            }
+        } else if (!add_converted_arg(data,
+                                      *cmd_args,
+                                      *cmd_args_len,
+                                      &arg_idx,
+                                      *allocated_strings,
+                                      allocated_count)) {
+            return fail_core_args(cmd_args, cmd_args_len, allocated_strings, allocated_count);
         }
     }
     ZEND_HASH_FOREACH_END();
@@ -917,22 +941,14 @@ int prepare_bit_operation_args(core_command_args_t* args,
                         (*cmd_args)[arg_idx]     = (uintptr_t) Z_STRVAL_P(element);
                         (*cmd_args_len)[arg_idx] = Z_STRLEN_P(element);
                         arg_idx++;
-                    } else {
-                        /* Convert non-string to string */
-                        zend_string* str = zval_get_string(element);
-                        if (str) {
-                            size_t len      = ZSTR_LEN(str);
-                            char*  str_copy = emalloc(len + 1);
-                            if (str_copy) {
-                                memcpy(str_copy, ZSTR_VAL(str), len);
-                                str_copy[len]            = '\0';
-                                (*cmd_args)[arg_idx]     = (uintptr_t) str_copy;
-                                (*cmd_args_len)[arg_idx] = len;
-                                add_tracked_string(*allocated_strings, allocated_count, str_copy);
-                                arg_idx++;
-                            }
-                            zend_string_release(str);
-                        }
+                    } else if (!add_converted_arg(element,
+                                                  *cmd_args,
+                                                  *cmd_args_len,
+                                                  &arg_idx,
+                                                  *allocated_strings,
+                                                  allocated_count)) {
+                        return fail_core_args(
+                            cmd_args, cmd_args_len, allocated_strings, allocated_count);
                     }
                 }
                 ZEND_HASH_FOREACH_END();
