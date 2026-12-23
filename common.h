@@ -447,19 +447,31 @@ struct batch_command {
 
 /* Client runtime options - matching PHPRedis behavior */
 typedef enum {
-    /* Deprecated value of OPT_REPLY_LITERAL. PHPRedis uses 1 for OPT_SERIALIZER, so it is only
-     * accepted with a bool value. Remove in the next major release. */
-    VALKEY_GLIDE_OPT_REPLY_LITERAL_LEGACY = 1,
-    VALKEY_GLIDE_OPT_PREFIX               = 2, /* Key prefix applied to every key argument */
-    VALKEY_GLIDE_OPT_SCAN                 = 4, /* SCAN behaviour: the SCAN_* bits */
-    VALKEY_GLIDE_OPT_SLAVE_FAILOVER       = 5, /* Cluster read routing; same value as PHPRedis */
-    VALKEY_GLIDE_OPT_REPLY_LITERAL = 8, /* Return "OK" string instead of true for Ok responses */
+    /* PHPRedis OPT_SERIALIZER; GLIDE only has SERIALIZER_NONE. A bool value is GLIDE's old,
+     * deprecated value 1 of OPT_REPLY_LITERAL (now 8, as in PHPRedis). Remove that use in the next
+     * major release. Not a class constant yet (see valkey_glide_get_option_1()). */
+    VALKEY_GLIDE_OPT_SERIALIZER     = 1,
+    VALKEY_GLIDE_OPT_PREFIX         = 2, /* Key prefix applied to every key argument */
+    VALKEY_GLIDE_OPT_SCAN           = 4, /* SCAN behaviour: the SCAN_* bits */
+    VALKEY_GLIDE_OPT_SLAVE_FAILOVER = 5, /* Cluster read routing; same value as PHPRedis */
+    VALKEY_GLIDE_OPT_COMPRESSION    = 7, /* PHPRedis OPT_COMPRESSION; only COMPRESSION_NONE */
+    VALKEY_GLIDE_OPT_REPLY_LITERAL  = 8, /* Return "OK" string instead of true for Ok responses */
     /* Throw on a request timeout or lost connection; GLIDE-only, far from PHPRedis's values */
     VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR = 100,
     /* psubscribe() callbacks get ($client, $pattern, $channel, $message), as in PHPRedis;
      * GLIDE-only */
     VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER = 101,
+    /* GLIDE-only: getOption(OPT_SERIALIZER) answers SERIALIZER_NONE instead of the deprecated
+     * OPT_REPLY_LITERAL bool. TODO(#575): remove when that becomes the default. */
+    VALKEY_GLIDE_OPT_REPORT_SERIALIZER = 102,
 } valkey_glide_option_t;
+
+/* OPT_SERIALIZER and OPT_COMPRESSION values, numerically identical to PHPRedis. GLIDE never
+ * serializes values, so SERIALIZER_NONE is the only serializer. It never compresses values as
+ * PHPRedis does either: the compression connection option is the core compressing values of
+ * SET-family commands in its own format, which _pack() and other commands' arguments don't get. */
+#define VALKEY_GLIDE_SERIALIZER_NONE 0
+#define VALKEY_GLIDE_COMPRESSION_NONE 0
 
 /* Persistent client entry (valkey_glide_persistent.c) */
 typedef struct valkey_glide_persistent_client valkey_glide_persistent_client_t;
@@ -504,6 +516,10 @@ typedef struct {
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
     bool server_assisted_cache; /* client_side_cache has server_assisted: keep CLIENT TRACKING on */
+    /* OPT_REPLY_LITERAL was last set through the deprecated option 1, so getOption(1) answers
+     * true instead of SERIALIZER_NONE while it is on */
+    bool legacy_reply_literal;
+    bool report_serializer; /* OPT_REPORT_SERIALIZER */
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */

@@ -192,13 +192,40 @@ class ValkeyGlideCluster
      * When enabled, commands that return "+OK" from Valkey will return the string "OK"
      * instead of boolean true (the default behavior).
      * The value is 8, the same as PHPRedis. The previous value 1 (PHPRedis OPT_SERIALIZER) is
-     * deprecated: setOption() still accepts it with a bool value and emits E_DEPRECATED.
+     * deprecated: setOption() still accepts it with a bool value and emits E_DEPRECATED, and
+     * getOption(1) returns this setting with E_DEPRECATED, unless OPT_REPORT_SERIALIZER is on and
+     * the setting wasn't turned on through option 1.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_REPLY_LITERAL
      *
      */
     public const OPT_REPLY_LITERAL = UNKNOWN;
+
+    /**
+     * Runtime option: value compression (PHPRedis OPT_COMPRESSION).
+     * GLIDE never compresses values as PHPRedis does, so COMPRESSION_NONE is the
+     * only value: setOption() accepts it and returns false for any other, and
+     * getOption() returns it. The `compression` connection option is separate:
+     * there the core compresses the values of SET-family commands in its own
+     * format and decompresses GET-family replies, and neither option changes the
+     * other. _pack() and the arguments of other commands, such as eval(), are not
+     * compressed.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_COMPRESSION
+     *
+     */
+    public const OPT_COMPRESSION = UNKNOWN;
+
+    /**
+     * OPT_COMPRESSION value: values are not compressed by the PHPRedis layer.
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_COMPRESSION_NONE
+     *
+     */
+    public const COMPRESSION_NONE = UNKNOWN;
 
     /**
      * Runtime option: Key prefix (PHPRedis OPT_PREFIX).
@@ -259,6 +286,33 @@ class ValkeyGlideCluster
      * @cvalue VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER
      */
     public const OPT_PSUBSCRIBE_PHPREDIS_ORDER = UNKNOWN;
+
+    /**
+     * Runtime option: make getOption(1), PHPRedis OPT_SERIALIZER, return 0
+     * (PHPRedis SERIALIZER_NONE: GLIDE never serializes values) instead of the
+     * deprecated OPT_REPLY_LITERAL bool (GLIDE-only, off by default; setOption()
+     * takes a bool).
+     *
+     * Off, getOption(1) returns the OPT_REPLY_LITERAL setting and emits
+     * E_DEPRECATED: it will return 0 by default in the next major release, which
+     * also defines OPT_SERIALIZER and SERIALIZER_NONE and removes this option.
+     * They are not defined before then: Laravel's PhpRedis connection checks
+     * defined('Redis::OPT_SERIALIZER') and would then compare the bool with
+     * SERIALIZER_NONE for a client aliased with registerPHPRedisAliases().
+     * setOption(1, 0) returns true and setOption(1, <other int>) false either way;
+     * setOption(1, bool) is the deprecated OPT_REPLY_LITERAL alias. While
+     * OPT_REPLY_LITERAL was turned on through setOption(1, true), getOption(1)
+     * returns true with E_DEPRECATED whatever this option is.
+     *
+     * Turn it on when the PHPRedis extension is also loaded and code compares
+     * getOption(Redis::OPT_SERIALIZER) with Redis::SERIALIZER_NONE strictly, as
+     * Laravel's PhpRedis connection does: with the bool, Laravel takes the client
+     * for one with an active serializer and stores arrays as "Array".
+     *
+     * @var int
+     * @cvalue VALKEY_GLIDE_OPT_REPORT_SERIALIZER
+     */
+    public const OPT_REPORT_SERIALIZER = UNKNOWN;
 
     /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
@@ -594,6 +648,44 @@ class ValkeyGlideCluster
      * @return string The prefixed key, or the key unchanged when no prefix is set
      */
     public function _prefix(string $key): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Serialize a value as PHPRedis does with SERIALIZER_NONE, the only serializer
+     * GLIDE has: a string is returned unchanged, an array as "Array", an object as
+     * "Object", and any other value with PHP's string conversion.
+     *
+     * @param mixed $value The value to serialize
+     * @return string The serialized value
+     */
+    public function _serialize(mixed $value): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Unserialize a value as PHPRedis does with SERIALIZER_NONE: the value is
+     * returned unchanged.
+     *
+     * @param string $value The value to unserialize
+     * @return mixed The value
+     */
+    public function _unserialize(string $value): mixed; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Serialize, then compress a value as PHPRedis does with SERIALIZER_NONE and
+     * COMPRESSION_NONE: the same as _serialize(). The `compression` connection
+     * option does not apply.
+     *
+     * @param mixed $value The value to pack
+     * @return string The packed value
+     */
+    public function _pack(mixed $value): string; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
+
+    /**
+     * Uncompress, then unserialize a value as PHPRedis does with SERIALIZER_NONE and
+     * COMPRESSION_NONE: the value is returned unchanged.
+     *
+     * @param string $value The value to unpack
+     * @return mixed The value
+     */
+    public function _unpack(string $value): mixed; // phpcs:ignore PSR2.Methods.MethodDeclaration.Underscore
 
     /**
      * @see ValkeyGlide::getLastError()

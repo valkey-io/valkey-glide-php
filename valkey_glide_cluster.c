@@ -1765,6 +1765,12 @@ GETOPTION_METHOD_IMPL(ValkeyGlideCluster)
 PREFIX_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */
 
+/* {{{ proto string ValkeyGlideCluster::_serialize(mixed value), mixed
+ * ValkeyGlideCluster::_unserialize(string value), string ValkeyGlideCluster::_pack(mixed value),
+ * mixed ValkeyGlideCluster::_unpack(string value) */
+SERIALIZATION_METHODS_IMPL(ValkeyGlideCluster)
+/* }}} */
+
 /* {{{ proto string|null ValkeyGlideCluster::getLastError() */
 GETLASTERROR_METHOD_IMPL(ValkeyGlideCluster)
 /* }}} */

@@ -879,7 +879,11 @@ static bool fork_guard_exempt(zend_string* name) {
            zend_string_equals_literal_ci(name, "clearLastError") ||
            zend_string_equals_literal_ci(name, "getOption") ||
            zend_string_equals_literal_ci(name, "setOption") ||
-           zend_string_equals_literal_ci(name, "_prefix");
+           zend_string_equals_literal_ci(name, "_prefix") ||
+           zend_string_equals_literal_ci(name, "_serialize") ||
+           zend_string_equals_literal_ci(name, "_unserialize") ||
+           zend_string_equals_literal_ci(name, "_pack") ||
+           zend_string_equals_literal_ci(name, "_unpack");
 }
 
 /* Wrapped methods that create the client or do not use it */

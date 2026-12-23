@@ -97,6 +97,10 @@ if ($pid === 0) {
         $client->getLastError();
         $client->clearLastError();
         $client->getOption(ValkeyGlide::OPT_REPLY_LITERAL);
+        $client->_serialize('x');
+        $client->_unserialize('x');
+        $client->_pack('x');
+        $client->_unpack('x');
     } catch (Throwable $e) {
         exit(5);
     }

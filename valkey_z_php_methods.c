@@ -938,6 +938,11 @@ GETOPTION_METHOD_IMPL(ValkeyGlide)
 PREFIX_METHOD_IMPL(ValkeyGlide)
 /* }}} */
 
+/* {{{ proto string ValkeyGlide::_serialize(mixed value), mixed ValkeyGlide::_unserialize(string
+ * value), string ValkeyGlide::_pack(mixed value), mixed ValkeyGlide::_unpack(string value) */
+SERIALIZATION_METHODS_IMPL(ValkeyGlide)
+/* }}} */
+
 /* {{{ proto string|null ValkeyGlide::getLastError() */
 GETLASTERROR_METHOD_IMPL(ValkeyGlide)
 /* }}} */
