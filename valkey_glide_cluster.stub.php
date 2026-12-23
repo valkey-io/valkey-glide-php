@@ -2060,9 +2060,9 @@ class ValkeyGlideCluster
     public function fcall(string $fn, array $keys = [], array $args = []): mixed;
 
     /**
-     * A call with no keys goes to a random node, replicas included, so a function without the
-     * `no-writes` flag can fail there, and a library loaded just before may not have reached
-     * that replica yet. Pass a key to send the call to the primary that owns its slot.
+     * A call with no keys goes to a random node, replicas included, and a library loaded just
+     * before may not have reached that replica yet. Pass a key to send the call to the primary
+     * that owns its slot.
      *
      * @see ValkeyGlide::fcall_ro
      */
