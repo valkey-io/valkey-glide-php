@@ -13,6 +13,7 @@
 #include "common.h"
 #include "ext/standard/html.h"
 #include "logger.h"
+#include "valkey_glide_commands_common.h"
 #include "valkey_glide_prefix.h"
 #include "zend_exceptions.h"
 
@@ -664,8 +665,27 @@ bool valkey_glide_credential_refresh_if_due(const void* glide_client) {
         return true;
     }
     /* A failure keeps the previous snapshot */
-    valkey_glide_credential_provider_fetch(provider, false);
-    return !script_is_exiting();
+    bool installed = valkey_glide_credential_provider_fetch(provider, false);
+    if (script_is_exiting()) {
+        return false;
+    }
+    /* The core signs a new token only on its refresh timer, and a reconnect uses the last one, so
+     * after the script was idle that token can be signed with credentials that have expired. Sign
+     * one with the new credentials now. This is local: open connections are not re-authenticated,
+     * and the next command only updates the password a reconnect sends. The callable may have
+     * closed or reconnected the client */
+    if (installed && valkey_glide->glide_client == glide_client &&
+        valkey_glide->credential_provider == provider) {
+        CommandResult* result = refresh_iam_token(glide_client, 0);
+        if (!result || result->command_error) {
+            VALKEY_LOG_WARN("credential_provider",
+                            "Could not sign a new IAM token with the renewed credentials");
+        }
+        if (result) {
+            free_command_result(result);
+        }
+    }
+    return true;
 }
 
 bool valkey_glide_credential_client_has_provider(const void* glide_client) {
