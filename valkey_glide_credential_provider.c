@@ -484,16 +484,10 @@ static void log_renewal_failure(valkey_glide_credential_provider_t* provider,
                         exception_class ? ")" : "");
 }
 
-bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
-                                            bool                                throw_on_error) {
-    if (!provider->has_callable || provider->in_call) {
-        if (throw_on_error) {
-            zend_throw_exception(
-                get_valkey_glide_exception_ce(), "credentialProvider cannot be called now", 0);
-        }
-        return false;
-    }
-
+/* fetch() once the provider is marked as running. Sets *freed before it frees the provider */
+static bool call_provider(valkey_glide_credential_provider_t* provider,
+                          bool                                throw_on_error,
+                          volatile bool*                      freed) {
     provider->last_attempt_ms = monotonic_ms();
     zval retval;
     ZVAL_UNDEF(&retval);
