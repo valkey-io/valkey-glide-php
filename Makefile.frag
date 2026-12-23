@@ -57,7 +57,7 @@ endif
 # generator starts, even when the first header is up to date.
 .PHONY: arginfo-parser
 arginfo-parser:
-	@ls -d $(top_srcdir)/build/PHP-Parser-* >/dev/null 2>&1 || php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php
+	@ls -d $(top_srcdir)/build/PHP-Parser-*/lib >/dev/null 2>&1 || php -f $(top_srcdir)/build/gen_stub.php -- -f cluster_scan_cursor.stub.php
 
 cluster_scan_cursor_arginfo.h: cluster_scan_cursor.stub.php | arginfo-parser
 	@php -f $(top_srcdir)/build/gen_stub.php cluster_scan_cursor.stub.php

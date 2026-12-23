@@ -282,7 +282,7 @@ runs:
           for dir in temp download cache; do
             mkdir -p "$PEAR_DIR/$dir"
             # pear, not pecl: pecl applies config-set to its channel, which rejects these settings
-            pear -c "$PEAR_CONFIG" config-set "${dir}_dir" "$PEAR_DIR/$dir"
+            pear -c "$PEAR_CONFIG" config-set "${dir}_dir" "$PEAR_DIR/$dir" || exit 1
           done
           # setup-php's PHP on macOS is owned by the runner user, and root has no Rust toolchain
           pecl -c "$PEAR_CONFIG" install -f "$PACKAGE_FILE" 2>&1 | tee pecl_install.log
