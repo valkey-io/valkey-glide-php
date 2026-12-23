@@ -49,11 +49,13 @@ void valkey_glide_credential_provider_gc(valkey_glide_credential_provider_t* pro
                                          zend_get_gc_buffer*                 buffer);
 
 /*
- * Call the callable now and replace the snapshot. With throw_on_error a failure
- * throws ValkeyGlideException; otherwise the failure is logged, the exception
- * is cleared (unless the callable called exit()) and the previous snapshot
- * stays. Returns whether a new snapshot was installed. The provider may have
- * been freed on return when the callable closed its client.
+ * Call the callable now and replace the snapshot. The callable runs as resolved when the provider
+ * was created, so it keeps the scope of the code that connected. A provider whose callable is
+ * still running, for example suspended in another Fiber, is not called again. With throw_on_error
+ * a failure throws ValkeyGlideException; otherwise the failure is logged, the exception is cleared
+ * (unless the callable called exit()) and the previous snapshot stays. Returns whether a new
+ * snapshot was installed. The provider may have been freed on return when the callable closed its
+ * client.
  */
 bool valkey_glide_credential_provider_fetch(valkey_glide_credential_provider_t* provider,
                                             bool                                throw_on_error);

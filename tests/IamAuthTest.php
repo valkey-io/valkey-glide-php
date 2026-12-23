@@ -601,6 +601,39 @@ class IamAuthTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testCredentialProviderSuspendedInFiberDoesNotBlockOtherCode()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls === 2) {
+                Fiber::suspend();
+            }
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $other = $this->connectWithProvider(fn () => self::PROVIDER_CREDENTIALS);
+        $fiber = new Fiber(fn () => $client->refreshIamToken());
+        $fiber->start();
+        $this->assertTrue($fiber->isSuspended());
+
+        // Code in this Fiber is not inside the suspended callable
+        $key = 'iam_provider_fiber_' . uniqid();
+        $this->assertTrue(is_object($other->multi()), (string) $other->getLastError());
+        $other->set($key, 'value');
+        $this->assertEquals([true], $other->exec());
+        $other->del($key);
+        // The suspended provider is not called again meanwhile
+        $this->assertThrowsMatch(null, fn () => $client->refreshIamToken(), '/cannot be called now/');
+
+        $fiber->resume();
+        $this->assertTrue($fiber->isTerminated());
+        $this->assertEquals(2, $calls);
+        $this->assertConnected($client);
+        $client->close();
+        $other->close();
+    }
+
     public function testCredentialProviderFailureAfterConnectKeepsClient()
     {
         $this->skipIfTlsDisabled();
@@ -892,6 +925,53 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertTrue($thrown === null, "The command threw: $thrown");
         $this->assertTrue($result);
         $this->assertFalse($client->ping());
+    }
+
+    public function testCredentialProviderPrivateMethodKeepsItsScope()
+    {
+        $this->skipIfTlsDisabled();
+
+        // The callable is resolved where the client connects, not where it is called later
+        $owner = new class {
+            public int $calls = 0;
+            private static int $staticCalls = 0;
+
+            private function load(): array
+            {
+                $this->calls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            private static function loadStatic(): array
+            {
+                self::$staticCalls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            public static function staticCalls(): int
+            {
+                return self::$staticCalls;
+            }
+
+            public function connect(array $args, bool $static): ValkeyGlide
+            {
+                $args['credentials']['iamConfig'][ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER] =
+                    $static ? [self::class, 'loadStatic'] : [$this, 'load'];
+                $client = new ValkeyGlide();
+                $client->connect(...$args);
+                return $client;
+            }
+        };
+
+        $client = $owner->connect($this->credentialProviderArgs(null), false);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner->calls);
+        $client->close();
+
+        $client = $owner->connect($this->credentialProviderArgs(null), true);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner::staticCalls());
+        $client->close();
     }
 
     public function testCredentialProviderReferencingItsClientIsCollected()
