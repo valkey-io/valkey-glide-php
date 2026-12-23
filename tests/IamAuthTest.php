@@ -576,6 +576,31 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertEquals(1, $calls, 'The provider was called again right after a slow call');
         $client->close();
     }
+    public function testCredentialProviderClosingItsClientDuringPubSubIntrospection()
+    {
+        $this->skipIfTlsDisabled();
+
+        // pubsub() subcommands send through two paths; each finishes on the client it started with
+        foreach (['channels', 'numpat', 'numsub'] as $subcommand) {
+            $client = null;
+            $calls = 0;
+            $client = $this->connectWithProvider(function () use (&$client, &$calls) {
+                if (++$calls === 2) {
+                    $client->close();
+                }
+                return self::PROVIDER_CREDENTIALS;
+            }, refreshIntervalSeconds: 2);
+            // Due after half the refresh interval
+            usleep(1100000);
+            $result = $subcommand === 'numsub'
+                ? $client->pubsub('numsub', ['iam_provider_channel'])
+                : $client->pubsub($subcommand);
+            $this->assertEquals(2, $calls, "The provider did not run before pubsub('$subcommand')");
+            $this->assertTrue(is_array($result) || is_int($result), "pubsub('$subcommand') did not finish");
+            $this->assertFalse($client->ping());
+        }
+    }
+
     public function testCredentialProviderFailureAfterConnectKeepsClient()
     {
         $this->skipIfTlsDisabled();

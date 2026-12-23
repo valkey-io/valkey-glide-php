@@ -20,6 +20,12 @@ static struct CommandResult* pubsub_send(const void*      connection,
     if (valkey_glide_client_blocked(connection)) {
         return NULL;
     }
+    /* Renew the custom IAM credentials the core will sign with, if due (NUMSUB and SHARDNUMSUB
+     * renew in pubsub_command()). False only when the provider called exit(), which stays
+     * pending: the caller's exception does not replace it */
+    if (!valkey_glide_credential_refresh_if_due(connection)) {
+        return NULL;
+    }
     return command(connection, 0, request_type, argc, args, args_len, NULL, 0, 0);
 }
 
@@ -86,14 +92,6 @@ void valkey_glide_pubsub_impl(INTERNAL_FUNCTION_PARAMETERS, const void* connecti
 
     const char* cmd     = ZSTR_VAL(subcommand);
     size_t      cmd_len = ZSTR_LEN(subcommand);
-    /* CHANNELS, SHARDCHANNELS and NUMPAT call the core directly: renew the custom IAM
-     * credentials it will sign with, if due (NUMSUB and SHARDNUMSUB renew in pubsub_command()) */
-    if ((strcasecmp(cmd, "channels") == 0 || strcasecmp(cmd, "shardchannels") == 0 ||
-         strcasecmp(cmd, "numpat") == 0) &&
-        !valkey_glide_credential_refresh_if_due(connection)) {
-        valkey_glide_run_deferred_closes();
-        RETURN_FALSE;
-    }
 
     if (strcasecmp(cmd, "channels") == 0) {
         // PUBSUB CHANNELS [pattern]
