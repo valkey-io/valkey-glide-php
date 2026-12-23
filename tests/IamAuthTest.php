@@ -1505,6 +1505,47 @@ class IamAuthTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testCredentialProviderRenewalSignsNewTokenAtOnce()
+    {
+        $this->skipIfTlsDisabled();
+        $server = $this->startCaptureServer();
+        if ($server === null) {
+            return;
+        }
+        [$proc, $pipes, $port] = $server;
+        $client = null;
+        try {
+            $calls = 0;
+            // Credentials expiring within the refresh interval are renewed before a command once the
+            // 1 s minimum wait has passed. The default 300 s interval keeps the core's own refresh
+            // timer from signing a token during the test
+            $args = $this->credentialProviderArgs(function () use (&$calls) {
+                $calls++;
+                return [
+                    'accessKeyId' => "AKIATEST$calls",
+                    'secretAccessKey' => "secret$calls",
+                    'sessionToken' => "token$calls",
+                    'expiresAt' => (int) (microtime(true) * 1000) + 60000,
+                ];
+            });
+            $args['addresses'] = [['host' => 'localhost', 'port' => $port]];
+            $client = new ValkeyGlide();
+            $client->connect(...$args);
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 1);
+            usleep(1100000);
+            $client->ping();
+            $this->assertEquals(2, $calls);
+            // The reconnect sends a token signed with the renewed credentials, not the connect token
+            fwrite($pipes[0], "drop\n");
+            $this->assertTrue($this->readCaptureLine($pipes[1], 'DROPPED') !== null);
+            $client->ping();
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 2);
+        } finally {
+            $client?->close();
+            $this->stopCaptureServer($proc, $pipes);
+        }
+    }
+
     /**
      * Invalid providers and results are rejected at connect, before any connection,
      * with messages that do not contain the credentials.
