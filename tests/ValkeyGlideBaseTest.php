@@ -374,7 +374,7 @@ abstract class ValkeyGlideBaseTest extends TestSuite
      * or the default plaintext one when the run uses TLS or a password */
     protected function fixtureTlsConfig(): ?array
     {
-        return $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null;
+        return $this->getTLS() ? ['tls_config' => ['root_certs' => $this->getCaCertificate()]] : null;
     }
 
     protected function plaintextAddresses(): array

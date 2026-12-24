@@ -181,7 +181,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             addresses: $addresses,
             use_tls: $this->getTLS(),
             credentials: $this->getAuth(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+            advanced_config: $this->fixtureTlsConfig()
         );
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
         $valkey_glide->close();
@@ -984,10 +984,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $credentials = $this->getAuth();
         $reconnectStrategy = ['num_of_retries' => 3, 'factor' => 2];
         $clientName = 'comprehensive-test-client';
-        $advancedConfig = ['connection_timeout' => 5000];
-        if ($this->getTLS()) {
-            $advancedConfig['tls_config'] = ['use_insecure_tls' => true];
-        }
+        $advancedConfig = ['connection_timeout' => 5000] + ($this->fixtureTlsConfig() ?? []);
 
         $valkey_glide = new ValkeyGlideCluster(
             addresses: $addresses,
@@ -2300,7 +2297,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testPhpRedisStyleConstructorReadsFromPrimary()
     {
         // PHPRedis RedisCluster reads from primaries until OPT_SLAVE_FAILOVER says otherwise
-        $context = $this->getTLS() ? ['ssl' => ['verify_peer' => false]] : null;
+        $context = $this->getTLS() ? ['ssl' => ['cafile' => self::TLS_CERTIFICATE_PATH]] : null;
         $client  = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth(), context: $context);
         $key    = 'test_phpredis_style_read_from_' . uniqid();
 
