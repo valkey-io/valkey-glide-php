@@ -2418,11 +2418,8 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testOptReplyLiteralLegacyValue()
     {
         // 1 was OPT_REPLY_LITERAL before it moved to the PHPRedis value 8. setOption() still accepts it
-        // with a bool value and emits E_DEPRECATED; an int value is PHPRedis OPT_SERIALIZER. While
-        // OPT_REPLY_LITERAL was turned on through option 1, getOption(1) answers true and emits
-        // E_DEPRECATED; otherwise, with OPT_REPORT_SERIALIZER on, it answers SERIALIZER_NONE, so Laravel
-        // never sees a serializer. testOptSerializerDefault covers OPT_REPORT_SERIALIZER off.
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true));
+        // with a bool value and emits E_DEPRECATED; an int value is PHPRedis OPT_SERIALIZER.
+        // getOption(1) always answers SERIALIZER_NONE, without a notice.
         $deprecations = [];
         set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
             $deprecations[] = $errstr;
@@ -2432,49 +2429,32 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         try {
             $this->assertTrue($this->valkey_glide->setOption(1, true));
             $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
             $this->assertEquals(1, count($deprecations));
-            $this->assertTrue($this->valkey_glide->getOption(1));
-            $this->assertEquals(2, count($deprecations));
 
+            // An int or null sets OPT_SERIALIZER and leaves OPT_REPLY_LITERAL alone
             $this->assertFalse($this->valkey_glide->setOption(1, 1)); // Redis::SERIALIZER_PHP
+            $this->assertTrue($this->valkey_glide->setOption(1, ValkeyGlide::SERIALIZER_NONE));
+            $this->assertTrue($this->valkey_glide->setOption(1, null)); // null is 0, as in PHPRedis
             $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
-            $this->assertTrue($this->valkey_glide->getOption(1));
-            $this->assertEquals(3, count($deprecations));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+            $this->assertEquals(1, count($deprecations));
 
             $this->assertTrue($this->valkey_glide->setOption(1, false));
             $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-            $this->assertEquals(4, count($deprecations));
-
-            // Setting OPT_SERIALIZER, or OPT_REPLY_LITERAL through its PHPRedis value, ends the legacy use
-            $this->assertTrue($this->valkey_glide->setOption(1, true));
-            $this->assertTrue($this->valkey_glide->setOption(1, 0));
-            $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-
-            $this->assertTrue($this->valkey_glide->setOption(1, true));
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-
-            $this->assertTrue($this->valkey_glide->setOption(1, true));
-            $this->assertTrue($this->valkey_glide->setOption(1, null)); // null is 0, as in PHPRedis
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-            $this->assertEquals(7, count($deprecations));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
+            $this->assertEquals(2, count($deprecations));
         } finally {
             restore_error_handler();
             $this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
-            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false);
         }
     }
 
     public function testOptSerializer()
     {
-        // Option 1 is PHPRedis OPT_SERIALIZER and 0 is SERIALIZER_NONE, but neither constant is defined
-        // until the next major release, when getOption(1) answers 0 by default.
-        $this->assertFalse(defined('ValkeyGlide::OPT_SERIALIZER'));
-        $this->assertFalse(defined('ValkeyGlide::SERIALIZER_NONE'));
+        $this->assertEquals(1, ValkeyGlide::OPT_SERIALIZER); // Same as PHPRedis
+        $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === 0); // Same as PHPRedis
 
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true));
         $deprecations = [];
         set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
             $deprecations[] = $errstr;
@@ -2483,117 +2463,37 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         try {
             // getOption() answers with an int, which PHPRedis code compares strictly
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlide::OPT_SERIALIZER));
 
-            $this->assertTrue($this->valkey_glide->setOption(1, 0));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SERIALIZER, ValkeyGlide::SERIALIZER_NONE));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlide::OPT_SERIALIZER));
 
             // Values are converted to an int as in PHPRedis
-            $this->assertTrue($this->valkey_glide->setOption(1, '0'));
+            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SERIALIZER, '0'));
 
             // GLIDE has no other serializer: 1 is Redis::SERIALIZER_PHP, 2 Redis::SERIALIZER_IGBINARY
-            $this->assertFalse($this->valkey_glide->setOption(1, 1));
-            $this->assertFalse($this->valkey_glide->setOption(1, 2));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
+            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlide::OPT_SERIALIZER, 1));
+            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlide::OPT_SERIALIZER, 2));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlide::OPT_SERIALIZER));
 
             // OPT_REPLY_LITERAL set through its PHPRedis value does not change OPT_SERIALIZER
             $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, true));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(ValkeyGlide::OPT_SERIALIZER));
             $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
 
             $this->assertEquals([], $deprecations);
         } finally {
             restore_error_handler();
             $this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
-            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false);
         }
     }
 
-    public function testOptReportSerializer()
+    public function testOptReportSerializerRemoved()
     {
-        $this->assertEquals(102, ValkeyGlide::OPT_REPORT_SERIALIZER); // GLIDE-only
-        $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_REPORT_SERIALIZER));
-
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true));
-        $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPORT_SERIALIZER));
-
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false));
-        $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_REPORT_SERIALIZER));
-    }
-
-    public function testOptSerializerDefault()
-    {
-        // With OPT_REPORT_SERIALIZER off, getOption(1) keeps answering the OPT_REPLY_LITERAL bool, and
-        // emits E_DEPRECATED since it answers SERIALIZER_NONE in the next major release. Setting
-        // OPT_SERIALIZER and OPT_REPLY_LITERAL (8) emits nothing.
-        $deprecations = [];
-        set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
-            $deprecations[] = $errstr;
-            return true;
-        }, E_DEPRECATED);
-
-        try {
-            $this->assertTrue(false === $this->valkey_glide->getOption(1));
-            $this->assertEquals(1, count($deprecations));
-            $this->assertStringContains('OPT_REPORT_SERIALIZER', $deprecations[0]);
-
-            $this->assertTrue($this->valkey_glide->setOption(1, 0));
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, true));
-            $this->assertEquals(1, count($deprecations));
-            $this->assertTrue(true === $this->valkey_glide->getOption(1));
-            $this->assertEquals(2, count($deprecations));
-            $this->assertStringContains('OPT_REPORT_SERIALIZER', $deprecations[1]);
-
-            // While OPT_REPLY_LITERAL is on through option 1, the answer is true either way and the
-            // notice is option 1's
-            $this->assertTrue($this->valkey_glide->setOption(1, true));
-            $this->assertTrue(true === $this->valkey_glide->getOption(1));
-            $this->assertEquals(4, count($deprecations));
-            $this->assertStringContains('Option 1 is deprecated', $deprecations[3]);
-
-            $this->assertTrue($this->valkey_glide->setOption(1, false));
-            $this->assertTrue(false === $this->valkey_glide->getOption(1));
-            $this->assertEquals(6, count($deprecations));
-            $this->assertStringContains('OPT_REPORT_SERIALIZER', $deprecations[5]);
-
-            // No notice with OPT_REPORT_SERIALIZER on, and the bool again once it is off
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-            $this->assertEquals(6, count($deprecations));
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false));
-            $this->assertTrue(false === $this->valkey_glide->getOption(1));
-            $this->assertEquals(7, count($deprecations));
-        } finally {
-            restore_error_handler();
-            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
-            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false);
-        }
-
-        // An error handler that throws on the notice makes getOption(1) throw
-        set_error_handler(function (int $errno, string $errstr): bool {
-            throw new ErrorException($errstr, 0, $errno);
-        }, E_DEPRECATED);
-        try {
-            $this->assertThrowsMatch($this->valkey_glide, function (ValkeyGlide $client) {
-                $client->getOption(1);
-            }, '/will return 0/');
-        } finally {
-            restore_error_handler();
-        }
-
-        // The answer is the setting before the notice, even if the handler changes it
-        $client = $this->valkey_glide;
-        set_error_handler(function () use ($client): bool {
-            $client->setOption(ValkeyGlide::OPT_REPLY_LITERAL, true);
-            return true;
-        }, E_DEPRECATED);
-        try {
-            $this->assertTrue(false === $client->getOption(1));
-            $this->assertTrue($client->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
-        } finally {
-            restore_error_handler();
-            $client->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
-        }
+        // getOption(OPT_SERIALIZER) answers SERIALIZER_NONE by default, so the 1.x opt-in is gone
+        $this->assertFalse(defined('ValkeyGlide::OPT_REPORT_SERIALIZER'));
+        $this->assertFalse($this->valkey_glide->setOption(102, true));
+        $this->assertFalse($this->valkey_glide->getOption(102));
     }
 
     public function testOptCompression()
@@ -2614,8 +2514,10 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testLaravelPackingChecksWithAliasedClient()
     {
         // Laravel's PacksPhpRedisValues::serialized() and compressed(), with Redis aliased to ValkeyGlide
-        // by registerPHPRedisAliases(). OPT_SERIALIZER is not defined, so serialized() stays false
-        // without OPT_REPORT_SERIALIZER and without a deprecation notice, as before.
+        // by registerPHPRedisAliases(): both are false, without a deprecation notice, even after the
+        // deprecated setOption(1, true)
+        @$this->valkey_glide->setOption(1, true);
+        $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
         $deprecations = [];
         set_error_handler(function (int $errno, string $errstr) use (&$deprecations): bool {
             $deprecations[] = $errstr;
@@ -2624,15 +2526,16 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         try {
             $serialized = defined('ValkeyGlide::OPT_SERIALIZER') &&
-                $this->valkey_glide->getOption(constant('ValkeyGlide::OPT_SERIALIZER')) !==
-                constant('ValkeyGlide::SERIALIZER_NONE');
+                $this->valkey_glide->getOption(ValkeyGlide::OPT_SERIALIZER) !== ValkeyGlide::SERIALIZER_NONE;
             $compressed = defined('ValkeyGlide::OPT_COMPRESSION') &&
                 $this->valkey_glide->getOption(ValkeyGlide::OPT_COMPRESSION) !== ValkeyGlide::COMPRESSION_NONE;
+            $this->assertTrue(defined('ValkeyGlide::OPT_SERIALIZER'));
             $this->assertFalse($serialized);
             $this->assertFalse($compressed);
             $this->assertEquals([], $deprecations);
         } finally {
             restore_error_handler();
+            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
         }
     }
 
@@ -2709,7 +2612,6 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     {
         // An error handler that throws on the deprecation notice makes setOption(1, ...) throw, and the
         // setting must stay as it was.
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, true));
         set_error_handler(function (int $errno, string $errstr): bool {
             throw new ErrorException($errstr, 0, $errno);
         }, E_DEPRECATED);
@@ -2719,22 +2621,10 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $client->setOption(1, true);
             }, '/Option 1 is deprecated/');
             $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_REPLY_LITERAL));
-            $this->assertTrue(0 === $this->valkey_glide->getOption(1));
-
-            // getOption(1) throws the same way while OPT_REPLY_LITERAL is on through option 1
-            set_error_handler(fn (): bool => true, E_DEPRECATED);
-            try {
-                $this->assertTrue($this->valkey_glide->setOption(1, true));
-            } finally {
-                restore_error_handler();
-            }
-            $this->assertThrowsMatch($this->valkey_glide, function (ValkeyGlide $client) {
-                $client->getOption(1);
-            }, '/Option 1 is deprecated/');
+            $this->assertTrue(ValkeyGlide::SERIALIZER_NONE === $this->valkey_glide->getOption(1));
         } finally {
             restore_error_handler();
             $this->valkey_glide->setOption(ValkeyGlide::OPT_REPLY_LITERAL, false);
-            $this->valkey_glide->setOption(ValkeyGlide::OPT_REPORT_SERIALIZER, false);
         }
     }
 
