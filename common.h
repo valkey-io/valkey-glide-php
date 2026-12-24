@@ -447,9 +447,9 @@ struct batch_command {
 
 /* Client runtime options - matching PHPRedis behavior */
 typedef enum {
-    /* PHPRedis OPT_SERIALIZER; GLIDE only has SERIALIZER_NONE. A bool value is GLIDE's old,
-     * deprecated value 1 of OPT_REPLY_LITERAL (now 8, as in PHPRedis). Remove that use in the next
-     * major release. */
+    /* PHPRedis OPT_SERIALIZER; GLIDE only has SERIALIZER_NONE. setOption() with a
+     * bool value is GLIDE's old, deprecated value 1 of OPT_REPLY_LITERAL (now 8, as in PHPRedis).
+     * Remove that use in the next major release. */
     VALKEY_GLIDE_OPT_SERIALIZER     = 1,
     VALKEY_GLIDE_OPT_PREFIX         = 2, /* Key prefix applied to every key argument */
     VALKEY_GLIDE_OPT_SCAN           = 4, /* SCAN behaviour: the SCAN_* bits */
@@ -513,9 +513,6 @@ typedef struct {
     zend_long    opt_slave_failover; /* OPT_SLAVE_FAILOVER: cluster only, FAILOVER_* mode */
     bool read_from_az; /* read_from is an AZ strategy, which no FAILOVER_* mode matches exactly */
     bool server_assisted_cache; /* client_side_cache has server_assisted: keep CLIENT TRACKING on */
-    /* OPT_REPLY_LITERAL was last set through the deprecated option 1, so getOption(1) answers
-     * true instead of SERIALIZER_NONE while it is on */
-    bool legacy_reply_literal;
 
     /* Serialized connection request, kept so OPT_SLAVE_FAILOVER can recreate the client with a
      * different read_from. Cluster only; NULL for standalone clients. */

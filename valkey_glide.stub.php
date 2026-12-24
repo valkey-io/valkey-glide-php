@@ -378,12 +378,9 @@ class ValkeyGlide
      * Runtime option: value serializer (PHPRedis OPT_SERIALIZER).
      * GLIDE never serializes values, so SERIALIZER_NONE is the only serializer:
      * setOption() accepts it and returns false for any other, and getOption()
-     * returns it. A bool value is the deprecated value 1 of OPT_REPLY_LITERAL;
-     * while OPT_REPLY_LITERAL was turned on that way, getOption() returns true
-     * instead and emits E_DEPRECATED. Code that checks for SERIALIZER_NONE, such
-     * as Laravel's PhpRedis connection, then takes it for an active serializer
-     * (Laravel would store arrays as "Array"), so use OPT_REPLY_LITERAL (8) instead.
-     * Before, getOption(1) returned the OPT_REPLY_LITERAL bool in every state.
+     * always returns it. setOption() with a bool value is the deprecated value 1 of
+     * OPT_REPLY_LITERAL: it still sets that option and emits E_DEPRECATED. Use
+     * OPT_REPLY_LITERAL (8) to set and read it.
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_SERIALIZER
