@@ -86,11 +86,16 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         parent::__construct($host, $port, $auth, $tls);
     }
 
-    private function buildSubscriberCommand($script, ...$args)
+    private function skipIfSubscriberScriptCannotConnect(): void
     {
         if ($this->getTLS() || $this->getAuth()) {
             $this->markTestSkipped('The subscriber script connects without TLS or credentials');
         }
+    }
+
+    private function buildSubscriberCommand($script, ...$args)
+    {
+        $this->skipIfSubscriberScriptCannotConnect();
         $seed = $this->reachableClusterAddress();
         array_unshift($args, $seed['host'], $seed['port']);
         $extension_path = __DIR__ . '/../modules/valkey_glide.so';
@@ -942,6 +947,7 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
             $this->markTestSkipped('Sharded pub/sub requires Valkey/Redis 7.0+');
             return;
         }
+        $this->skipIfSubscriberScriptCannotConnect();
 
         $suffix   = uniqid();
         $channel  = 'test_shardnumsub_' . $suffix;
@@ -983,6 +989,7 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
      */
     public function testPubSubNumSub()
     {
+        $this->skipIfSubscriberScriptCannotConnect();
         $suffix      = uniqid();
         $channel     = 'test_numsub_' . $suffix;
         $idle        = 'test_numsub_idle_' . $suffix;

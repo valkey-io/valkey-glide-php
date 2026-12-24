@@ -149,21 +149,32 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $valkey_glide?->close();
     }
 
+    /* The configured server and the replicas it reports. The tests that use them connect without TLS
+     * or credentials */
+    private function primaryAndReplicaAddresses(): array
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('Connects without TLS or credentials');
+        }
+        $addresses = [['host' => $this->getHost(), 'port' => $this->getPort()]];
+        foreach ($this->valkey_glide->info('replication') as $field => $value) {
+            if (preg_match('/^slave\d+$/', $field) && preg_match('/ip=([^,]+),port=(\d+)/', $value, $replica)) {
+                $addresses[] = ['host' => $replica[1], 'port' => (int) $replica[2]];
+            }
+        }
+        if (count($addresses) < 2) {
+            $this->markTestSkipped('The server has no replicas');
+        }
+        return $addresses;
+    }
+
     public function testConstructorWithMultipleAddresses()
     {
         // Test constructor with multiple addresses for failover
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses());
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithTlsDisabled()
@@ -283,35 +294,19 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testConstructorWithReadFromPrimary()
     {
         // Test constructor with READ_FROM_PRIMARY strategy
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithReadFromPreferReplica()
     {
         // Test constructor with READ_FROM_PREFER_REPLICA strategy
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses(), read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA);
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithRequestTimeout()

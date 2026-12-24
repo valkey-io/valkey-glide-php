@@ -2300,7 +2300,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testPhpRedisStyleConstructorReadsFromPrimary()
     {
         // PHPRedis RedisCluster reads from primaries until OPT_SLAVE_FAILOVER says otherwise
-        $client = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth());
+        $context = $this->getTLS() ? ['ssl' => ['verify_peer' => false]] : null;
+        $client  = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth(), context: $context);
         $key    = 'test_phpredis_style_read_from_' . uniqid();
 
         try {
@@ -2679,6 +2680,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $key = 'test_opt_slave_failover_reconstruct_' . uniqid();
         $reconstruct = fn () => $client->__construct(
             addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            advanced_config: $this->fixtureTlsConfig(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
         );
@@ -2716,6 +2719,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 $client = null; // keep the client for the next pass
                 $client = new ValkeyGlideCluster(
                     addresses: $this->getClusterAddresses(),
+                    use_tls: $this->getTLS(),
+                    advanced_config: $this->fixtureTlsConfig(),
                     credentials: $this->getAuth(),
                     persistent: true,
                 );
@@ -2735,6 +2740,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // AZ affinity reports the nearest mode, but setting it would have to replace the routing
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            advanced_config: $this->fixtureTlsConfig(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a',
@@ -2760,6 +2767,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         try {
             $client = new ValkeyGlideCluster(
                 addresses: $this->getClusterAddresses(),
+                use_tls: $this->getTLS(),
+                advanced_config: $this->fixtureTlsConfig(),
                 credentials: ['username' => $user, 'password' => 'old_password'],
             );
             $this->assertEquals('OK', $client->updateConnectionPassword('new_password', false));
@@ -2784,6 +2793,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         try {
             $client = new ValkeyGlideCluster(
                 addresses: $this->getClusterAddresses(),
+                use_tls: $this->getTLS(),
+                advanced_config: $this->fixtureTlsConfig(),
                 credentials: ['username' => $user, 'password' => 'old_password'],
             );
             try {
@@ -2805,6 +2816,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            advanced_config: $this->fixtureTlsConfig(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a'

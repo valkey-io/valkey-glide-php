@@ -372,6 +372,11 @@ abstract class ValkeyGlideBaseTest extends TestSuite
 
     /* For a client built without the fixture's TLS settings or credentials: the configured server,
      * or the default plaintext one when the run uses TLS or a password */
+    protected function fixtureTlsConfig(): ?array
+    {
+        return $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null;
+    }
+
     protected function plaintextAddresses(): array
     {
         $port = $this->getTLS() || $this->getAuth() ? self::STANDALONE_PORT : $this->getPort();
