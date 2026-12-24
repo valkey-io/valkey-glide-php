@@ -833,7 +833,7 @@ class ClientSideCacheTest extends ValkeyGlideBaseTest
         }, 'csc_closed_holder_key');
 
         $before = $this->valkey_glide->getStatistics()['persistent_clients_kept'];
-        @$client->get($key);
+        $this->assertThrowsGlideException('Client is closed', fn () => $client->get($key));
         $this->assertEquals($before, $this->valkey_glide->getStatistics()['persistent_clients_kept']);
     }
 
