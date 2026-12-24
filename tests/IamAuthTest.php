@@ -1319,6 +1319,234 @@ class IamAuthTest extends ValkeyGlideBaseTest
     }
 
     /**
+     * Read lines from the capture server until one starts with $prefix. Returns the rest of
+     * that line, or null if none comes within $timeout seconds. The lines it passes are added
+     * to $skipped.
+     */
+    private function readCaptureLine($stream, string $prefix, int $timeout = 10, string &$skipped = ''): ?string
+    {
+        // The stream is not blocking, so a line the child stops writing half way ends at the deadline
+        $deadline = microtime(true) + $timeout;
+        $line = '';
+        while (microtime(true) < $deadline) {
+            $read = [$stream];
+            $write = $except = null;
+            if (!stream_select($read, $write, $except, 0, 200000)) {
+                continue;
+            }
+            $chunk = fgets($stream);
+            if ($chunk === false) {
+                if (feof($stream)) {
+                    return null;
+                }
+                continue;
+            }
+            $line .= $chunk;
+            if (!str_ends_with($line, "\n")) {
+                continue;
+            }
+            if (str_starts_with($line, $prefix)) {
+                return rtrim(substr($line, strlen($prefix)));
+            }
+            $skipped .= $line;
+            $line = '';
+        }
+        return null;
+    }
+
+    /**
+     * Start tests/scripts/credential_capture_server.php, a TLS endpoint that prints the IAM
+     * tokens clients authenticate with. Returns the process, its pipes and its port, or null
+     * after failing the test.
+     */
+    private function startCaptureServer(): ?array
+    {
+        if (!function_exists('proc_open')) {
+            $this->markTestSkipped('proc_open is not available');
+        }
+        $certificates = dirname(self::TLS_CERTIFICATE_PATH);
+        $cmd = [
+            PHP_BINARY,
+            '-n',
+            __DIR__ . '/scripts/credential_capture_server.php',
+            "$certificates/server.crt",
+            "$certificates/server.key",
+        ];
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        if (!is_resource($proc)) {
+            $this->fail('Could not start the capture server process');
+            return null;
+        }
+        stream_set_blocking($pipes[1], false);
+        $output = '';
+        $port = $this->readCaptureLine($pipes[1], 'PORT ', 10, $output);
+        if ($port === null) {
+            // The script may still be exiting: its status is only known once it has
+            $status = proc_get_status($proc);
+            for ($wait = 0; $status['running'] && $wait < 60; $wait++) {
+                usleep(50000);
+                $status = proc_get_status($proc);
+            }
+            $this->stopCaptureServer($proc, $pipes);
+            // Status 77 is the script saying TLS is not available. Anything else is a broken fixture
+            if ($status['exitcode'] === 77) {
+                $this->markTestSkipped('TLS is not available to PHP');
+            }
+            $this->fail("The capture server did not start (exit status {$status['exitcode']}): $output");
+            return null;
+        }
+        return [$proc, $pipes, (int) $port];
+    }
+
+    private function stopCaptureServer($proc, array $pipes): void
+    {
+        // The server exits when its stdin closes
+        fclose($pipes[0]);
+        $deadline = microtime(true) + 3;
+        while (proc_get_status($proc)['running'] && microtime(true) < $deadline) {
+            usleep(50000);
+        }
+        if (proc_get_status($proc)['running']) {
+            proc_terminate($proc, 9);
+        }
+        fclose($pipes[1]);
+        proc_close($proc);
+    }
+
+    /**
+     * The query parameters of an IAM token, with their values as sent (still encoded).
+     */
+    private function tokenParameters(string $token): array
+    {
+        $params = [];
+        foreach (explode('&', explode('/?', $token, 2)[1] ?? '') as $pair) {
+            [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $params[$name] = $value;
+        }
+        return $params;
+    }
+
+    /**
+     * Check that a token carries the access key ID, session token and signature of the
+     * $number-th credentials the test provider returned: AKIATEST<n>, token<n> and secret<n>.
+     */
+    private function assertTokenSignedWithCredentials(string $token, int $number): void
+    {
+        $params = $this->tokenParameters($token);
+        $this->assertEquals("AKIATEST$number", explode('/', rawurldecode($params['X-Amz-Credential'] ?? ''))[0]);
+        $this->assertEquals("token$number", rawurldecode($params['X-Amz-Security-Token'] ?? ''));
+        $this->assertEquals($this->expectedSignature($token, "secret$number"), $params['X-Amz-Signature'] ?? '');
+    }
+
+    /**
+     * The X-Amz-Signature a token has when signed with $secret: AWS Signature Version 4 for a
+     * query string request with an empty body.
+     */
+    private function expectedSignature(string $token, string $secret): string
+    {
+        $host = explode('/?', $token, 2)[0];
+        $params = $this->tokenParameters($token);
+        unset($params['X-Amz-Signature']);
+        ksort($params, SORT_STRING);
+        $canonicalQuery = implode('&', array_map(fn ($name) => "$name={$params[$name]}", array_keys($params)));
+        $canonicalRequest = "GET\n/\n$canonicalQuery\nhost:$host\n\nhost\n" . hash('sha256', '');
+        [, $date, $region, $service] = explode('/', rawurldecode($params['X-Amz-Credential']));
+        $stringToSign = "AWS4-HMAC-SHA256\n{$params['X-Amz-Date']}\n$date/$region/$service/aws4_request\n"
+            . hash('sha256', $canonicalRequest);
+        $key = "AWS4$secret";
+        foreach ([$date, $region, $service, 'aws4_request'] as $part) {
+            $key = hash_hmac('sha256', $part, $key, true);
+        }
+        return hash_hmac('sha256', $stringToSign, $key);
+    }
+
+    /**
+     * The tokens the core sends are signed with the credentials the provider returned (access
+     * key ID, session token and secret): when connecting, and when it reconnects after
+     * refreshIamToken(). The test server accepts any token, so a stand-in server captures them.
+     */
+    public function testCredentialProviderSignsTokensWithItsCredentials()
+    {
+        $this->skipIfTlsDisabled();
+
+        $server = $this->startCaptureServer();
+        if ($server === null) {
+            return;
+        }
+        [$proc, $pipes, $port] = $server;
+        $client = null;
+        try {
+            $calls = 0;
+            $args = $this->credentialProviderArgs(function () use (&$calls) {
+                $calls++;
+                return [
+                    'accessKeyId' => "AKIATEST$calls",
+                    'secretAccessKey' => "secret$calls",
+                    'sessionToken' => "token$calls",
+                ];
+            });
+            $args['addresses'] = [['host' => 'localhost', 'port' => $port]];
+            $client = new ValkeyGlide();
+            $client->connect(...$args);
+
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 1);
+
+            // The new token is kept for the next reconnect: drop the connection to see it
+            $client->refreshIamToken();
+            fwrite($pipes[0], "drop\n");
+            $this->assertTrue($this->readCaptureLine($pipes[1], 'DROPPED') !== null);
+            // The command that finds the connection dropped makes the core reconnect, and may fail
+            $client->ping();
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 2);
+            $this->assertEquals(2, $calls);
+        } finally {
+            $client?->close();
+            $this->stopCaptureServer($proc, $pipes);
+        }
+    }
+
+    public function testCredentialProviderRenewalSignsNewTokenAtOnce()
+    {
+        $this->skipIfTlsDisabled();
+        $server = $this->startCaptureServer();
+        if ($server === null) {
+            return;
+        }
+        [$proc, $pipes, $port] = $server;
+        $client = null;
+        try {
+            $calls = 0;
+            // Credentials expiring within the refresh interval are renewed before a command once the
+            // 1 s minimum wait has passed. The default 300 s interval keeps the core's own refresh
+            // timer from signing a token during the test
+            $args = $this->credentialProviderArgs(function () use (&$calls) {
+                $calls++;
+                return [
+                    'accessKeyId' => "AKIATEST$calls",
+                    'secretAccessKey' => "secret$calls",
+                    'sessionToken' => "token$calls",
+                    'expiresAt' => (int) (microtime(true) * 1000) + 60000,
+                ];
+            });
+            $args['addresses'] = [['host' => 'localhost', 'port' => $port]];
+            $client = new ValkeyGlide();
+            $client->connect(...$args);
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 1);
+            usleep(1100000);
+            $client->ping();
+            $this->assertEquals(2, $calls);
+            // The reconnect sends a token signed with the renewed credentials, not the connect token
+            fwrite($pipes[0], "drop\n");
+            $this->assertTrue($this->readCaptureLine($pipes[1], 'DROPPED') !== null);
+            $client->ping();
+            $this->assertTokenSignedWithCredentials((string) $this->readCaptureLine($pipes[1], 'AUTH '), 2);
+        } finally {
+            $client?->close();
+            $this->stopCaptureServer($proc, $pipes);
+        }
+    }
+
+    /**
      * Invalid providers and results are rejected at connect, before any connection,
      * with messages that do not contain the credentials.
      */
