@@ -458,9 +458,6 @@ typedef enum {
     VALKEY_GLIDE_OPT_REPLY_LITERAL  = 8, /* Return "OK" string instead of true for Ok responses */
     /* Throw on a request timeout or lost connection; GLIDE-only, far from PHPRedis's values */
     VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR = 100,
-    /* psubscribe() callbacks get ($client, $pattern, $channel, $message), as in PHPRedis;
-     * GLIDE-only */
-    VALKEY_GLIDE_OPT_PSUBSCRIBE_PHPREDIS_ORDER = 101,
     /* GLIDE-only: getOption(OPT_SERIALIZER) answers SERIALIZER_NONE instead of the deprecated
      * OPT_REPLY_LITERAL bool. TODO(#575): remove when that becomes the default. */
     VALKEY_GLIDE_OPT_REPORT_SERIALIZER = 102,
@@ -544,8 +541,7 @@ typedef struct {
     pid_t client_pid; /* process that created glide_client (fork detection) */
     bool  closed;     /* close() was called; read only while glide_client is NULL */
 
-    bool throw_on_io_error;   /* OPT_THROW_ON_IO_ERROR */
-    bool psubscribe_phpredis; /* OPT_PSUBSCRIBE_PHPREDIS_ORDER */
+    bool throw_on_io_error; /* OPT_THROW_ON_IO_ERROR */
     /* Core error type (Timeout or Disconnect) and message of the last request of the current
      * method call that timed out or lost its connection; 0 and NULL if none. Captured when the
      * error is noted, so a later error recorded by a destructor or a deferred close cannot

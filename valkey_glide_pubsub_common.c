@@ -349,10 +349,7 @@ void pubsub_callback_handler(uintptr_t      client_ptr,
 }
 
 // Register callback
-void php_register_pubsub_callback(uintptr_t client_ptr,
-                                  zval*     callback,
-                                  zval*     client_obj,
-                                  bool      phpredis_order) {
+void php_register_pubsub_callback(uintptr_t client_ptr, zval* callback, zval* client_obj) {
     init_pubsub_callbacks();
 
     char client_key[32];
@@ -386,7 +383,6 @@ void php_register_pubsub_callback(uintptr_t client_ptr,
     info->unsub_type        = REQUEST_TYPE_UNSUBSCRIBE;
     info->client_closed     = false;
     info->owner_thread      = current_thread_id();
-    info->phpredis_order    = phpredis_order;
 
     // Store the pointer, replacing any earlier entry in the same critical
     // section (so the push callback never finds the key missing in between),
@@ -551,15 +547,13 @@ static void subscribe_blocking_loop(uintptr_t connection, enum RequestType unsub
         }
 
         if (msg) {
-            /* A pattern message calls ($client, $channel, $message, $pattern), or with
-             * OPT_PSUBSCRIBE_PHPREDIS_ORDER ($client, $pattern, $channel, $message) as PHPRedis
+            /* A pattern message calls ($client, $pattern, $channel, $message) as PHPRedis
              * does; any other message calls ($client, $channel, $message). Decide by the
              * message kind: msg->pattern is NULL for the empty pattern, which gets "" */
-            bool is_pmessage   = msg->kind == PUBSUB_KIND_PMESSAGE;
-            bool pattern_first = is_pmessage && info->phpredis_order;
-            int  arg_count     = is_pmessage ? 4 : 3;
-            int  channel_arg   = pattern_first ? 2 : 1;
-            int  pattern_arg   = pattern_first ? 1 : 3;
+            bool is_pmessage = msg->kind == PUBSUB_KIND_PMESSAGE;
+            int  arg_count   = is_pmessage ? 4 : 3;
+            int  channel_arg = is_pmessage ? 2 : 1;
+            int  pattern_arg = 1;
             zval args[4];
 
             args[0] = info->client_obj;
@@ -679,8 +673,7 @@ static int execute_subscribe_command(const void*      connection,
                                      const char*      error_prefix,
                                      zval*            return_value,
                                      zval*            client_obj,
-                                     zval*            callback,
-                                     bool             phpredis_order) {
+                                     zval*            callback) {
     uint32_t      item_count = 0;
     zend_string** items      = pubsub_strings_from_array(Z_ARRVAL_P(items_array), &item_count);
     if (!items) {
@@ -697,7 +690,7 @@ static int execute_subscribe_command(const void*      connection,
         ZVAL_FALSE(return_value);
         return 0;
     }
-    php_register_pubsub_callback((uintptr_t) connection, callback, client_obj, phpredis_order);
+    php_register_pubsub_callback((uintptr_t) connection, callback, client_obj);
 
     uint32_t       total_args = item_count + 1;
     uintptr_t*     args       = emalloc(total_args * sizeof(uintptr_t));
@@ -890,8 +883,7 @@ void valkey_glide_subscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conne
                               "Subscribe command failed",
                               return_value,
                               ZEND_THIS,
-                              callback,
-                              false);
+                              callback);
 }
 
 // PSubscribe implementation
@@ -919,41 +911,6 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
         RETURN_FALSE;
     }
 
-    /* TODO(#573): in 2.0 the PHPRedis order is the only one; drop the option and this notice */
-    valkey_glide_object* valkey_glide =
-        VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, ZEND_THIS);
-    bool phpredis_order = valkey_glide->psubscribe_phpredis;
-    /* psubscribe([]) fails without subscribing, so it gets no notice */
-    if (!phpredis_order && zend_hash_num_elements(Z_ARRVAL_P(patterns)) > 0) {
-        php_error_docref(NULL,
-                         E_DEPRECATED,
-                         "The callback is called as ($client, $channel, $message, $pattern); set "
-                         "OPT_PSUBSCRIBE_PHPREDIS_ORDER to get ($client, $pattern, $channel, "
-                         "$message), the PHPRedis order and the default in 2.0");
-        /* An error handler that throws on the notice stops the call before it subscribes */
-        if (EG(exception)) {
-            RETURN_FALSE;
-        }
-        /* The error handler may have closed the client, or closed it and connected again:
-         * take the client the object has now, and check it again as the method did */
-        connection = valkey_glide->glide_client;
-        valkey_glide_call_adopt(valkey_glide);
-        if (!connection) {
-            zend_throw_exception(get_valkey_glide_exception_ce(), "Client not connected", 0);
-            RETURN_FALSE;
-        }
-        valkey_glide_mark_connection_state_changed(valkey_glide);
-        if (is_client_in_subscribe_mode((uintptr_t) connection)) {
-            zend_throw_exception(
-                get_valkey_glide_exception_ce(),
-                "Client is in subscribe mode. Only unsubscribe commands are allowed.",
-                0);
-            RETURN_FALSE;
-        }
-        /* The handler may also have set the option the notice names */
-        phpredis_order = valkey_glide->psubscribe_phpredis;
-    }
-
     execute_subscribe_command(connection,
                               patterns,
                               timeout_ms,
@@ -963,8 +920,7 @@ void valkey_glide_psubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               "PSubscribe command failed",
                               return_value,
                               ZEND_THIS,
-                              callback,
-                              phpredis_order);
+                              callback);
 }
 
 // SSubscribe implementation (sharded channels, cluster mode only)
@@ -1001,8 +957,7 @@ void valkey_glide_ssubscribe_impl(INTERNAL_FUNCTION_PARAMETERS, const void* conn
                               "SSubscribe command failed",
                               return_value,
                               ZEND_THIS,
-                              callback,
-                              false);
+                              callback);
 }
 
 // Unsubscribe implementation
