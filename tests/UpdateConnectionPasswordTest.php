@@ -14,7 +14,7 @@ class UpdateConnectionPasswordTest extends TestSuite
         $credentials = $password ? ['password' => $password] : null;
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => '127.0.0.1', 'port' => 6379]],
+            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: false,
             credentials: $credentials
         );

@@ -20,7 +20,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test creating ValkeyGlideCluster with basic configuration
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
@@ -59,7 +59,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Verify that CLIENT INFO shows composed lib-name with tag for cluster client
         $params = [
-            'addresses'       => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
             'credentials'     => $this->getAuth(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
@@ -83,7 +83,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Verify that CLIENT INFO shows composed lib-name with custom lib_name and tag for cluster client
         $params = [
-            'addresses'       => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
             'credentials'     => $this->getAuth(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
@@ -119,7 +119,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         try {
             new ValkeyGlideCluster(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                addresses: $this->getClusterAddresses(),
                 client_info_tag: 'has space'
             );
             $this->assertTrue(false, 'Expected ValkeyGlideException for whitespace in client_info_tag');
@@ -132,7 +132,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         try {
             new ValkeyGlideCluster(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                addresses: $this->getClusterAddresses(),
                 lib_name: "bad\x7f"
             );
             $this->assertTrue(false, 'Expected ValkeyGlideException for non-printable byte in lib_name');
@@ -148,7 +148,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testLibNameOverrideCluster()
     {
         $params = [
-            'addresses'   => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'addresses'   => $this->getClusterAddresses(),
             'use_tls'     => $this->getTLS(),
             'credentials' => $this->getAuth(),
             'read_from'   => ValkeyGlide::READ_FROM_PRIMARY,
@@ -175,11 +175,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithMultipleAddresses()
     {
         // Test with multiple cluster addresses
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 7001],
-            ['host' => '127.0.0.1', 'port' => 7002],
-            ['host' => '127.0.0.1', 'port' => 7003]
-        ];
+        $addresses = array_map(fn ($primary) => ['host' => $primary[0], 'port' => $primary[1]], $this->valkey_glide->_masters());
 
         $valkey_glide = new ValkeyGlideCluster(addresses: $addresses, use_tls: false, credentials: $this->getAuth());
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -194,7 +190,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with TLS explicitly disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth()
         );
@@ -207,7 +203,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with TLS explicitly enabled. Also enable 1 minute timeout for valgrind runs.
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 8001]],
+            addresses: [self::TLS_ADDRESS_CLUSTER],
             use_tls:true, // use_tls enabled
             credentials: $this->getAuth(),
             advanced_config: [ 'tls_config' => ['use_insecure_tls' => true], 'connection_timeout' => 60000]
@@ -225,7 +221,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with no credentials (null)
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null // no credentials
         );
@@ -238,7 +234,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with password-only credentials
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 5001]],
+            addresses: [self::AUTH_ADDRESS_CLUSTER],
             use_tls: false,
             credentials: ['username' => '', 'password' => 'dummy_password'] // password credentials
         );
@@ -250,9 +246,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorInvalidAuth()
     {
         // Test constructor with credentials (if auth is configured)
-        $addresses = [
-            [['host' => '127.0.0.1', 'port' => 5001]],
-        ];
+        $addresses = $this->getClusterAddresses();
 
         // Try to connect with incorrect auth
         $valkey_glide = null;
@@ -276,7 +270,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_PRIMARY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
@@ -290,7 +284,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_PREFER_REPLICA strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
@@ -304,7 +298,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_AZ_AFFINITY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
@@ -319,7 +313,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY,
@@ -338,7 +332,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 5 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -353,7 +347,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 1 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -375,7 +369,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 10 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -473,7 +467,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $reconnectStrategy = ['num_of_retries' => 5];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -496,7 +490,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         ];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -517,7 +511,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // Test with custom client name
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -539,7 +533,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with periodic checks enabled (default)
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -557,7 +551,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with periodic checks disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -576,7 +570,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // A persistent client is only reused for the same periodic checks interval
         $new_client = function ($periodic_checks) {
             $params = [
-                'addresses'       => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                'addresses'       => $this->getClusterAddresses(),
                 'use_tls'         => $this->getTLS(),
                 'credentials'     => $this->getAuth(),
                 'persistent'      => true,
@@ -644,7 +638,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testPeriodicChecksEnabledDoesNotFloodClusterSlots()
     {
         $params = [
-            'addresses'       => [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
             'credentials'     => $this->getAuth(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
@@ -719,7 +713,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with client availability zone
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -738,7 +732,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with different client availability zone
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -766,7 +760,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         ];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -795,7 +789,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $key =
             // Create monitoring client and get the initial count.
             $valkey_glide_monitoring = new ValkeyGlideCluster(
-                addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+                addresses: $this->getClusterAddresses(),
                 use_tls: false,
                 credentials: $this->getAuth(),
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -813,7 +807,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
             // Test with lazy connection enabled
             $valkey_glide_lazy = new ValkeyGlideCluster(
-                addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+                addresses: $this->getClusterAddresses(),
                 use_tls: false,
                 credentials: $this->getAuth(),
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -842,7 +836,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithSearchCoordinatorEnabled()
     {
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -957,7 +951,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with lazy connection disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -981,10 +975,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithAllParameters()
     {
         // Test with all parameters specified
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 7001],
-            ['host' => '127.0.0.1', 'port' => 7002]
-        ];
+        $addresses = array_map(fn ($primary) => ['host' => $primary[0], 'port' => $primary[1]], $this->valkey_glide->_masters());
         $credentials = $this->getAuth();
         $reconnectStrategy = ['num_of_retries' => 3, 'factor' => 2];
         $clientName = 'comprehensive-test-client';
@@ -1019,7 +1010,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with commonly used parameter combination
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,                                      // use_tls
             credentials: $this->getAuth(),                          // credentials
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,     // read_from
@@ -1041,7 +1032,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
      */
     public function testClusterConstructorAcceptsDatabaseId(): void
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
 
         // Test that constructor accepts all 12 parameters including database_id
         try {
@@ -1077,18 +1068,18 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         try {
             $valkey_glide = new ValkeyGlideCluster(
-                addresses: [['host' => '127.0.0.1', 'port' => 7001]],                          // addresses
+                addresses: $this->getClusterAddresses(),      // addresses
                 use_tls: false,                               // use_tls
-                credentials: null,                                // credentials
-                read_from: ValkeyGlide::READ_FROM_PRIMARY,     // read_from
-                request_timeout: null,                                // request_timeout
-                reconnect_strategy: null,                                // reconnect_strategy
-                client_name: null,                                // client_name
-                periodic_checks: null,                                // periodic_checks
-                client_az: null,                                // client_az
-                advanced_config: null,                                // advanced_config
-                lazy_connect: null,                                // lazy_connect
-                database_id: null                                 // database_id = null (default)
+                credentials: null,                            // credentials
+                read_from: ValkeyGlide::READ_FROM_PRIMARY,    // read_from
+                request_timeout: null,                        // request_timeout
+                reconnect_strategy: null,                     // reconnect_strategy
+                client_name: null,                            // client_name
+                periodic_checks: null,                        // periodic_checks
+                client_az: null,                              // client_az
+                advanced_config: null,                        // advanced_config
+                lazy_connect: null,                           // lazy_connect
+                database_id: null                             // database_id = null (default)
             );
 
             $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -1106,7 +1097,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
      */
     public function testClusterConstructorBackwardCompatibility(): void
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
 
         try {
             // Test with 11 parameters (without database_id) - should still work
@@ -1140,7 +1131,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
      */
     public function testClusterConstructorParameterCount(): void
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
 
         try {
             $client = new ValkeyGlideCluster(
@@ -1249,11 +1240,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         // Create cluster client with OpenTelemetry configuration
         $client = new ValkeyGlideCluster(
-            addresses: [
-                ['host' => 'localhost', 'port' => 7001],
-                ['host' => 'localhost', 'port' => 7002],
-                ['host' => 'localhost', 'port' => 7003]
-            ],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1340,11 +1327,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             ->build();
 
         $client = new ValkeyGlideCluster(
-            addresses: [
-                ['host' => 'localhost', 'port' => 7001],
-                ['host' => 'localhost', 'port' => 7002],
-                ['host' => 'localhost', 'port' => 7003]
-            ],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1390,11 +1373,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         try {
             $client = new ValkeyGlideCluster(
-                addresses: [
-                    ['host' => 'localhost', 'port' => 7001],
-                    ['host' => 'localhost', 'port' => 7002],
-                    ['host' => 'localhost', 'port' => 7003]
-                ],
+                addresses: $this->getClusterAddresses(),
                 use_tls: false,
                 credentials: null,
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1423,11 +1402,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test that cluster client works normally without OpenTelemetry configuration
         $client = new ValkeyGlideCluster(
-            addresses: [
-                ['host' => 'localhost', 'port' => 7001],
-                ['host' => 'localhost', 'port' => 7002],
-                ['host' => 'localhost', 'port' => 7003]
-            ],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1477,11 +1452,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             ->build();
 
         $client = new ValkeyGlideCluster(
-            addresses: [
-                ['host' => 'localhost', 'port' => 7001],
-                ['host' => 'localhost', 'port' => 7002],
-                ['host' => 'localhost', 'port' => 7003]
-            ],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             advanced_config: [
                 'otel' => $otelConfig
@@ -1506,7 +1477,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionBasicZSTD()
     {
         // Test basic compression with ZSTD backend in cluster mode
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1531,7 +1502,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionBasicLZ4()
     {
         // Test basic compression with LZ4 backend in cluster mode
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1555,7 +1526,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionStatistics()
     {
         // Test getStatistics() method in cluster mode
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1589,7 +1560,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionDisabled()
     {
         // Test with compression explicitly disabled in cluster mode
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1611,7 +1582,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionInvalidMinSize()
     {
         // Test validation error for invalid min_compression_size in cluster mode
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         try {
             $client = new ValkeyGlideCluster(
                 addresses: $addresses,
@@ -1629,7 +1600,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testCompressionClusterMultiSlot()
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1666,7 +1637,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         $validLevels = [1, 3, 10, 22];
         foreach ($validLevels as $level) {
-            $addresses = [['host' => 'localhost', 'port' => 7001]];
+            $addresses = $this->getClusterAddresses();
             $client = new ValkeyGlideCluster(
                 addresses: $addresses,
                 compression: [
@@ -1696,7 +1667,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         $validLevels = [0, 1, 6, 12];
         foreach ($validLevels as $level) {
-            $addresses = [['host' => 'localhost', 'port' => 7001]];
+            $addresses = $this->getClusterAddresses();
             $client = new ValkeyGlideCluster(
                 addresses: $addresses,
                 compression: [
@@ -1731,7 +1702,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         foreach ($invalidConfigs as $config) {
             try {
-                $addresses = [['host' => 'localhost', 'port' => 7001]];
+                $addresses = $this->getClusterAddresses();
                 $client = new ValkeyGlideCluster(
                     addresses: $addresses,
                     compression: [
@@ -1752,7 +1723,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testCompressionClusterBatchOperations()
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1793,7 +1764,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testCompressionClusterDataTypes()
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1830,7 +1801,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testCompressionClusterEmptyValue()
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -1856,7 +1827,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testCompressionClusterVeryLargeValue()
     {
-        $addresses = [['host' => 'localhost', 'port' => 7001]];
+        $addresses = $this->getClusterAddresses();
         $client = new ValkeyGlideCluster(
             addresses: $addresses,
             compression: [
@@ -2321,7 +2292,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testPhpRedisStyleConstructorReadsFromPrimary()
     {
         // PHPRedis RedisCluster reads from primaries until OPT_SLAVE_FAILOVER says otherwise
-        $client = new ValkeyGlideCluster(null, [['host' => $this->getHost(), 'port' => $this->getPort()]], auth: $this->getAuth());
+        $client = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth());
         $key    = 'test_phpredis_style_read_from_' . uniqid();
 
         try {
@@ -2699,7 +2670,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client = $this->newInstance();
         $key = 'test_opt_slave_failover_reconstruct_' . uniqid();
         $reconstruct = fn () => $client->__construct(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
         );
@@ -2736,7 +2707,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             for ($pass = 0; $pass < 2; $pass++) {
                 $client = null; // keep the client for the next pass
                 $client = new ValkeyGlideCluster(
-                    addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                    addresses: $this->getClusterAddresses(),
                     credentials: $this->getAuth(),
                     persistent: true,
                 );
@@ -2755,7 +2726,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // AZ affinity reports the nearest mode, but setting it would have to replace the routing
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a',
@@ -2780,7 +2751,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         try {
             $client = new ValkeyGlideCluster(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                addresses: $this->getClusterAddresses(),
                 credentials: ['username' => $user, 'password' => 'old_password'],
             );
             $this->assertEquals('OK', $client->updateConnectionPassword('new_password', false));
@@ -2804,7 +2775,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         try {
             $client = new ValkeyGlideCluster(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                addresses: $this->getClusterAddresses(),
                 credentials: ['username' => $user, 'password' => 'old_password'],
             );
             try {
@@ -2825,7 +2796,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testOptSlaveFailoverReplacesAzAffinity()
     {
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a'
@@ -2953,7 +2924,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     private function getCompressedClusterClient(): ValkeyGlideCluster
     {
         if ($this->compressedClusterClient === null) {
-            $addresses = [['host' => 'localhost', 'port' => 7001]];
+            $addresses = $this->getClusterAddresses();
             $this->compressedClusterClient = new ValkeyGlideCluster(
                 addresses: $addresses,
                 compression: [
@@ -3461,7 +3432,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeConfig()
     {
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3489,7 +3460,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeLZ4()
     {
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3517,7 +3488,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeDefault()
     {
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3545,7 +3516,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeLargeValue()
     {
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,

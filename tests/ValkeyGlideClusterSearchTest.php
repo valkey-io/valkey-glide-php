@@ -3143,7 +3143,7 @@ class ValkeyGlideClusterSearchTest extends ValkeyGlideClusterBaseTest
         usleep(self::INDEX_SYNC_DELAY_US);
 
         $preferReplica = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
         );
         try {
@@ -3294,7 +3294,7 @@ class ValkeyGlideClusterSearchTest extends ValkeyGlideClusterBaseTest
         $prefix = '{' . uniqid('phptest_') . '}:';
         $idx = $prefix . 'index';
         $preferReplica = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
         );
         try {

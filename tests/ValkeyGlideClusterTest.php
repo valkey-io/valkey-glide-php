@@ -555,7 +555,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     /* Override getPort to return cluster port */
     public function getPort(): int
     {
-        return $this->getTLS() ? 8001 : 7001;
+        return $this->getTLS() ? self::TLS_PORT_CLUSTER : self::CLUSTER_PORT;
     }
 
     /* Overrides for ValkeyGlideTest where the function signature is different.  This
@@ -1601,14 +1601,15 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertArrayKey($keyBasedServerInfo, "redis_version");
 
         // Test 9: routeByAddress routing (specific node)
-        $routeByAddressInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => 7001]);
+        [$host, $port] = $this->valkey_glide->_masters()[0];
+        $routeByAddressInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => $host, 'port' => $port]);
         $this->assertIsArray($routeByAddressInfo);
         foreach ($fields as $field) {
             $this->assertArrayKey($routeByAddressInfo, $field);
         }
 
         // Test 10: routeByAddress with specific section
-        $routeByAddressMemoryInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => 7001], "memory");
+        $routeByAddressMemoryInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => $host, 'port' => $port], "memory");
         $this->assertIsArray($routeByAddressMemoryInfo);
         $this->assertArrayKey($routeByAddressMemoryInfo, "used_memory");
 
@@ -2967,7 +2968,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes defaults to false when not specified
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -2990,7 +2991,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be set to true
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3016,7 +3017,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be explicitly set to false
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3112,7 +3113,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
 
         $this->assertTrue(class_exists('RedisCluster'), 'RedisCluster class alias should exist');
 
-        $cluster = new RedisCluster(addresses: [['host' => '127.0.0.1', 'port' => 7001]]);
+        $cluster = new RedisCluster(addresses: $this->getClusterAddresses());
         $this->assertTrue($cluster instanceof RedisCluster, 'Instance should be RedisCluster');
         $this->assertTrue($cluster instanceof ValkeyGlideCluster, 'Instance should be ValkeyGlideCluster');
 

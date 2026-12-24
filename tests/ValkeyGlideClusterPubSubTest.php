@@ -88,6 +88,8 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
     private function buildSubscriberCommand($script, ...$args)
     {
+        $seed = $this->getClusterAddresses()[0];
+        array_unshift($args, $seed['host'], $seed['port']);
         $extension_path = __DIR__ . '/../modules/valkey_glide.so';
 
         if (file_exists($extension_path)) {
@@ -143,8 +145,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             $sub_script,
-            '127.0.0.1',
-            7001,
             $channel,
             $message,
             $sync_file,
@@ -226,8 +226,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             $sub_script,
-            '127.0.0.1',
-            7001,
             $channel,
             $sync_file,
             $unsub_file
@@ -298,8 +296,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         $result_file = sys_get_temp_dir() . "/$channel";
         $cmd = $this->buildSubscriberCommand(
             __DIR__ . '/scripts/subscriber_masters_cluster.php',
-            '127.0.0.1',
-            7001,
             $channel,
             $result_file
         );
@@ -434,8 +430,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             $sub_script,
-            '127.0.0.1',
-            7001,
             $pattern,
             $channel,
             $message,
@@ -530,11 +524,8 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
             return null;
         }
 
-        $opts = sprintf(
-            '-c -h %s -p %d',
-            escapeshellarg($this->getHost()),
-            $this->getPort()
-        );
+        $seed = $this->getClusterAddresses()[0];
+        $opts = sprintf('-c -h %s -p %d', escapeshellarg($seed['host']), $seed['port']);
 
         // Authentication (ACL username/password or password-only), if configured.
         $this->getAuthParts($user, $pass);
@@ -857,8 +848,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             __DIR__ . '/scripts/subscriber_ssubscribe_cluster.php',
-            $this->getHost(),
-            $this->getPort(),
             $channel,
             $message,
             $sync_file,
@@ -1008,8 +997,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         // The subscriber unsubscribes from the channel on the first message it receives.
         $cmd = $this->buildSubscriberCommand(
             __DIR__ . '/scripts/subscriber_unsubscribe_cluster.php',
-            $this->getHost(),
-            $this->getPort(),
             $channel,
             $sync_file,
             $unsub_file
@@ -1217,8 +1204,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             __DIR__ . '/scripts/subscriber_cross_unsubscribe_cluster.php',
-            $this->getHost(),
-            $this->getPort(),
             $channel,
             $probe,
             $final,
@@ -1384,8 +1369,6 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
         $cmd = $this->buildSubscriberCommand(
             $sub_script,
-            $this->getHost(),
-            $this->getPort(),
             $channel,
             $message,
             $sync_file,
