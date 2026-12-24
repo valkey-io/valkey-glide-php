@@ -291,6 +291,39 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
         $this->assertTrue($success, 'Unsubscribe should work in cluster mode');
     }
 
+    /* _masters() is refused in subscribe mode, as time() and other commands are */
+    public function testMastersRefusedInSubscribeMode()
+    {
+        $channel = 'test_masters_' . uniqid();
+        $result_file = sys_get_temp_dir() . "/$channel";
+        $cmd = $this->buildSubscriberCommand(
+            __DIR__ . '/scripts/subscriber_masters_cluster.php',
+            '127.0.0.1',
+            7001,
+            $channel,
+            $result_file
+        );
+        $proc = proc_open($cmd, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+
+        try {
+            $this->assertEquals(1, $this->waitForNumSub('numsub', $channel, 1));
+            $this->valkey_glide->publish($channel, 'trigger');
+
+            $timeout = time() + 5;
+            while (!($result = @file_get_contents($result_file)) && time() < $timeout) {
+                usleep(50000);
+            }
+            $this->assertEquals('Client is in subscribe mode. Only unsubscribe commands are allowed.', $result);
+        } finally {
+            foreach ($pipes as $pipe) {
+                @fclose($pipe);
+            }
+            @proc_terminate($proc);
+            @proc_close($proc);
+            @unlink($result_file);
+        }
+    }
+
     public function testPubSubPSubscribe()
     {
         $this->checkPSubscribeCallback('phpredis');
