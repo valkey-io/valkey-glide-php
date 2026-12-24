@@ -24,7 +24,7 @@ class ValkeyGlideClusterBatchTest extends ValkeyGlideBatchTest
     /* Override getPort to return cluster port */
     public function getPort(): int
     {
-        return $this->getTLS() ? 8001 : 7001;
+        return $this->getTLS() ? self::TLS_PORT_CLUSTER : self::CLUSTER_PORT;
     }
 
       /* Override setUp to get info from a specific node */
@@ -230,8 +230,10 @@ class ValkeyGlideClusterBatchTest extends ValkeyGlideBatchTest
     private function createCompressedClusterBatchClient(): ValkeyGlideCluster
     {
         return new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->getClusterAddresses(),
             use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlideCluster::COMPRESSION_BACKEND_ZSTD,

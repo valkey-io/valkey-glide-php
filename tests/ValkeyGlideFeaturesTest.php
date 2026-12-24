@@ -65,7 +65,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $connectParams = ['addresses' => $addresses, 'client_info_tag' => 'my-framework:1.0'];
         if ($this->getTLS()) {
             $connectParams['use_tls'] = true;
-            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $connectParams['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client->connect(...$connectParams);
         $info_str = $client->rawcommand("CLIENT", "INFO");
@@ -81,7 +81,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $connectParams = ['addresses' => $addresses, 'lib_name' => 'custom-lib'];
         if ($this->getTLS()) {
             $connectParams['use_tls'] = true;
-            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $connectParams['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client->connect(...$connectParams);
         $info_str = $client->rawcommand("CLIENT", "INFO");
@@ -97,7 +97,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $connectParams = ['addresses' => $addresses, 'lib_name' => 'custom', 'client_info_tag' => 'tag:2.0'];
         if ($this->getTLS()) {
             $connectParams['use_tls'] = true;
-            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $connectParams['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client->connect(...$connectParams);
         $info_str = $client->rawcommand("CLIENT", "INFO");
@@ -140,7 +140,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, advanced_config: $advancedConfig);
@@ -149,21 +149,36 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $valkey_glide?->close();
     }
 
+    /* The configured server and the replicas it reports. The tests that use them connect without TLS
+     * or credentials */
+    private function primaryAndReplicaAddresses(): array
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('Connects without TLS or credentials');
+        }
+        $addresses = [['host' => $this->getHost(), 'port' => $this->getPort()]];
+        foreach ($this->valkey_glide->info('replication') as $field => $value) {
+            /* Only replicas on the configured host, so the server cannot send the client elsewhere */
+            if (
+                preg_match('/^slave\d+$/', $field) && preg_match('/ip=([^,]+),port=(\d+)/', $value, $replica)
+                && $replica[1] === $this->getHost()
+            ) {
+                $addresses[] = ['host' => $replica[1], 'port' => (int) $replica[2]];
+            }
+        }
+        if (count($addresses) < 2) {
+            $this->markTestSkipped('The server has no replicas');
+        }
+        return $addresses;
+    }
+
     public function testConstructorWithMultipleAddresses()
     {
         // Test constructor with multiple addresses for failover
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses());
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithTlsDisabled()
@@ -190,7 +205,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             ];
 
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true],
+                'tls_config' => ['root_certs' => $this->getCaCertificate()],
                 'connection_timeout' => 60000,
             ];
             $valkey_glide = new ValkeyGlide();
@@ -223,7 +238,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), credentials: $credentials);
             } else {
                 $advancedConfig = [
-                    'tls_config' => ['use_insecure_tls' => true]
+                    'tls_config' => ['root_certs' => $this->getCaCertificate()]
                 ];
                 $valkey_glide = new ValkeyGlide();
                 $valkey_glide->connect(addresses: $addresses, use_tls: true, credentials: $credentials, advanced_config: $advancedConfig);
@@ -237,7 +252,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), credentials: null);
             } else {
                 $advancedConfig = [
-                    'tls_config' => ['use_insecure_tls' => true]
+                    'tls_config' => ['root_certs' => $this->getCaCertificate()]
                 ];
                 $valkey_glide = new ValkeyGlide();
                 $valkey_glide->connect(addresses: $addresses, use_tls: true, credentials: null, advanced_config: $advancedConfig);
@@ -266,7 +281,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), credentials: $credentials);
             } else {
                 $advancedConfig = [
-                    'tls_config' => ['use_insecure_tls' => true]
+                    'tls_config' => ['root_certs' => $this->getCaCertificate()]
                 ];
                 $valkey_glide = new ValkeyGlide();
                 $valkey_glide->connect(addresses: $addresses, use_tls: true, credentials: $credentials, advanced_config: $advancedConfig);
@@ -283,35 +298,19 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     public function testConstructorWithReadFromPrimary()
     {
         // Test constructor with READ_FROM_PRIMARY strategy
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses(), read_from: ValkeyGlide::READ_FROM_PRIMARY);
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithReadFromPreferReplica()
     {
         // Test constructor with READ_FROM_PREFER_REPLICA strategy
-        $addresses = [
-            ['host' => '127.0.0.1', 'port' => 6379],
-            ['host' => '127.0.0.1', 'port' => 6380],
-            ['host' => 'localhost', 'port' => 6381]
-        ];
-
-        if (!$this->getTLS()) {
-            $valkey_glide = new ValkeyGlide();
-            $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA);
-            $this->assertTrue($valkey_glide->ping());
-            $valkey_glide->close();
-        }
+        $valkey_glide = new ValkeyGlide();
+        $valkey_glide->connect(addresses: $this->primaryAndReplicaAddresses(), read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA);
+        $this->assertTrue($valkey_glide->ping());
+        $valkey_glide->close();
     }
 
     public function testConstructorWithRequestTimeout()
@@ -326,7 +325,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 5000); // 5 seconds.
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 5000, advanced_config: $advancedConfig);
@@ -348,7 +347,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 10); // 10 milliseconds.
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 10, advanced_config: $advancedConfig);
@@ -382,7 +381,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 5000, reconnect_strategy: $reconnectStrategy);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, reconnect_strategy: $reconnectStrategy, advanced_config: $advancedConfig);
@@ -404,7 +403,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, database_id: 0);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, database_id: 0, advanced_config: $advancedConfig);
@@ -419,7 +418,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, database_id: 1);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, database_id: 1, advanced_config: $advancedConfig);
@@ -442,7 +441,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, client_name: $clientName);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, client_name: $clientName, advanced_config: $advancedConfig);
@@ -469,7 +468,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, advanced_config: $advancedConfig);
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true],
+                'tls_config' => ['root_certs' => $this->getCaCertificate()],
                 'connection_timeout' => 5000,
                 'socket_timeout' => 3000
             ];
@@ -503,7 +502,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $valkey_glide_lazy->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, lazy_connect: true);
             } else {
                 $advancedConfig = [
-                    'tls_config' => ['use_insecure_tls' => true]
+                    'tls_config' => ['root_certs' => $this->getCaCertificate()]
                 ];
                 $valkey_glide_monitoring = new ValkeyGlide();
                 $valkey_glide_monitoring->connect(addresses: $addresses, use_tls: true, advanced_config: $advancedConfig, lazy_connect: false);
@@ -560,7 +559,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         } else {
             $advancedConfig = [
                 'connection_timeout' => 4000,
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
         }
 
@@ -601,7 +600,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         }
         if ($this->getTLS()) {
             $connectParams['use_tls'] = true;
-            $connectParams['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $connectParams['advanced_config'] = $this->fixtureTlsConfig();
         }
 
         $valkey_glide = new ValkeyGlide();
@@ -627,7 +626,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY, client_az: 'us-east-1a');
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY, client_az: 'us-east-1a', advanced_config: $advancedConfig);
@@ -641,7 +640,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY, client_az: 'us-east-1a');
         } else {
             $advancedConfig = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY, client_az: 'us-east-1a', advanced_config: $advancedConfig);
@@ -669,7 +668,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: null, reconnect_strategy: $complexStrategy);
         } else {
             $advanced_config = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, reconnect_strategy: $complexStrategy, advanced_config: $advanced_config);
@@ -690,7 +689,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $valkey_glide->connect(addresses: $addresses, use_tls: $this->getTLS(), read_from: ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 5000);
         } else {
             $advanced_config = [
-                'tls_config' => ['use_insecure_tls' => true]
+                'tls_config' => ['root_certs' => $this->getCaCertificate()]
             ];
             $valkey_glide = new ValkeyGlide();
             $valkey_glide->connect(addresses: $addresses, use_tls: true, read_from:ValkeyGlide::READ_FROM_PRIMARY, request_timeout: 5000, advanced_config: $advanced_config);
@@ -1269,7 +1268,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $valkey_glide->connect(addresses: $addresses);
             } else {
                 $advancedConfig = [
-                    'tls_config' => ['use_insecure_tls' => true]
+                    'tls_config' => ['root_certs' => $this->getCaCertificate()]
                 ];
                 $valkey_glide = new ValkeyGlide();
                 $valkey_glide->connect(addresses: $addresses, use_tls: true, advanced_config: $advancedConfig);
@@ -1400,9 +1399,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         // Create client with OpenTelemetry configuration
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [
-                ['host' => 'localhost', 'port' => 6379]
-            ],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1486,9 +1483,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [
-                ['host' => 'localhost', 'port' => 6379]
-            ],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1616,9 +1611,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         try {
             $client = new ValkeyGlide();
             $client->connect(
-                addresses: [
-                    ['host' => 'localhost', 'port' => 6379]
-                ],
+                addresses: $this->plaintextAddresses(),
                 use_tls: false,
                 credentials: null,
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1646,9 +1639,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         // Test that client works normally without OpenTelemetry configuration
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [
-                ['host' => 'localhost', 'port' => 6379]
-            ],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1699,9 +1690,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [
-                ['host' => 'localhost', 'port' => 6379]
-            ],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             advanced_config: [
                 'otel' => $otelConfig
@@ -1745,7 +1734,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -1772,7 +1761,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_LZ4,
@@ -1798,7 +1787,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -1834,7 +1823,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => false
             ]
@@ -1859,7 +1848,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->connect(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                advanced_config: $this->fixtureTlsConfig(),
                 compression: [
                     'enabled' => true,
                     'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -1879,7 +1868,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -1913,7 +1902,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -1957,7 +1946,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client1->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD
@@ -1971,7 +1960,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client2->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_LZ4
@@ -1985,7 +1974,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client3->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD
@@ -2011,7 +2000,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client_no_compression->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+            advanced_config: $this->fixtureTlsConfig()
         );
         $client_no_compression->set($key, $data);
         $client_no_compression->close();
@@ -2021,7 +2010,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client_with_compression->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD
@@ -2042,7 +2031,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->connect(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                advanced_config: $this->fixtureTlsConfig(),
                 compression: [
                     'enabled' => true,
                     'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2074,7 +2063,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $client->connect(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                advanced_config: $this->fixtureTlsConfig(),
                 compression: [
                     'enabled' => true,
                     'backend' => ValkeyGlide::COMPRESSION_BACKEND_LZ4,
@@ -2107,7 +2096,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $client->connect(
                     addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                     use_tls: $this->getTLS(),
-                    advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                    advanced_config: $this->fixtureTlsConfig(),
                     compression: [
                         'enabled' => true,
                         'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2133,7 +2122,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
                 $client->connect(
                     addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                     use_tls: $this->getTLS(),
-                    advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                    advanced_config: $this->fixtureTlsConfig(),
                     compression: [
                         'enabled' => true,
                         'backend' => ValkeyGlide::COMPRESSION_BACKEND_LZ4,
@@ -2156,7 +2145,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2195,7 +2184,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2223,7 +2212,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2255,7 +2244,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2288,7 +2277,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2331,7 +2320,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2373,7 +2362,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         $client->connect(
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -2653,7 +2642,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: $this->getTLS(),
             credentials: $credentials,
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+            advanced_config: $this->fixtureTlsConfig(),
             compression: ['enabled' => true, 'min_compression_size' => 64]
         );
 
@@ -2838,7 +2827,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $this->compressedClient->connect(
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null,
+                advanced_config: $this->fixtureTlsConfig(),
                 compression: [
                     'enabled' => true,
                     'backend' => ValkeyGlide::COMPRESSION_BACKEND_ZSTD,
@@ -3522,7 +3511,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             use_tls: (bool) $this->getTLS(),
             credentials: $credentials,
             request_timeout: 150,
-            advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+            advanced_config: $this->fixtureTlsConfig()
         );
         return $client;
     }
@@ -3711,7 +3700,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         }
         $advanced = ['connection_timeout' => self::CONNECTION_TIMEOUT_MS];
         if ($this->getTLS()) {
-            $advanced['tls_config'] = ['use_insecure_tls' => true];
+            $advanced['tls_config'] = ['root_certs' => $this->getCaCertificate()];
         }
         $client->$method(
             persistent_id: $persistent_id,

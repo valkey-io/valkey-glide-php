@@ -150,6 +150,10 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         $this->markTestSkipped('FAILOVER not supported in cluster mode');
     }
+    public function testRefreshTopologyFromInitialNodesIgnoredInStandalone()
+    {
+        $this->markTestSkipped('Standalone client only');
+    }
 
     public function testSelect()
     {
@@ -555,7 +559,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     /* Override getPort to return cluster port */
     public function getPort(): int
     {
-        return $this->getTLS() ? 8001 : 7001;
+        return $this->getTLS() ? self::TLS_PORT_CLUSTER : self::CLUSTER_PORT;
     }
 
     /* Overrides for ValkeyGlideTest where the function signature is different.  This
@@ -1601,14 +1605,15 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->assertArrayKey($keyBasedServerInfo, "redis_version");
 
         // Test 9: routeByAddress routing (specific node)
-        $routeByAddressInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => 7001]);
+        [$host, $port] = $this->valkey_glide->_masters()[0];
+        $routeByAddressInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => $host, 'port' => $port]);
         $this->assertIsArray($routeByAddressInfo);
         foreach ($fields as $field) {
             $this->assertArrayKey($routeByAddressInfo, $field);
         }
 
         // Test 10: routeByAddress with specific section
-        $routeByAddressMemoryInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => '127.0.0.1', 'port' => 7001], "memory");
+        $routeByAddressMemoryInfo = $this->valkey_glide->info(['type' => 'routeByAddress', 'host' => $host, 'port' => $port], "memory");
         $this->assertIsArray($routeByAddressMemoryInfo);
         $this->assertArrayKey($routeByAddressMemoryInfo, "used_memory");
 
@@ -2533,6 +2538,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
+            advanced_config: $this->fixtureTlsConfig(),
             credentials: ['username' => $user, 'password' => 'pw'],
         );
         try {
@@ -2582,6 +2588,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
+            advanced_config: $this->fixtureTlsConfig(),
             credentials: ['username' => $user, 'password' => 'pw'],
         );
         $withoutScan = function (callable $scan) use ($acl) {
@@ -2772,7 +2779,8 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         return new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
+            advanced_config: $this->fixtureTlsConfig(),
+            credentials: $this->fixtureCredentials(),
             request_timeout: 1000,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
@@ -2967,7 +2975,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes defaults to false when not specified
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -2990,7 +2998,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be set to true
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3016,7 +3024,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be explicitly set to false
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => 'localhost', 'port' => 7001]],
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3112,7 +3120,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
 
         $this->assertTrue(class_exists('RedisCluster'), 'RedisCluster class alias should exist');
 
-        $cluster = new RedisCluster(addresses: [['host' => '127.0.0.1', 'port' => 7001]]);
+        $cluster = new RedisCluster(addresses: $this->plaintextClusterAddresses());
         $this->assertTrue($cluster instanceof RedisCluster, 'Instance should be RedisCluster');
         $this->assertTrue($cluster instanceof ValkeyGlideCluster, 'Instance should be ValkeyGlideCluster');
 
@@ -3174,9 +3182,9 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
-            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
             client_side_cache: [
                 'cache_id' => 'cluster_server_assisted_' . uniqid(),
                 'max_cache_kb' => 1024,

@@ -66,6 +66,30 @@ trait ValkeyGlideClusterClientTrait
         return $addresses;
     }
 
+    /* As plaintextAddresses(), for a cluster client */
+    protected function plaintextClusterAddresses(): array
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            return [['host' => $this->getHost(), 'port' => self::CLUSTER_PORT]];
+        }
+        return $this->getClusterAddresses();
+    }
+
+    protected function reachableClusterAddress(): array
+    {
+        $addresses = $this->getClusterAddresses();
+        foreach ($addresses as $address) {
+            /* fsockopen() takes an IPv6 host only in brackets */
+            $host = str_contains($address['host'], ':') ? "[{$address['host']}]" : $address['host'];
+            $fp = @fsockopen($host, $address['port'], $errno, $errstr, 0.5);
+            if ($fp) {
+                fclose($fp);
+                return $address;
+            }
+        }
+        return $addresses[0];
+    }
+
     /**
      * Create a ValkeyGlideCluster client, retrying transient connection failures.
      *
@@ -77,10 +101,10 @@ trait ValkeyGlideClusterClientTrait
         $options = [
             'addresses' => $addresses,
             'use_tls' => (bool) ($this->getTLS() ?? false),
-            'credentials' => $this->getAuth(),
+            'credentials' => $this->fixtureCredentials(),
             'read_from' => ValkeyGlide::READ_FROM_PRIMARY,
             'request_timeout' => 10000,
-            'advanced_config' => ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            'advanced_config' => ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
         ];
         if ($databaseId !== null) {
             $options['database_id'] = $databaseId;
