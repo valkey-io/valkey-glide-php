@@ -577,11 +577,35 @@ static int process_function_command_reposonse(CommandResponse* response,
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP_FUNCTION, true);
 }
 
+/* FCALL: a nil inside a returned table stays null (ValkeyGlideCluster, as its eval() returns it,
+ * since PHPRedis RedisCluster has no fcall(); ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE) */
 static int process_fcall_command_reposonse(CommandResponse* response,
                                            void*            output,
                                            zval*            return_value) {
     return command_response_to_zval(
         response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, false);
+}
+
+/* FCALL on ValkeyGlide: a Lua nil (or false) inside a returned table is false, as in PHPRedis */
+static int process_standalone_fcall_command_response(CommandResponse* response,
+                                                     void*            output,
+                                                     zval*            return_value) {
+    return command_response_to_zval(
+        response, return_value, COMMAND_RESPONSE_ASSOSIATIVE_ARRAY_MAP, true);
+}
+
+/* FCALL on ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE in a batch: a nil inside a returned table is
+ * null, and output (the object's script_nil_notices) counts it, so exec() raises the deprecation
+ * notice after it frees the reply. A top-level nil is already false. TODO(#576): remove in 2.0 */
+static int process_standalone_fcall_command_response_deprecated(CommandResponse* response,
+                                                                void*            output,
+                                                                zval*            return_value) {
+    int status = process_fcall_command_reposonse(response, NULL, return_value);
+    if (output && response && response->response_type != Null &&
+        command_response_contains_null(response)) {
+        (*(uint32_t*) output)++;
+    }
+    return status;
 }
 
 /* Execute a FUNCTION command using the Valkey Glide client. function() returns whatever is in
@@ -1102,6 +1126,17 @@ int execute_discard_command(zval* object, int argc, zval* return_value, zend_cla
     }
 }
 
+/* Raise the deprecation notices that the script processors of this exec() counted, then restore
+ * the count of an outer exec() on the same object. TODO(#576): remove in 2.0 */
+static void valkey_glide_raise_script_nil_notices(valkey_glide_object* valkey_glide,
+                                                  uint32_t             outer_nil_notices) {
+    uint32_t notices                 = valkey_glide->script_nil_notices;
+    valkey_glide->script_nil_notices = outer_nil_notices;
+    while (notices-- > 0) {
+        valkey_glide_deprecate_script_nil();
+    }
+}
+
 /* Execute an EXEC command using the Valkey Glide client - UPDATED FOR BUFFERING */
 int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_entry* ce) {
     valkey_glide_object* valkey_glide;
@@ -1206,6 +1241,12 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
     size_t                cmd_count;
     struct batch_command* cmds = detach_batch(valkey_glide, &cmd_count);
 
+    /* The script processors count results that hold a deprecated nil; the notices are raised
+     * once the reply is freed, so an error handler that bails out cannot leak it. A nested exec()
+     * from a destructor keeps its own count. TODO(#576): remove in 2.0 */
+    uint32_t outer_nil_notices       = valkey_glide->script_nil_notices;
+    valkey_glide->script_nil_notices = 0;
+
     /* Process results and free the commands */
     int status = 0;
     if (result) {
@@ -1214,6 +1255,7 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
             valkey_glide_record_command_error(valkey_glide, result);
             free_command_result(result);
             free_batch_commands(cmds, cmd_count);
+            valkey_glide->script_nil_notices = outer_nil_notices;
             ZVAL_FALSE(return_value);
             return 0;
         }
@@ -1231,6 +1273,7 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
                 status = 0;
                 free_command_result(result);
                 free_batch_commands(cmds, cmd_count);
+                valkey_glide->script_nil_notices = outer_nil_notices;
                 return status;
             }
             array_init(return_value);
@@ -1262,6 +1305,7 @@ int execute_exec_command(zval* object, int argc, zval* return_value, zend_class_
 
     free_command_result(result);
     free_batch_commands(cmds, cmd_count);
+    valkey_glide_raise_script_nil_notices(valkey_glide, outer_nil_notices);
     return status;
 }
 
@@ -1326,18 +1370,23 @@ static int execute_fcall_command_internal(zval*                object,
      * __toString) throws; do not send or queue the command in that case */
     bool conversion_failed = EG(exception) != NULL;
 
+    /* TODO(#576): in 2.0, process_standalone_fcall_command_response without the option */
+    z_result_processor_t processor =
+        instanceof_function(Z_OBJCE_P(object), get_valkey_glide_cluster_ce())
+            ? process_fcall_command_reposonse
+        : valkey_glide->script_nil_as_false ? process_standalone_fcall_command_response
+                                            : process_standalone_fcall_command_response_deprecated;
+
     CommandResult* result = NULL;
     if (conversion_failed) {
         /* Nothing to send; fall through to the cleanup below */
     } else if (valkey_glide->is_in_batch_mode) {
         /* Create batch-compatible processor wrapper */
-        int res = buffer_command_for_batch(valkey_glide,
-                                           command_type,
-                                           cmd_args,
-                                           args_len,
-                                           arg_count,
-                                           NULL,
-                                           process_fcall_command_reposonse);
+        void* nil_notices = processor == process_standalone_fcall_command_response_deprecated
+                                ? &valkey_glide->script_nil_notices
+                                : NULL;
+        int   res         = buffer_command_for_batch(
+            valkey_glide, command_type, cmd_args, args_len, arg_count, nil_notices, processor);
     } else {
         result = execute_command(valkey_glide->glide_client,
                                  command_type, /* command type */
@@ -1388,9 +1437,20 @@ static int execute_fcall_command_internal(zval*                object,
         return 0;
     }
 
-    /* FCALL can return various types */
-    status = process_fcall_command_reposonse(result->response, NULL, return_value);
+    /* FCALL can return various types. Without OPT_SCRIPT_NIL_AS_FALSE, raise the notice after
+     * the result is freed, so an error handler that bails out cannot leak it */
+    z_result_processor_t direct  = processor;
+    bool                 has_nil = false;
+    if (processor == process_standalone_fcall_command_response_deprecated) {
+        direct  = process_fcall_command_reposonse;
+        has_nil = result->response->response_type != Null &&
+                  command_response_contains_null(result->response);
+    }
+    status = direct(result->response, NULL, return_value);
     free_command_result(result);
+    if (has_nil) {
+        valkey_glide_deprecate_script_nil();
+    }
     return status;
 }
 

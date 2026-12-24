@@ -112,14 +112,52 @@ void execute_script_flush_command(zval* object, zval* return_value, bool is_clus
 }
 
 
-// Batch result processor for eval-style commands. A Lua nil is a valid reply,
-// so it is returned as null (as outside a batch) rather than as a failure.
-static int process_eval_response(CommandResponse* response, void* output, zval* return_value) {
+/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE returns a Lua nil from the script commands as null,
+ * where PHPRedis Redis returns false. Raised once per command (each queued one in exec(), after
+ * exec() frees the reply), and only when its result holds a nil, so code whose scripts never
+ * return one gets no notice.
+ * TODO(#576): remove in 2.0 */
+void valkey_glide_deprecate_script_nil(void) {
+    php_error_docref(NULL,
+                     E_DEPRECATED,
+                     "A Lua nil returned as null is deprecated and will be false in 2.0, as in "
+                     "PHPRedis; set ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE to get false now");
+}
+
+// Batch result processors for eval-style commands. A Lua nil is a valid reply,
+// not a failure, so it is returned as outside a batch: null by default, false on
+// ValkeyGlide with OPT_SCRIPT_NIL_AS_FALSE, as PHPRedis Redis does, and null on
+// ValkeyGlideCluster, as PHPRedis RedisCluster does. A nil inside a returned
+// table is converted the same way.
+static int process_eval_response_false(CommandResponse* response,
+                                       void*            output,
+                                       zval*            return_value) {
+    if (response && response->response_type == Null) {
+        ZVAL_FALSE(return_value);
+        return 1;
+    }
+    return command_response_to_zval(response, return_value, 0, true);
+}
+
+static int process_eval_response_null(CommandResponse* response, void* output, zval* return_value) {
     if (response && response->response_type == Null) {
         ZVAL_NULL(return_value);
         return 1;
     }
     return command_response_to_zval(response, return_value, 0, false);
+}
+
+/* ValkeyGlide without OPT_SCRIPT_NIL_AS_FALSE: output is the object's script_nil_notices, which
+ * counts a result that holds a nil; exec() raises the notices after it frees the reply.
+ * TODO(#576): remove in 2.0 */
+static int process_eval_response_null_deprecated(CommandResponse* response,
+                                                 void*            output,
+                                                 zval*            return_value) {
+    int status = process_eval_response_null(response, NULL, return_value);
+    if (output && command_response_contains_null(response)) {
+        (*(uint32_t*) output)++;
+    }
+    return status;
 }
 
 // Helper to build and execute eval-style commands
@@ -132,7 +170,8 @@ static void execute_eval_style_command(const char* cmd_name,
                                        zend_long   num_keys,
                                        bool        num_keys_set,
                                        zval*       object,
-                                       zval*       return_value) {
+                                       zval*       return_value,
+                                       bool        is_cluster) {
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, object);
 
@@ -188,15 +227,24 @@ static void execute_eval_style_command(const char* cmd_name,
     bool                         is_prefixed = valkey_glide_prefix_arg_range(
         valkey_glide, cmd_count, cmd_args, cmd_args_len, 3, keys_count, &prefixed);
 
+    /* A Lua nil is false on ValkeyGlide with OPT_SCRIPT_NIL_AS_FALSE, as in PHPRedis Redis, and
+     * null otherwise; ValkeyGlideCluster ignores the option, as PHPRedis RedisCluster returns
+     * null. TODO(#576): in 2.0, false on ValkeyGlide without the option or the notice */
+    bool nil_as_false   = !is_cluster && valkey_glide->script_nil_as_false;
+    bool deprecated_nil = !is_cluster && !valkey_glide->script_nil_as_false;
+
     /* In multi() / pipeline(), queue the command and return $this for chaining */
     if (valkey_glide->is_in_batch_mode) {
-        int res = buffer_command_for_batch(valkey_glide,
-                                           CustomCommand,
-                                           is_prefixed ? prefixed.args : cmd_args,
-                                           is_prefixed ? prefixed.args_len : cmd_args_len,
-                                           cmd_count,
-                                           NULL,
-                                           process_eval_response);
+        int res =
+            buffer_command_for_batch(valkey_glide,
+                                     CustomCommand,
+                                     is_prefixed ? prefixed.args : cmd_args,
+                                     is_prefixed ? prefixed.args_len : cmd_args_len,
+                                     cmd_count,
+                                     deprecated_nil ? &valkey_glide->script_nil_notices : NULL,
+                                     nil_as_false     ? process_eval_response_false
+                                     : deprecated_nil ? process_eval_response_null_deprecated
+                                                      : process_eval_response_null);
 
         valkey_glide_prefixed_args_free(&prefixed);
         efree(cmd_args);
@@ -221,8 +269,13 @@ static void execute_eval_style_command(const char* cmd_name,
 
     VALIDATE_SCRIPT_RESULT_NO_RESPONSE_OR_RETURN_FALSE(valkey_glide, result);
 
-    command_response_to_zval(result->response, return_value, 0, false);
+    /* Inside a returned table too */
+    command_response_to_zval(result->response, return_value, 0, nil_as_false);
+    bool has_nil = deprecated_nil && command_response_contains_null(result->response);
     free_command_result(result);
+    if (has_nil) {
+        valkey_glide_deprecate_script_nil();
+    }
 }
 
 // Helper to split PHPRedis-style combined args array into keys and args
@@ -318,7 +371,8 @@ static void execute_eval_generic(const char* command_name,
                                num_keys,
                                true,
                                object,
-                               return_value);
+                               return_value,
+                               is_cluster);
 
     if (keys_array && Z_TYPE_P(keys_array) == IS_ARRAY) {
         zval_ptr_dtor(keys_array);
