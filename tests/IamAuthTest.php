@@ -336,4 +336,597 @@ class IamAuthTest extends ValkeyGlideBaseTest
             $this->restoreEnvironmentVariables();
         }
     }
+
+    /*
+     * Credentials a custom credential provider returns in these tests. The local
+     * server accepts any token for the default user, so the tests check how the
+     * provider is called, not the signature.
+     */
+    private const PROVIDER_CREDENTIALS = [
+        'accessKeyId' => 'provider_access_key',
+        'secretAccessKey' => 'provider_secret_key',
+        'sessionToken' => 'provider_session_token',
+    ];
+
+    /**
+     * Connect arguments for a TLS client using $provider as its credential provider.
+     */
+    private function credentialProviderArgs(mixed $provider, int $refreshIntervalSeconds = 300, bool $cluster = false): array
+    {
+        return [
+            'addresses' => [$cluster ? self::TLS_ADDRESS_CLUSTER : self::TLS_ADDRESS_STANDALONE],
+            'use_tls' => true,
+            'advanced_config' => [
+                'tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]
+            ],
+            'credentials' => [
+                'username' => 'default',
+                'iamConfig' => [
+                    ValkeyGlide::IAM_CONFIG_CLUSTER_NAME => 'test-cluster',
+                    ValkeyGlide::IAM_CONFIG_REGION => 'us-east-1',
+                    ValkeyGlide::IAM_CONFIG_SERVICE => ValkeyGlide::IAM_SERVICE_ELASTICACHE,
+                    ValkeyGlide::IAM_CONFIG_REFRESH_INTERVAL => $refreshIntervalSeconds,
+                    ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER => $provider,
+                ]
+            ]
+        ];
+    }
+
+    /**
+     * Connect a standalone client with $provider. Without TLS the provider is still
+     * called and validated first, so rejection tests run in plain CI.
+     */
+    private function connectWithProvider(mixed $provider, int $refreshIntervalSeconds = 300): ValkeyGlide
+    {
+        $client = new ValkeyGlide();
+        $client->connect(...$this->credentialProviderArgs($provider, $refreshIntervalSeconds));
+        return $client;
+    }
+
+    public function testCredentialProviderUsedOnConnect()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        });
+
+        $this->assertEquals(1, $calls);
+        $this->assertConnected($client);
+        $client->set('iam_provider_key', 'value');
+        $this->assertEquals('value', $client->get('iam_provider_key'));
+        $client->del('iam_provider_key');
+        $client->close();
+    }
+
+    public function testCredentialProviderOptionalFields()
+    {
+        $this->skipIfTlsDisabled();
+
+        // No session token, and an expiry far enough away not to force a refresh
+        $client = $this->connectWithProvider(fn () => [
+            'accessKeyId' => 'provider_access_key',
+            'secretAccessKey' => 'provider_secret_key',
+            'sessionToken' => null,
+            'expiresAt' => (time() + 3600) * 1000,
+        ]);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderNonAsciiCredentials()
+    {
+        $this->skipIfTlsDisabled();
+
+        $client = $this->connectWithProvider(fn () => [
+            'accessKeyId' => "cl\u{00E9}",
+            'secretAccessKey' => "secret \u{1F511}",
+        ]);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderLargeSessionToken()
+    {
+        $this->skipIfTlsDisabled();
+
+        // Larger than the core's first 2048-byte buffer: the core asks again with a larger one
+        $credentials = self::PROVIDER_CREDENTIALS;
+        $credentials['sessionToken'] = str_repeat('t', 5000);
+        $client = $this->connectWithProvider(fn () => $credentials);
+        $this->assertConnected($client);
+        $client->close();
+
+        // The largest accessKeyId and sessionToken the core can sign into its URL
+        $credentials['sessionToken'] = str_repeat('t', 60 * 1024 - strlen($credentials['accessKeyId']));
+        $client = $this->connectWithProvider(fn () => $credentials);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testRefreshIamTokenCallsCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        });
+
+        $client->refreshIamToken();
+        $this->assertEquals(2, $calls);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testRefreshIamTokenCredentialProviderFailureThrows()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls > 1) {
+                throw new RuntimeException('vault unavailable');
+            }
+            return self::PROVIDER_CREDENTIALS;
+        });
+
+        try {
+            $client->refreshIamToken();
+            $this->fail('Expected refreshIamToken() to throw');
+        } catch (ValkeyGlideException $exception) {
+            $this->assertStringContains('credentialProvider threw an exception', $exception->getMessage());
+            $this->assertTrue($exception->getPrevious() instanceof RuntimeException);
+        }
+        // The client keeps working with the token it has
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderPrivateMethodKeepsItsScope()
+    {
+        $this->skipIfTlsDisabled();
+
+        // The callable is resolved where the client connects, not where it is called later
+        $owner = new class {
+            public int $calls = 0;
+            private static int $staticCalls = 0;
+
+            private function load(): array
+            {
+                $this->calls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            private static function loadStatic(): array
+            {
+                self::$staticCalls++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            public static function staticCalls(): int
+            {
+                return self::$staticCalls;
+            }
+
+            public function connect(array $args, bool $static): ValkeyGlide
+            {
+                $args['credentials']['iamConfig'][ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER] =
+                    $static ? [self::class, 'loadStatic'] : [$this, 'load'];
+                $client = new ValkeyGlide();
+                $client->connect(...$args);
+                return $client;
+            }
+        };
+
+        $client = $owner->connect($this->credentialProviderArgs(null), false);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner->calls);
+        $client->close();
+
+        $client = $owner->connect($this->credentialProviderArgs(null), true);
+        $client->refreshIamToken();
+        $this->assertEquals(2, $owner::staticCalls());
+        $client->close();
+    }
+
+    public function testCredentialProviderReferencingItsClientIsCollected()
+    {
+        $this->skipIfTlsDisabled();
+
+        $client = new ValkeyGlide();
+        $args = $this->credentialProviderArgs(function () use ($client) {
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $client->connect(...$args);
+        $reference = WeakReference::create($client);
+        unset($client, $args);
+
+        gc_collect_cycles();
+        $this->assertTrue($reference->get() === null);
+    }
+
+    public function testCredentialProviderCallableThroughReferenceKeepsItsObject()
+    {
+        $this->skipIfTlsDisabled();
+
+        // [&$target, 'load'] reaches the object only through a reference, which is reassigned below
+        $log = new ArrayObject(['calls' => 0, 'destroyed' => false]);
+        $target = new class ($log) {
+            public function __construct(private ArrayObject $log)
+            {
+            }
+
+            public function load(): array
+            {
+                $this->log['calls']++;
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+
+            public function __destruct()
+            {
+                $this->log['destroyed'] = true;
+            }
+        };
+        $client = $this->connectWithProvider([&$target, 'load']);
+        $target = null;
+        $this->assertFalse($log['destroyed'], 'The provider dropped the object it calls');
+        $client->refreshIamToken();
+        $this->assertEquals(2, $log['calls']);
+        $client->close();
+        $this->assertTrue($log['destroyed'], 'close() did not release the object');
+    }
+
+    public function testCredentialProviderObjectReferencingItsClientIsCollected()
+    {
+        $this->skipIfTlsDisabled();
+
+        // An invokable object that holds its own client: the cycle runs through the object the
+        // provider holds for the call
+        $provider = new class {
+            public ?ValkeyGlide $client = null;
+
+            public function __invoke(): array
+            {
+                return ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            }
+        };
+        $client = $this->connectWithProvider($provider);
+        $provider->client = $client;
+        $reference = WeakReference::create($client);
+        unset($client, $provider);
+        gc_collect_cycles();
+        $this->assertTrue($reference->get() === null);
+    }
+
+    public function testCredentialProviderReturningReference()
+    {
+        $this->skipIfTlsDisabled();
+
+        $source = new class {
+            public array $credentials = ['accessKeyId' => 'provider_access_key', 'secretAccessKey' => 'provider_secret_key'];
+            public function &credentials(): array
+            {
+                return $this->credentials;
+            }
+        };
+        $client = $this->connectWithProvider([$source, 'credentials']);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderCannotConnectSameClientFromAutoloader()
+    {
+        $this->skipIfTlsDisabled();
+
+        $class = 'IamProviderAutoloaded' . getmypid();
+        $nested = null;
+        $client = new ValkeyGlide();
+        // Validating the callable autoloads its class
+        $autoloader = function (string $name) use ($class, &$client, &$nested) {
+            if ($name !== $class) {
+                return;
+            }
+            try {
+                $client->connect(
+                    addresses: [self::TLS_ADDRESS_STANDALONE],
+                    use_tls: true,
+                    advanced_config: ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]]
+                );
+                $nested = 'connected';
+            } catch (ValkeyGlideException $exception) {
+                $nested = $exception->getMessage();
+            }
+            eval("class $class { public static function credentials(): array { return "
+                . var_export(self::PROVIDER_CREDENTIALS, true) . "; } }");
+        };
+        spl_autoload_register($autoloader);
+        try {
+            $client->connect(...$this->credentialProviderArgs("$class::credentials"));
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $this->assertEquals('Client is already connecting', $nested);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testCredentialProviderCannotReconnectWhileClosing()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlide $client = null;
+            public array $reconnect = [];
+            public ?string $result = null;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                try {
+                    $this->client->connect(...$this->reconnect);
+                    $this->result = 'connected';
+                } catch (ValkeyGlideException $exception) {
+                    $this->result = $exception->getMessage();
+                }
+            }
+        };
+        $client = $this->connectWithProvider($provider);
+        $provider->client = $client;
+        $provider->reconnect = [
+            'addresses' => [self::TLS_ADDRESS_STANDALONE],
+            'use_tls' => true,
+            'advanced_config' => ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]],
+        ];
+        // Keep the provider object alive to read its result after close() destroys the callable
+        $observer = WeakReference::create($provider);
+        $result = &$provider->result;
+        unset($provider);
+
+        $client->close();
+        $this->assertTrue($observer->get() === null);
+        $this->assertEquals('Client is closing', $result);
+        $this->assertFalse($client->ping());
+    }
+
+    /**
+     * Freeing the provider during close() runs its callable's destructor, which must not
+     * reconnect the object while close() still releases its resolver and saved request.
+     */
+    public function testCredentialProviderClosedDuringConnect()
+    {
+        $this->skipIfTlsDisabled();
+        $client = new ValkeyGlide();
+        $calls = 0;
+        $args = $this->credentialProviderArgs(function () use (&$client, &$calls) {
+            $calls++;
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $this->assertThrowsMatch(null, fn () => $client->connect(...$args), '/closed while connecting/');
+        $this->assertEquals(1, $calls);
+        $this->assertFalse($client->ping());
+        // The failed connect leaves the object usable
+        $client->connect(...$this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS));
+        $this->assertConnected($client);
+    }
+    public function testClusterCredentialProviderClosedDuringConnect()
+    {
+        $this->skipIfTlsDisabled();
+        $client = (new ReflectionClass(ValkeyGlideCluster::class))->newInstanceWithoutConstructor();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        }, cluster: true);
+        $this->assertThrowsMatch(null, fn () => $client->__construct(...$args), '/closed while connecting/');
+        $this->assertFalse($client->ping('allPrimaries'));
+    }
+    public function testCredentialProviderClosedDuringFailedConnect()
+    {
+        $client = new ValkeyGlide();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        });
+        // Nothing listens there, so the connection attempt fails after the provider returns
+        $args['addresses'] = [['host' => '127.0.0.1', 'port' => 1]];
+        $args['advanced_config']['connection_timeout'] = 500;
+        $this->assertThrowsMatch(null, fn () => $client->connect(...$args), '/closed while connecting/');
+        $this->assertFalse($client->ping());
+    }
+
+    public function testClusterCredentialProviderClosedDuringFailedConnect()
+    {
+        $client = (new ReflectionClass(ValkeyGlideCluster::class))->newInstanceWithoutConstructor();
+        $args = $this->credentialProviderArgs(function () use (&$client) {
+            $client->close();
+            return self::PROVIDER_CREDENTIALS;
+        }, cluster: true);
+        $args['addresses'] = [['host' => '127.0.0.1', 'port' => 1]];
+        $args['advanced_config']['connection_timeout'] = 500;
+        $this->assertThrowsMatch(null, fn () => $client->__construct(...$args), '/closed while connecting/');
+    }
+
+    public function testClusterCredentialProviderCannotReconnectWhileClosing()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlideCluster $client = null;
+            public array $reconnect = [];
+            public ?string $result = null;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                try {
+                    $this->client->__construct(...$this->reconnect);
+                    $this->result = 'connected';
+                } catch (ValkeyGlideException $exception) {
+                    $this->result = $exception->getMessage();
+                }
+            }
+        };
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs($provider, cluster: true));
+        $provider->client = $client;
+        $provider->reconnect = [
+            'addresses' => [self::TLS_ADDRESS_CLUSTER],
+            'use_tls' => true,
+            'advanced_config' => ['tls_config' => ['root_certs' => file_get_contents(self::TLS_CERTIFICATE_PATH)]],
+            'address_resolver' => fn (string $host, int $port): array => ['host' => $host, 'port' => $port],
+        ];
+        $result = &$provider->result;
+        unset($provider);
+
+        $client->close();
+        $this->assertEquals('ValkeyGlideCluster is closing', $result);
+        $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals('OPT_SLAVE_FAILOVER: client is closed', $client->getLastError());
+    }
+
+    /**
+     * Invalid providers and results are rejected at connect, before any connection,
+     * with messages that do not contain the credentials.
+     */
+    public function testCredentialProviderRejectsInvalidResults()
+    {
+        $valid = self::PROVIDER_CREDENTIALS;
+        $cases = [
+            'must return an array' => fn () => 'not an array',
+            'accessKeyId must be a non-blank string' => fn () => ['secretAccessKey' => 'provider_secret_key'],
+            'accessKeyId must be a non-blank string ' => fn () => ['accessKeyId' => '   '] + $valid,
+            'accessKeyId must be a non-blank string  ' => fn () => ['accessKeyId' => 123] + $valid,
+            'secretAccessKey must be a non-blank string' => fn () => ['secretAccessKey' => ''] + $valid,
+            'sessionToken must be a string or null' => fn () => ['sessionToken' => 5] + $valid,
+            'expiresAt must be an integer or null' => fn () => ['expiresAt' => '123'] + $valid,
+            'have already expired' => fn () => ['expiresAt' => (time() - 60) * 1000] + $valid,
+            'expiresAt must be a Unix time in milliseconds' => fn () => ['expiresAt' => 0] + $valid,
+            'expiresAt must be a Unix time in milliseconds ' => fn () => ['expiresAt' => -1] + $valid,
+            'accessKeyId must be valid UTF-8' => fn () => ['accessKeyId' => "key\xff"] + $valid,
+            'secretAccessKey must be valid UTF-8' => fn () => ['secretAccessKey' => "\xc0\x80"] + $valid,
+            'sessionToken must be valid UTF-8' => fn () => ['sessionToken' => "\xed\xa0\x80"] + $valid,
+            'accessKeyId must be valid UTF-8 ' => fn () => ['accessKeyId' => "\xe0\x80\x80"] + $valid,
+            'accessKeyId must be valid UTF-8  ' => fn () => ['accessKeyId' => "\xf4\x90\x80\x80"] + $valid,
+            'accessKeyId must be a non-blank string   ' => fn () => ['accessKeyId' => "\u{00A0}\u{3000}"] + $valid,
+            'exceed 1 MiB' => fn () => ['sessionToken' => str_repeat('t', 1024 * 1024 + 1)] + $valid,
+            'too long to sign' => fn () => ['sessionToken' => str_repeat('t', 60 * 1024)] + $valid,
+            // '+' takes three bytes URL-encoded
+            'too long to sign ' => fn () => ['sessionToken' => str_repeat('+', 20475)] + $valid,
+            'exceed 1 MiB ' => fn () => [
+                'accessKeyId' => str_repeat('a', 400000),
+                'secretAccessKey' => str_repeat('s', 400000),
+                'sessionToken' => str_repeat('t', 400000),
+            ],
+        ];
+
+        foreach ($cases as $expected => $provider) {
+            try {
+                $this->connectWithProvider($provider);
+                $this->fail("Expected rejection: $expected");
+            } catch (ValkeyGlideException $exception) {
+                $this->assertStringContains(trim($expected), $exception->getMessage());
+                $this->assertFalse(str_contains($exception->getMessage(), 'provider_secret_key'));
+            }
+        }
+    }
+
+    public function testCredentialProviderThrowingAtConnect()
+    {
+        try {
+            $this->connectWithProvider(function () {
+                throw new RuntimeException('vault unavailable');
+            });
+            $this->fail('Expected connect() to throw');
+        } catch (ValkeyGlideException $exception) {
+            $this->assertStringContains('credentialProvider threw an exception', $exception->getMessage());
+            $previous = $exception->getPrevious();
+            $this->assertTrue($previous instanceof RuntimeException);
+            $this->assertEquals('vault unavailable', $previous?->getMessage());
+        }
+    }
+
+    public function testCredentialProviderMustBeCallable()
+    {
+        $this->assertThrowsMatch(
+            42,
+            fn ($provider) => $this->connectWithProvider($provider),
+            '/credentialProvider must be callable/'
+        );
+        $this->assertThrowsMatch(
+            'no_such_function_for_credentials',
+            fn ($provider) => $this->connectWithProvider($provider),
+            '/credentialProvider must be callable/'
+        );
+    }
+
+    public function testCredentialProviderMustBeInsideIamConfig()
+    {
+        $client = new ValkeyGlide();
+        $this->assertThrowsMatch(
+            null,
+            fn () => $client->connect(
+                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                credentials: [
+                    'username' => 'default',
+                    ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER => fn () => self::PROVIDER_CREDENTIALS,
+                ]
+            ),
+            '/credentialProvider must be set inside iamConfig/'
+        );
+
+        // Also next to a valid iamConfig
+        $args = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS);
+        $args['credentials'][ValkeyGlide::IAM_CONFIG_CREDENTIAL_PROVIDER] = fn () => self::PROVIDER_CREDENTIALS;
+        $this->assertThrowsMatch(
+            null,
+            fn () => $client->connect(...$args),
+            '/credentialProvider must be set inside iamConfig/'
+        );
+    }
+
+    public function testCredentialProviderRejectedByMonitor()
+    {
+        $args = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS);
+        $this->assertThrowsMatch(
+            null,
+            fn () => new ValkeyGlideMonitor(
+                addresses: $args['addresses'],
+                use_tls: true,
+                credentials: $args['credentials']
+            ),
+            '/credentialProvider is not supported by ValkeyGlideMonitor/'
+        );
+    }
+
+    public function testCredentialProviderWithAddressResolverRejected()
+    {
+        $calls = 0;
+        $args = $this->credentialProviderArgs(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $args['address_resolver'] = fn ($host, $port) => ['host' => $host, 'port' => $port];
+
+        $client = new ValkeyGlide();
+        $this->assertThrowsMatch(
+            null,
+            fn () => $client->connect(...$args),
+            '/cannot be combined with address_resolver/'
+        );
+        $this->assertEquals(0, $calls);
+    }
 }

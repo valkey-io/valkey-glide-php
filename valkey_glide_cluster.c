@@ -142,11 +142,12 @@ static int valkey_glide_cluster_create_connection(
     }
 
     /* Issue the connection request. */
-    AddressResolverCallback   resolver_cb   = NULL;
-    uint8_t*                  request_bytes = NULL;
-    size_t                    request_len   = 0;
-    const ConnectionResponse* conn_resp =
-        create_glide_cluster_client(&client_config, &resolver_cb, &request_bytes, &request_len);
+    AddressResolverCallback             resolver_cb   = NULL;
+    valkey_glide_credential_provider_t* provider      = NULL;
+    uint8_t*                            request_bytes = NULL;
+    size_t                              request_len   = 0;
+    const ConnectionResponse*           conn_resp     = create_glide_cluster_client(
+        &client_config, &resolver_cb, &provider, &request_bytes, &request_len);
 
     /* No response: building the request failed (an exception is pending) */
     if (!conn_resp) {
@@ -163,8 +164,12 @@ static int valkey_glide_cluster_create_connection(
 
     if (conn_resp->connection_error_message) {
         VALKEY_LOG_ERROR("cluster_construct", conn_resp->connection_error_message);
-        zend_throw_exception(
-            get_valkey_glide_exception_ce(), conn_resp->connection_error_message, 0);
+        /* A close() during connect (by the credential provider) decides the outcome */
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             valkey_glide->closed_while_connecting
+                                 ? VALKEY_GLIDE_CLOSED_WHILE_CONNECTING
+                                 : conn_resp->connection_error_message,
+                             0);
         valkey_glide_resolver_release(resolver_cb);
         free_connection_response((ConnectionResponse*) conn_resp);
         valkey_glide_cleanup_client_config(&client_config.base);
@@ -172,11 +177,19 @@ static int valkey_glide_cluster_create_connection(
             zend_string_release(persistent_key);
         }
         return FAILURE;
+    } else if (valkey_glide_connect_cancelled(valkey_glide, conn_resp, resolver_cb, provider)) {
+        efree(request_bytes);
+        valkey_glide_cleanup_client_config(&client_config.base);
+        if (persistent_key) {
+            zend_string_release(persistent_key);
+        }
+        return FAILURE;
     } else {
         VALKEY_LOG_INFO("cluster_construct", "ValkeyGlide cluster client created successfully");
-        valkey_glide->glide_client = conn_resp->conn_ptr;
-        valkey_glide->client_pid   = getpid();
-        valkey_glide->resolver_cb  = resolver_cb;
+        valkey_glide->glide_client        = conn_resp->conn_ptr;
+        valkey_glide->client_pid          = getpid();
+        valkey_glide->resolver_cb         = resolver_cb;
+        valkey_glide->credential_provider = provider;
         valkey_glide_client_cache_attach(valkey_glide, client_config.base.client_side_cache);
         if (persistent_key) {
             valkey_glide_persistent_store(valkey_glide,
@@ -612,13 +625,20 @@ PHP_METHOD(ValkeyGlideCluster, __construct) {
         return;
     }
 
+    if (valkey_glide_connect_busy(valkey_glide, "ValkeyGlideCluster")) {
+        zval_ptr_dtor(&auth_storage);
+        return;
+    }
     /* Call helper function to create cluster connection */
+    valkey_glide->connecting              = true;
+    valkey_glide->closed_while_connecting = false;
     valkey_glide_cluster_create_connection(valkey_glide,
                                            common_params,
                                            periodic_checks_ht,
                                            periodic_checks,
                                            periodic_checks_is_null,
                                            !persistent_is_null && persistent);
+    valkey_glide->connecting = false;
     zval_ptr_dtor(&auth_storage);
 }
 
@@ -632,6 +652,11 @@ static zend_function_entry valkey_glide_cluster_methods[] = {
 PHP_METHOD(ValkeyGlideCluster, close) {
     valkey_glide_object* valkey_glide =
         VALKEY_GLIDE_PHP_ZVAL_GET_OBJECT(valkey_glide_object, getThis());
+    bool closing          = valkey_glide->closing;
+    valkey_glide->closing = true;
+    if (valkey_glide->connecting) {
+        valkey_glide->closed_while_connecting = true;
+    }
 
     valkey_glide_clear_batch_state(valkey_glide);
 
@@ -662,6 +687,7 @@ PHP_METHOD(ValkeyGlideCluster, close) {
     valkey_glide->is_watching    = false;
     valkey_glide->raw_subscribed = false;
 
+    valkey_glide->closing = closing;
     RETURN_TRUE;
 }
 
