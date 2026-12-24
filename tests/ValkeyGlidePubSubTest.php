@@ -1126,72 +1126,69 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
             ...($pattern === null ? [] : [$pattern])
         );
 
+        $error_file = $result_file . '.error';
+
         $proc = proc_open(
             $cmd,
             [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
             $pipes
         );
 
-        // Wait for subscriber ready
-        $timeout = time() + 5;
-        while (!file_exists($sync_file) && time() < $timeout) {
-            usleep(100000);
-        }
+        try {
+            // Wait for subscriber ready
+            $timeout = time() + 5;
+            while (!file_exists($sync_file) && time() < $timeout) {
+                usleep(100000);
+            }
 
-        $error_file = $result_file . '.error';
-        if (file_exists($error_file)) {
-            $error = file_get_contents($error_file);
-            @unlink($error_file);
-            @unlink($sync_file);
+            if (file_exists($error_file)) {
+                $error = file_get_contents($error_file);
+                $this->fail('Subscriber script error: ' . $error);
+                return;
+            }
+
+            // The subscriber is on the prefixed channel or pattern
+            $raw = new ValkeyGlide();
+            $raw->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
+            if ($pattern === null) {
+                $this->assertTrue(
+                    $this->waitForSubscribers($raw, [$prefix . $channel => 1]),
+                    'Subscriber should be registered on the prefixed channel'
+                );
+            }
+            $raw->close();
+
+            // A prefixed client counts and publishes on the prefixed channel too
+            $pub = new ValkeyGlide();
+            $pub->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
+            $pub->setOption(ValkeyGlide::OPT_PREFIX, $prefix);
+            if ($pattern === null) {
+                $this->assertEquals([$prefix . $channel, 1], $pub->pubsub('numsub', [$channel]));
+            }
+            // PUBSUB NUMSUB does not count patterns: publish until the subscriber is there
+            $timeout = microtime(true) + 5;
+            while (($receivers = $pub->publish($channel, 'hello')) === 0 && microtime(true) < $timeout) {
+                usleep(50000);
+            }
+            $this->assertEquals(1, $receivers);
+            $pub->close();
+
+            // The last field is how many subscriptions were left after unsubscribing
+            $expected = ($pattern === null ? '' : $prefix . $pattern . '|') . $prefix . $channel . '|hello|0';
+            $success = $this->waitForFileContent($result_file, $expected) === true;
+            // A crash while the subscriber shuts down shows only in its exit code
+            $exit_code = $success ? $this->waitForExit($proc, $pipes) : null;
+        } finally {
+            // Also when a client call above throws: the subscriber would wait for a message forever
             foreach ($pipes as $pipe) {
                 @fclose($pipe);
             }
             @proc_terminate($proc);
             @proc_close($proc);
-            $this->fail('Subscriber script error: ' . $error);
-            return;
+            @unlink($sync_file);
+            @unlink($result_file);
+            @unlink($error_file);
         }
-
-        // The subscriber is on the prefixed channel or pattern
-        $raw = new ValkeyGlide();
-        $raw->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
-        if ($pattern === null) {
-            $this->assertTrue(
-                $this->waitForSubscribers($raw, [$prefix . $channel => 1]),
-                'Subscriber should be registered on the prefixed channel'
-            );
-        }
-        $raw->close();
-
-        // A prefixed client counts and publishes on the prefixed channel too
-        $pub = new ValkeyGlide();
-        $pub->connect(addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]]);
-        $pub->setOption(ValkeyGlide::OPT_PREFIX, $prefix);
-        if ($pattern === null) {
-            $this->assertEquals([$prefix . $channel, 1], $pub->pubsub('numsub', [$channel]));
-        }
-        // PUBSUB NUMSUB does not count patterns: publish until the subscriber is there
-        $timeout = microtime(true) + 5;
-        while (($receivers = $pub->publish($channel, 'hello')) === 0 && microtime(true) < $timeout) {
-            usleep(50000);
-        }
-        $this->assertEquals(1, $receivers);
-        $pub->close();
-
-        // The last field is how many subscriptions were left after unsubscribing
-        $expected = ($pattern === null ? '' : $prefix . $pattern . '|') . $prefix . $channel . '|hello|0';
-        $success = $this->waitForFileContent($result_file, $expected) === true;
-        // A crash while the subscriber shuts down shows only in its exit code
-        $exit_code = $success ? $this->waitForExit($proc, $pipes) : null;
-
-        foreach ($pipes as $pipe) {
-            @fclose($pipe);
-        }
-        @proc_terminate($proc);
-        @proc_close($proc);
-        @unlink($sync_file);
-        @unlink($result_file);
-        @unlink($error_file);
 
         $this->assertTrue($success, 'The callback should receive the prefixed channel and message, and unsubscribe from it');
         $this->assertEquals(0, $exit_code, 'The subscriber should exit cleanly');
