@@ -79,7 +79,9 @@ trait ValkeyGlideClusterClientTrait
     {
         $addresses = $this->getClusterAddresses();
         foreach ($addresses as $address) {
-            $fp = @fsockopen($address['host'], $address['port'], $errno, $errstr, 0.5);
+            /* fsockopen() takes an IPv6 host only in brackets */
+            $host = str_contains($address['host'], ':') ? "[{$address['host']}]" : $address['host'];
+            $fp = @fsockopen($host, $address['port'], $errno, $errstr, 0.5);
             if ($fp) {
                 fclose($fp);
                 return $address;

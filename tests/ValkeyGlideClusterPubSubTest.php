@@ -88,6 +88,9 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
     private function buildSubscriberCommand($script, ...$args)
     {
+        if ($this->getTLS() || $this->getAuth()) {
+            $this->markTestSkipped('The subscriber script connects without TLS or credentials');
+        }
         $seed = $this->reachableClusterAddress();
         array_unshift($args, $seed['host'], $seed['port']);
         $extension_path = __DIR__ . '/../modules/valkey_glide.so';
