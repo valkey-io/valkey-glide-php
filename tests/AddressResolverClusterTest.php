@@ -510,7 +510,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
 
         /* Periodic checks disabled, so only the reconnects below resolve in the background */
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             address_resolver: $resolver,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
@@ -521,7 +521,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         /* Drop the client's connections; the core reconnects in the background
          * while this thread sleeps */
         $admin = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
         $admin->rawCommand('allNodes', 'CLIENT', 'KILL', 'SKIPME', 'yes', 'TYPE', 'normal');
