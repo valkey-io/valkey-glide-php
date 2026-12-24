@@ -436,6 +436,9 @@ class ValkeyGlide
      * Off, or for any other error, the command returns false and getLastError()
      * holds the error. Commands that already throw (publish(), fcall(), ...) keep
      * their exception and get that code.
+     * This option does not affect a command on a closed or never-connected client,
+     * which always throws ValkeyGlideException ("Client is closed" or "Client is not
+     * connected", code 0).
      *
      * @var int
      * @cvalue VALKEY_GLIDE_OPT_THROW_ON_IO_ERROR
