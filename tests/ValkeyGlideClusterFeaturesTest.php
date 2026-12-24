@@ -3440,7 +3440,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeConfig()
     {
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3468,7 +3468,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeLZ4()
     {
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3496,7 +3496,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeDefault()
     {
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
@@ -3524,7 +3524,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testCompressionClusterMaxDecompressedSizeLargeValue()
     {
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             compression: [
                 'enabled' => true,
