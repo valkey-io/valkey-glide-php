@@ -1,8 +1,8 @@
 <?php
 
-require_once 'TestSuite.php';
+require_once __DIR__ . '/ValkeyGlideBaseTest.php';
 
-class UpdateConnectionPasswordTest extends TestSuite
+class UpdateConnectionPasswordTest extends ValkeyGlideBaseTest
 {
     public function setUp(): void
     {
@@ -14,7 +14,7 @@ class UpdateConnectionPasswordTest extends TestSuite
         $credentials = $password ? ['password' => $password] : null;
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: $credentials
         );
@@ -25,7 +25,7 @@ class UpdateConnectionPasswordTest extends TestSuite
     {
         $credentials = $password ? ['password' => $password] : null;
         return new ValkeyGlideCluster(
-            addresses: [['host' => '127.0.0.1', 'port' => 7001]],
+            addresses: [['host' => $this->getHost(), 'port' => self::CLUSTER_PORT]],
             use_tls: false,
             credentials: $credentials,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,

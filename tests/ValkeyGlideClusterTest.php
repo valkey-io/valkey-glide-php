@@ -2968,7 +2968,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes defaults to false when not specified
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -2991,7 +2991,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be set to true
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3017,7 +3017,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         // Test that refresh_topology_from_initial_nodes can be explicitly set to false
         $client = new ValkeyGlideCluster(
-            addresses: $this->getClusterAddresses(),
+            addresses: $this->plaintextClusterAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,
@@ -3113,7 +3113,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
 
         $this->assertTrue(class_exists('RedisCluster'), 'RedisCluster class alias should exist');
 
-        $cluster = new RedisCluster(addresses: $this->getClusterAddresses());
+        $cluster = new RedisCluster(addresses: $this->plaintextClusterAddresses());
         $this->assertTrue($cluster instanceof RedisCluster, 'Instance should be RedisCluster');
         $this->assertTrue($cluster instanceof ValkeyGlideCluster, 'Instance should be ValkeyGlideCluster');
 

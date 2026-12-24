@@ -108,7 +108,7 @@ abstract class ValkeyGlideClusterBaseTest extends ValkeyGlideBaseTest
         }
 
         $port = parent::getPort();
-        return ($port !== null && $port !== 6379) ? $port : self::CLUSTER_PORT;
+        return ($port !== null && $port !== self::STANDALONE_PORT) ? $port : self::CLUSTER_PORT;
     }
 
     /* Override setUp to get info from a specific node */

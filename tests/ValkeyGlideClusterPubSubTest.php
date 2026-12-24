@@ -88,7 +88,7 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
 
     private function buildSubscriberCommand($script, ...$args)
     {
-        $seed = $this->getClusterAddresses()[0];
+        $seed = $this->reachableClusterAddress();
         array_unshift($args, $seed['host'], $seed['port']);
         $extension_path = __DIR__ . '/../modules/valkey_glide.so';
 
@@ -524,7 +524,7 @@ class ValkeyGlideClusterPubSubTest extends ValkeyGlideClusterBaseTest
             return null;
         }
 
-        $seed = $this->getClusterAddresses()[0];
+        $seed = $this->reachableClusterAddress();
         $opts = sprintf('-c -h %s -p %d', escapeshellarg($seed['host']), $seed['port']);
 
         // Authentication (ACL username/password or password-only), if configured.

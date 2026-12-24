@@ -12038,7 +12038,7 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         // Test that refresh_topology_from_initial_nodes is ignored for standalone clients
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,

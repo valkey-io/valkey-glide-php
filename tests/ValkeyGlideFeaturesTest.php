@@ -1400,7 +1400,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         // Create client with OpenTelemetry configuration
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1484,7 +1484,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1612,7 +1612,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         try {
             $client = new ValkeyGlide();
             $client->connect(
-                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                addresses: $this->plaintextAddresses(),
                 use_tls: false,
                 credentials: null,
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1640,7 +1640,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         // Test that client works normally without OpenTelemetry configuration
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             credentials: null,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
@@ -1691,7 +1691,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
 
         $client = new ValkeyGlide();
         $client->connect(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextAddresses(),
             use_tls: false,
             advanced_config: [
                 'otel' => $otelConfig
