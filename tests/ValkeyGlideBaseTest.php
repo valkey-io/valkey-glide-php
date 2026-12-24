@@ -224,10 +224,6 @@ abstract class ValkeyGlideBaseTest extends TestSuite
     protected const STANDALONE_PORT = 6379;
     protected const CLUSTER_PORT = 7001;
     protected const AUTH_PORT_CLUSTER = 5001;
-    protected const AUTH_ADDRESS_CLUSTER = [
-        'host' => 'localhost',
-        'port' => self::AUTH_PORT_CLUSTER
-    ];
     // TLS configuration
     protected const TLS_PORT_STANDALONE = 6400;
     protected const TLS_ADDRESS_STANDALONE = [

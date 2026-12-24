@@ -208,7 +208,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with TLS explicitly enabled. Also enable 1 minute timeout for valgrind runs.
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [self::TLS_ADDRESS_CLUSTER],
+            addresses: [['host' => $this->getHost(), 'port' => self::TLS_PORT_CLUSTER]],
             use_tls:true, // use_tls enabled
             credentials: $this->getAuth(),
             advanced_config: [ 'tls_config' => ['use_insecure_tls' => true], 'connection_timeout' => 60000]
@@ -239,7 +239,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with password-only credentials
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: [self::AUTH_ADDRESS_CLUSTER],
+            addresses: [['host' => $this->getHost(), 'port' => self::AUTH_PORT_CLUSTER]],
             use_tls: false,
             credentials: ['username' => '', 'password' => 'dummy_password'] // password credentials
         );
