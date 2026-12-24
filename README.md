@@ -402,9 +402,10 @@ script, so the provider is not called while the script is otherwise idle: the cl
 tokens with the last credentials until they expire. Each renewal also signs a new token at
 once, so a reconnect after the script resumes uses the new credentials. If a renewal before a
 command fails, the previous credentials stay, a warning is logged, and the next attempt waits
-at least 1 second. Inside the provider, `multi()`, `pipeline()` and
-`setOption(OPT_SLAVE_FAILOVER)` are refused. A client with a credential provider is never
-persistent, cannot use `address_resolver` and cannot be used with `ValkeyGlideMonitor`.
+2 seconds after the first failure and twice as long after each further failure in a row, up to
+30 seconds. Inside the provider, `multi()`, `pipeline()` and `setOption(OPT_SLAVE_FAILOVER)`
+are refused. A client with a credential provider is never persistent, cannot use
+`address_resolver` and cannot be used with `ValkeyGlideMonitor`.
 
 ### With TLS
 
