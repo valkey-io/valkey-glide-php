@@ -3291,7 +3291,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
                 credentials: ['username' => $user, 'password' => 'pw'],
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+                advanced_config: $this->fixtureTlsConfig()
             );
 
             for ($i = 0; $i < 3; $i++) {
@@ -3343,7 +3343,7 @@ class ValkeyGlideTest extends ValkeyGlideBaseTest
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
                 credentials: ['username' => $user, 'password' => 'pw'],
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+                advanced_config: $this->fixtureTlsConfig()
             );
             /* The client sends INFO and CLIENT while it connects, so deny them only once connected */
             $this->valkey_glide->rawCommand('ACL', 'SETUSER', $user, ...$this->lastErrorDeniedCommands());
@@ -12687,7 +12687,7 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
                 addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
                 use_tls: $this->getTLS(),
                 credentials: ['username' => $user, 'password' => 'pw'],
-                advanced_config: $this->getTLS() ? ['tls_config' => ['use_insecure_tls' => true]] : null
+                advanced_config: $this->fixtureTlsConfig()
             );
 
             foreach (['exec', 'discard'] as $end) {

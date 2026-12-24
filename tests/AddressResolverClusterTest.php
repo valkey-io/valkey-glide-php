@@ -220,7 +220,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         };
         $client = new ValkeyGlideCluster(
             addresses: [['host' => 'fake-scan.nonexistent', 'port' => 9997]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             lazy_connect: true,
             address_resolver: $resolver,
         );
@@ -301,7 +301,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
 
         $clientB = new ValkeyGlideCluster(
             addresses: [['host' => 'fake-b.nonexistent', 'port' => 9999]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             client_name: $nameB,
             address_resolver: $resolverB,
         );
@@ -317,7 +317,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         };
         $clientA = new ValkeyGlideCluster(
             addresses: [['host' => 'fake-a.nonexistent', 'port' => 9998]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             lazy_connect: $lazy,
             address_resolver: $resolverA,
         );
@@ -374,7 +374,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         };
         $client = new ValkeyGlideCluster(
             addresses: [['host' => 'fake.nonexistent', 'port' => 9999]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             address_resolver: $resolver,
         );
         $this->assertConnected($client);
@@ -418,7 +418,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         unset($sentinel);
         $clientB = new ValkeyGlideCluster(
             addresses: [['host' => 'fake-b.nonexistent', 'port' => 9999]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             address_resolver: $resolverB,
         );
         unset($resolverB);
@@ -434,7 +434,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         };
         $clientA = new ValkeyGlideCluster(
             addresses: [['host' => 'fake-a.nonexistent', 'port' => 9998]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             address_resolver: $resolverA,
         );
         $holder->client = $clientA;
@@ -466,7 +466,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         };
         $client = new ValkeyGlideCluster(
             addresses: [['host' => 'fake.nonexistent', 'port' => 9999]],
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             lazy_connect: true,
             address_resolver: $resolver,
         );

@@ -232,6 +232,8 @@ class ValkeyGlideClusterBatchTest extends ValkeyGlideBatchTest
         return new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             compression: [
                 'enabled' => true,
                 'backend' => ValkeyGlideCluster::COMPRESSION_BACKEND_ZSTD,

@@ -370,13 +370,27 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         }
     }
 
-    /* For a client built without the fixture's TLS settings or credentials: the configured server,
-     * or the default plaintext one when the run uses TLS or a password */
+    protected function fixtureCredentials(): ?array
+    {
+        $this->getAuthParts($user, $pass);
+        if (!$pass) {
+            return null;
+        }
+        return $user ? ['username' => $user, 'password' => $pass] : ['password' => $pass];
+    }
+
     protected function fixtureTlsConfig(): ?array
     {
         return $this->getTLS() ? ['tls_config' => ['root_certs' => $this->getCaCertificate()]] : null;
     }
 
+    protected function fixtureTlsContext(): ?array
+    {
+        return $this->getTLS() ? ['ssl' => ['cafile' => self::TLS_CERTIFICATE_PATH]] : null;
+    }
+
+    /* For a client built without the fixture's TLS settings or credentials: the configured server,
+     * or the default plaintext one when the run uses TLS or a password */
     protected function plaintextAddresses(): array
     {
         $port = $this->getTLS() || $this->getAuth() ? self::STANDALONE_PORT : $this->getPort();
@@ -392,34 +406,12 @@ abstract class ValkeyGlideBaseTest extends TestSuite
             'port' => $this->getPort()
         ]];
 
-        // Build credentials from auth if provided
-        $credentials = null;
-        if ($this->getAuth()) {
-            $this->getAuthParts($user, $pass);
-            $credentials = ['password' => $pass];
-            if ($user) {
-                $credentials['username'] = $user;
-            }
-        }
-
-        // Connect with TLS if needed
-        if ($this->getTLS()) {
-            $client->connect(
-                addresses: $addresses,
-                use_tls: true,
-                credentials: $credentials,
-                advanced_config: [
-                    'tls_config' => ['use_insecure_tls' => true],
-                    'connection_timeout' => self::CONNECTION_TIMEOUT_MS,
-                ]
-            );
-        } else {
-            $client->connect(
-                addresses: $addresses,
-                credentials: $credentials,
-                advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS]
-            );
-        }
+        $client->connect(
+            addresses: $addresses,
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? [])
+        );
 
         return $client;
     }

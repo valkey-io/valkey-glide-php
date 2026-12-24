@@ -20,9 +20,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test creating ValkeyGlideCluster with basic configuration
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
         );
 
@@ -61,12 +62,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $params = [
             'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
-            'credentials'     => $this->getAuth(),
+            'credentials'     => $this->fixtureCredentials(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
             'client_info_tag' => 'my-framework:1.0',
         ];
         if ($this->getTLS()) {
-            $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $params['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client = new ValkeyGlideCluster(...$params);
         $info_str = $client->rawcommand(
@@ -85,13 +86,13 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $params = [
             'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
-            'credentials'     => $this->getAuth(),
+            'credentials'     => $this->fixtureCredentials(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
             'lib_name'        => 'custom',
             'client_info_tag' => 'tag:2.0',
         ];
         if ($this->getTLS()) {
-            $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $params['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client = new ValkeyGlideCluster(...$params);
         $info_str = $client->rawcommand(
@@ -150,12 +151,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $params = [
             'addresses'   => $this->getClusterAddresses(),
             'use_tls'     => $this->getTLS(),
-            'credentials' => $this->getAuth(),
+            'credentials' => $this->fixtureCredentials(),
             'read_from'   => ValkeyGlide::READ_FROM_PRIMARY,
             'lib_name'    => 'custom-lib',
         ];
         if ($this->getTLS()) {
-            $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $params['advanced_config'] = $this->fixtureTlsConfig();
         }
         $client = new ValkeyGlideCluster(...$params);
         $info_str = $client->rawcommand(
@@ -180,7 +181,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $valkey_glide = new ValkeyGlideCluster(
             addresses: $addresses,
             use_tls: $this->getTLS(),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             advanced_config: $this->fixtureTlsConfig()
         );
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -193,11 +194,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
     public function testConstructorWithTlsDisabled()
     {
+        $this->skipIfTlsEnabled();
         // Test with TLS explicitly disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
+            addresses: $this->getClusterAddresses(),
             use_tls: false,
-            credentials: $this->getAuth()
+            credentials: $this->fixtureCredentials()
         );
 
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -210,8 +212,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $valkey_glide = new ValkeyGlideCluster(
             addresses: [['host' => $this->getHost(), 'port' => self::TLS_PORT_CLUSTER]],
             use_tls:true, // use_tls enabled
-            credentials: $this->getAuth(),
-            advanced_config: [ 'tls_config' => ['use_insecure_tls' => true], 'connection_timeout' => 60000]
+            credentials: $this->fixtureCredentials(),
+            advanced_config: ['tls_config' => ['root_certs' => $this->getCaCertificate()], 'connection_timeout' => 60000]
         );
 
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -251,7 +253,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorInvalidAuth()
     {
         // Test constructor with credentials (if auth is configured)
-        $addresses = $this->plaintextClusterAddresses();
+        $addresses = [['host' => $this->getHost(), 'port' => self::AUTH_PORT_CLUSTER]];
 
         // Try to connect with incorrect auth
         $valkey_glide = null;
@@ -275,9 +277,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_PRIMARY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
         );
 
@@ -289,9 +292,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_PREFER_REPLICA strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
         );
 
@@ -303,9 +307,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_AZ_AFFINITY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a'
         );
@@ -318,9 +323,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY strategy
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY_REPLICAS_AND_PRIMARY,
             client_az: 'us-east-1a'
         );
@@ -337,9 +343,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 5 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: 5000 // 5 second timeout
         );
@@ -352,9 +359,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 1 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: 10 // 10 millisecond timeout
         );
@@ -374,9 +382,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with 10 second timeout
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: 10000 // 10 second timeout
         );
@@ -399,7 +408,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $admin->rawcommand('allNodes', 'ACL', 'SETUSER', $user, 'on', '>user_pass', '~*', '&*', '+@all');
 
             foreach ([[$user, 'user_pass'], ['user' => $user, 'pass' => 'user_pass']] as $auth) {
-                $client = new ValkeyGlideCluster(null, $seeds, auth: $auth);
+                $client = new ValkeyGlideCluster(null, $seeds, auth: $auth, context: $this->fixtureTlsContext());
                 try {
                     $this->assertEquals($user, $client->rawcommand('test', 'ACL', 'WHOAMI'));
                 } finally {
@@ -409,7 +418,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
             // A wrong password is sent, not dropped, so the connection is refused
             $this->assertThrowsMatch($seeds, function ($seeds) use ($user) {
-                new ValkeyGlideCluster(null, $seeds, auth: [$user, 'wrong_pass']);
+                new ValkeyGlideCluster(null, $seeds, auth: [$user, 'wrong_pass'], context: $this->fixtureTlsContext());
             }, '/WRONGPASS/');
         } finally {
             try {
@@ -436,7 +445,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // These threw before. The default user has no password, so this shows they connect;
         // ConnectionRequestTest checks that no credentials are sent
         foreach ([false, [null]] as $auth) {
-            $client = new ValkeyGlideCluster(null, $seeds, auth: $auth);
+            $client = new ValkeyGlideCluster(null, $seeds, auth: $auth, context: $this->fixtureTlsContext());
             try {
                 $this->assertEquals('default', $client->rawcommand('test', 'ACL', 'WHOAMI'));
             } finally {
@@ -447,7 +456,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         try {
             $this->valkey_glide->rawcommand('allNodes', 'ACL', 'SETUSER', 'default', '>default_password');
 
-            $client = new ValkeyGlideCluster(null, $seeds, auth: 'default_password');
+            $client = new ValkeyGlideCluster(null, $seeds, auth: 'default_password', context: $this->fixtureTlsContext());
             try {
                 $this->assertEquals('default', $client->rawcommand('test', 'ACL', 'WHOAMI'));
             } finally {
@@ -455,7 +464,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             }
 
             $this->assertThrowsMatch($seeds, function ($seeds) {
-                new ValkeyGlideCluster(null, $seeds, auth: 'wrong_pass');
+                new ValkeyGlideCluster(null, $seeds, auth: 'wrong_pass', context: $this->fixtureTlsContext());
             }, '/WRONGPASS/');
         } finally {
             $this->valkey_glide->rawcommand('allNodes', 'ACL', 'SETUSER', 'default', 'nopass');
@@ -472,9 +481,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $reconnectStrategy = ['num_of_retries' => 5];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: $reconnectStrategy
@@ -495,9 +505,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         ];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: $reconnectStrategy
@@ -516,9 +527,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         // Test with custom client name
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
@@ -538,9 +550,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with periodic checks enabled (default)
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
@@ -556,9 +569,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with periodic checks disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
@@ -577,12 +591,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $params = [
                 'addresses'       => $this->getClusterAddresses(),
                 'use_tls'         => $this->getTLS(),
-                'credentials'     => $this->getAuth(),
+                'credentials'     => $this->fixtureCredentials(),
                 'persistent'      => true,
                 'periodic_checks' => $periodic_checks,
             ];
             if ($this->getTLS()) {
-                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                $params['advanced_config'] = $this->fixtureTlsConfig();
             }
             return new ValkeyGlideCluster(...$params);
         };
@@ -609,12 +623,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $params = [
                 'addresses'                    => $this->getClusterAddresses(),
                 'use_tls'                      => $this->getTLS(),
-                'credentials'                  => $this->getAuth(),
+                'credentials'                  => $this->fixtureCredentials(),
                 'persistent'                   => true,
                 'recovery_requests_queue_size' => $size,
             ];
             if ($this->getTLS()) {
-                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                $params['advanced_config'] = $this->fixtureTlsConfig();
             }
             return new ValkeyGlideCluster(...$params);
         };
@@ -645,12 +659,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $params = [
             'addresses'       => $this->getClusterAddresses(),
             'use_tls'         => $this->getTLS(),
-            'credentials'     => $this->getAuth(),
+            'credentials'     => $this->fixtureCredentials(),
             'read_from'       => ValkeyGlide::READ_FROM_PRIMARY,
             'periodic_checks' => ValkeyGlideCluster::PERIODIC_CHECK_ENABLED_DEFAULT_CONFIGS,
         ];
         if ($this->getTLS()) {
-            $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+            $params['advanced_config'] = $this->fixtureTlsConfig();
         }
         $valkey_glide = new ValkeyGlideCluster(...$params);
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -718,9 +732,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with client availability zone
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
@@ -737,9 +752,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with different client availability zone
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
@@ -765,16 +781,16 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         ];
 
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
             client_name: null,
             periodic_checks: null,
             client_az: null,
-            advanced_config: $advancedConfig
+            advanced_config: $advancedConfig + ($this->fixtureTlsConfig() ?? [])
         );
 
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -794,16 +810,16 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $key =
             // Create monitoring client and get the initial count.
             $valkey_glide_monitoring = new ValkeyGlideCluster(
-                addresses: $this->plaintextClusterAddresses(),
-                use_tls: false,
-                credentials: $this->getAuth(),
+                addresses: $this->getClusterAddresses(),
+                use_tls: $this->getTLS(),
+                credentials: $this->fixtureCredentials(),
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
                 request_timeout: null,
                 reconnect_strategy: null,
                 client_name: null,
                 periodic_checks: null,
                 client_az: null,
-                advanced_config: null,
+                advanced_config: $this->fixtureTlsConfig(),
                 lazy_connect: false
             );
             $route = ['type' => 'primarySlotKey', 'key' => 'test'];
@@ -812,16 +828,16 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
             // Test with lazy connection enabled
             $valkey_glide_lazy = new ValkeyGlideCluster(
-                addresses: $this->plaintextClusterAddresses(),
-                use_tls: false,
-                credentials: $this->getAuth(),
+                addresses: $this->getClusterAddresses(),
+                use_tls: $this->getTLS(),
+                credentials: $this->fixtureCredentials(),
                 read_from: ValkeyGlide::READ_FROM_PRIMARY,
                 request_timeout: null,
                 reconnect_strategy: null,
                 client_name: null,
                 periodic_checks: null,
                 client_az: null,
-                advanced_config: null,
+                advanced_config: $this->fixtureTlsConfig(),
                 lazy_connect: true // lazy connect enabled
             );
             // Lazy connection should retain the same client count.
@@ -841,9 +857,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithSearchCoordinatorEnabled()
     {
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             search_coordinator: true
         );
@@ -863,11 +880,11 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $params = [
                 'addresses'                    => $this->getClusterAddresses(),
                 'use_tls'                      => $this->getTLS(),
-                'credentials'                  => $this->getAuth(),
+                'credentials'                  => $this->fixtureCredentials(),
                 'recovery_requests_queue_size' => $size,
             ];
             if ($this->getTLS()) {
-                $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                $params['advanced_config'] = $this->fixtureTlsConfig();
             }
             $valkey_glide = new ValkeyGlideCluster(...$params);
 
@@ -911,12 +928,12 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                 $params = [
                     'addresses'                    => $this->getClusterAddresses(),
                     'use_tls'                      => $this->getTLS(),
-                    'credentials'                  => $this->getAuth(),
+                    'credentials'                  => $this->fixtureCredentials(),
                     'client_name'                  => "$tag-$i",
                     'recovery_requests_queue_size' => $size,
                 ];
                 if ($this->getTLS()) {
-                    $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+                    $params['advanced_config'] = $this->fixtureTlsConfig();
                 }
                 (new ValkeyGlideCluster(...$params))->close();
             }
@@ -956,16 +973,16 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with lazy connection disabled
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,
-            credentials: $this->getAuth(),
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
             request_timeout: null,
             reconnect_strategy: null,
             client_name: null,
             periodic_checks: null,
             client_az: null,
-            advanced_config: null,
+            advanced_config: $this->fixtureTlsConfig(),
             lazy_connect: false // lazy connect disabled
         );
 
@@ -981,7 +998,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with all parameters specified
         $addresses = array_map(fn ($primary) => ['host' => $primary[0], 'port' => $primary[1]], $this->valkey_glide->_masters());
-        $credentials = $this->getAuth();
+        $credentials = $this->fixtureCredentials();
         $reconnectStrategy = ['num_of_retries' => 3, 'factor' => 2];
         $clientName = 'comprehensive-test-client';
         $advancedConfig = ['connection_timeout' => 5000] + ($this->fixtureTlsConfig() ?? []);
@@ -1015,9 +1032,10 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     {
         // Test with commonly used parameter combination
         $valkey_glide = new ValkeyGlideCluster(
-            addresses: $this->plaintextClusterAddresses(),
-            use_tls: false,                                      // use_tls
-            credentials: $this->getAuth(),                          // credentials
+            addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),                                      // use_tls
+            credentials: $this->fixtureCredentials(),                          // credentials
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA,     // read_from
             request_timeout: 5000,                                       // request_timeout
             reconnect_strategy: ['num_of_retries' => 5],                   // reconnect_strategy
@@ -2094,7 +2112,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
+            advanced_config: $this->fixtureTlsConfig(),
+            credentials: $this->fixtureCredentials(),
             compression: ['enabled' => true, 'min_compression_size' => 64]
         );
 
@@ -2297,8 +2316,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testPhpRedisStyleConstructorReadsFromPrimary()
     {
         // PHPRedis RedisCluster reads from primaries until OPT_SLAVE_FAILOVER says otherwise
-        $context = $this->getTLS() ? ['ssl' => ['cafile' => self::TLS_CERTIFICATE_PATH]] : null;
-        $client  = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth(), context: $context);
+        $client = new ValkeyGlideCluster(null, $this->getClusterAddresses(), auth: $this->getAuth(), context: $this->fixtureTlsContext());
         $key    = 'test_phpredis_style_read_from_' . uniqid();
 
         try {
@@ -2319,7 +2337,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
 
         $seeds  = $this->getClusterAddresses();
         $key    = 'test_phpredis_style_seeds_' . uniqid();
-        $client = new ValkeyGlideCluster('any-cluster-name', $seeds, auth: $this->getAuth());
+        $client = new ValkeyGlideCluster('any-cluster-name', $seeds, auth: $this->getAuth(), context: $this->fixtureTlsContext());
 
         try {
             $this->assertTrue($client->set($key, 'value'));
@@ -2339,7 +2357,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $seeds = $this->getClusterAddresses();
 
         // A 150 ms DEBUG SLEEP finishes within a 500 ms $read_timeout...
-        $control = new ValkeyGlideCluster(null, $seeds, read_timeout: 0.5, auth: $this->getAuth());
+        $control = new ValkeyGlideCluster(null, $seeds, read_timeout: 0.5, auth: $this->getAuth(), context: $this->fixtureTlsContext());
         try {
             $this->assertTrue($control->rawcommand('test', 'DEBUG', 'SLEEP', '0.15'));
         } finally {
@@ -2347,7 +2365,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
 
         // ...but outlasts a 50 ms $read_timeout
-        $client = new ValkeyGlideCluster(null, $seeds, read_timeout: 0.05, auth: $this->getAuth());
+        $client = new ValkeyGlideCluster(null, $seeds, read_timeout: 0.05, auth: $this->getAuth(), context: $this->fixtureTlsContext());
         try {
             $this->assertFalse($client->rawcommand('test', 'DEBUG', 'SLEEP', '0.15'));
             $this->assertStringContains('timed out', (string) $client->getLastError());
@@ -2371,7 +2389,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             $admin->rawcommand('allNodes', 'ACL', 'SETUSER', $user, 'on', '>user_pass', '~*', '&*', '+@all');
 
             $seeds  = $this->getClusterAddresses();
-            $client = new ValkeyGlideCluster(null, $seeds, auth: ['username' => $user, 'password' => 'user_pass']);
+            $client = new ValkeyGlideCluster(null, $seeds, auth: ['username' => $user, 'password' => 'user_pass'], context: $this->fixtureTlsContext());
             try {
                 $this->assertEquals($user, $client->rawcommand('test', 'ACL', 'WHOAMI'));
             } finally {
@@ -2679,7 +2697,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             addresses: $this->getClusterAddresses(),
             use_tls: $this->getTLS(),
             advanced_config: $this->fixtureTlsConfig(),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY
         );
 
@@ -2718,7 +2736,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
                     addresses: $this->getClusterAddresses(),
                     use_tls: $this->getTLS(),
                     advanced_config: $this->fixtureTlsConfig(),
-                    credentials: $this->getAuth(),
+                    credentials: $this->fixtureCredentials(),
                     persistent: true,
                 );
                 $this->assertEquals(ValkeyGlideCluster::FAILOVER_NONE, $client->getOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER));
@@ -2739,7 +2757,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             addresses: $this->getClusterAddresses(),
             use_tls: $this->getTLS(),
             advanced_config: $this->fixtureTlsConfig(),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a',
             persistent: true,
@@ -2815,7 +2833,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             addresses: $this->getClusterAddresses(),
             use_tls: $this->getTLS(),
             advanced_config: $this->fixtureTlsConfig(),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             read_from: ValkeyGlide::READ_FROM_AZ_AFFINITY,
             client_az: 'us-east-1a'
         );
@@ -3566,9 +3584,9 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         return new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
+            credentials: $this->fixtureCredentials(),
             request_timeout: 150,
-            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
     }
@@ -3737,8 +3755,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client->__construct(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
-            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            credentials: $this->fixtureCredentials(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
         );
         $this->assertEquals('before', $client->get($key));
         $this->assertEquals(1, $client->del($key));
@@ -3798,8 +3816,8 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         $client->__construct(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->getAuth(),
-            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
+            credentials: $this->fixtureCredentials(),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
         );
         $this->assertEquals('before', $client->get($key));
         $this->assertEquals(1, $client->del($key));

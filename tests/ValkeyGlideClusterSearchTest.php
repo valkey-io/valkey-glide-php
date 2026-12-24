@@ -3144,6 +3144,9 @@ class ValkeyGlideClusterSearchTest extends ValkeyGlideClusterBaseTest
 
         $preferReplica = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
         );
         try {
@@ -3295,6 +3298,9 @@ class ValkeyGlideClusterSearchTest extends ValkeyGlideClusterBaseTest
         $idx = $prefix . 'index';
         $preferReplica = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
+            use_tls: $this->getTLS(),
+            credentials: $this->fixtureCredentials(),
+            advanced_config: $this->fixtureTlsConfig(),
             read_from: ValkeyGlide::READ_FROM_PREFER_REPLICA
         );
         try {
