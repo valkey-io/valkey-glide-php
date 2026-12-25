@@ -56,7 +56,7 @@ trait ValkeyGlidePrefixCheckTrait
         return [
             '__construct', '__destruct', 'connect', 'pconnect', 'registerPHPRedisAliases',
             'setOption', 'getOption', '_prefix', 'getLastError', 'clearLastError', 'close',
-            '_serialize', '_unserialize', '_pack', '_unpack',
+            '_serialize', '_unserialize', '_pack', '_unpack', '_masters',
             'getStatistics', 'getCacheHitRate', 'getCacheMissRate', 'getCacheEntryCount',
             'getCacheEvictions', 'getCacheExpirations', 'getCacheTotalLookups',
             'setOtelSamplePercentage', 'getOtelSamplePercentage',
