@@ -518,11 +518,30 @@ $client = new ValkeyGlideCluster(
 );
 ```
 
+### One Connection Per Node (Cluster)
+
+By default a cluster client opens two connections to every node: one for commands and a management connection that carries only topology queries. With `disable_management_connections: true` it opens one connection per node and sends the topology queries (`CLUSTER SLOTS` for periodic checks and slot refreshes) on it, halving the connections each client holds. The option exists on `ValkeyGlideCluster` only.
+
+Each topology query is bounded by the connection timeout (`advanced_config: ['connection_timeout' => ms]`, or the PHPRedis-style `$timeout`). While a blocking command such as `BLPOP` is in flight on a node, a topology query sent to that node waits behind it:
+
+- A periodic check or slot refresh that queries that node waits up to the connection timeout and holds the refresh lock meanwhile, so a refresh triggered by a `MOVED` reply can be delayed.
+- Only the other queried nodes' answers are used. A periodic check queries a few random nodes (one on a 3-node cluster), so a check can find no topology.
+- Until the queued query completes, later checks and refreshes skip that node.
+
+The option suits clients that don't run blocking commands, or that keep the connection timeout short.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    disable_management_connections: true
+);
+```
+
 ### Timeouts
 
 | Timeout | Default | Set with |
 | --- | --- | --- |
-| Connection: how long to wait for a connection, including the TLS handshake | 2 s | `advanced_config: ['connection_timeout' => ms]`, or `ValkeyGlideCluster`'s PHPRedis-style `$timeout` in seconds |
+| Connection: how long to wait for a connection, including the TLS handshake; with `disable_management_connections`, also the limit on each cluster topology query | 2 s | `advanced_config: ['connection_timeout' => ms]`, or `ValkeyGlideCluster`'s PHPRedis-style `$timeout` in seconds |
 | Request: how long to wait for a command's response | 5 s | `request_timeout: ms`, `ValkeyGlideCluster`'s PHPRedis-style `$read_timeout` in seconds, or `ValkeyGlide::connect()`'s PHPRedis-style `$timeout` in seconds |
 
 A connection that takes longer fails with an error such as `connection attempt timed out`. Raise the connection timeout for a slow network or a busy host, or lower it to fail faster when a server is down:
