@@ -12706,17 +12706,11 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         }
     }
 
-    /* Turn on OPT_SCRIPT_NIL_AS_FALSE and return how a Lua nil comes back: false on ValkeyGlide,
-     * as PHPRedis Redis returns it, and null on ValkeyGlideCluster, which has no such option, as
-     * PHPRedis RedisCluster returns it (#525). TODO(#576): in 2.0, false without the option */
+    /* How a Lua nil comes back: false on ValkeyGlide, as PHPRedis Redis returns it, and null on
+     * ValkeyGlideCluster, as PHPRedis RedisCluster returns it (#525) */
     private function luaNil(): mixed
     {
-        if ($this->valkey_glide instanceof ValkeyGlideCluster) {
-            $this->assertFalse($this->valkey_glide->setOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE, true));
-            return null;
-        }
-        $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE, true));
-        return false;
+        return $this->valkey_glide instanceof ValkeyGlideCluster ? null : false;
     }
 
     /* Run an eval-family call and check its reply, and that no error was recorded, so a failed
@@ -12747,8 +12741,8 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         }
     }
 
-    /* With OPT_SCRIPT_NIL_AS_FALSE, a Lua nil or false is false on ValkeyGlide and null on
-     * ValkeyGlideCluster, at the top level and inside a table, as in PHPRedis (#525) */
+    /* A Lua nil or false is false on ValkeyGlide and null on ValkeyGlideCluster, at the top level
+     * and inside a table, as in PHPRedis (#525) */
     public function testEvalNilReply()
     {
         $nil = $this->luaNil();
@@ -12805,118 +12799,20 @@ if (extension_loaded("valkey_glide") || dl("' . __DIR__ . '/../modules/valkey_gl
         }
     }
 
-    /* Run an eval-family call, check its reply and that no error was recorded, and return the
-     * E_DEPRECATED messages it raised */
-    private function evalReplyDeprecations(mixed $expected, callable $call): array
+    /* A Lua nil raises no deprecation notice, and 103, the 1.4 option that chose false, is unknown */
+    public function testEvalNilOptionRemoved()
     {
-        $this->valkey_glide->clearLastError();
-        [$result, $messages] = $this->callCollectingDeprecations($call);
-        $this->assertEquals($expected, $result);
-        $this->assertNull($this->valkey_glide->getLastError());
-        return $messages;
-    }
+        $this->assertFalse(defined('ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE'));
+        $this->assertFalse($this->valkey_glide->setOption(103, false));
+        $this->assertFalse($this->valkey_glide->getOption(103));
 
-    /* Without OPT_SCRIPT_NIL_AS_FALSE a Lua nil is null. ValkeyGlide raises one E_DEPRECATED per
-     * call whose result holds a nil; ValkeyGlideCluster, which keeps null, raises none.
-     * TODO(#576): remove in 2.0, where ValkeyGlide returns false without the option */
-    public function testEvalNilDefaultDeprecated()
-    {
-        $cluster = $this->valkey_glide instanceof ValkeyGlideCluster;
-        $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE));
-        $notices = $cluster ? 0 : 1;
-        $key = '{evalnil}' . uniqid();
-        $this->valkey_glide->del($key);
+        $nil = $this->luaNil();
+        $call = fn () => $this->valkey_glide->eval('return {1, false}');
+        $this->assertEquals([[1, $nil], []], $this->callCollectingDeprecations($call));
 
-        $scripts = ['return nil' => null, 'return false' => null, "return {1, false, {false, 'a'}}" => [1, null, [null, 'a']]];
-        foreach ($scripts as $script => $expected) {
-            $messages = $this->evalReplyDeprecations($expected, fn () => $this->valkey_glide->eval($script, [$key], 1));
-            $this->assertEquals($notices, count($messages));
-            $messages = $this->evalReplyDeprecations(
-                $expected,
-                fn () => $this->valkey_glide->evalsha(sha1($script), [$key], 1)
-            );
-            $this->assertEquals($notices, count($messages));
-        }
-        foreach ($messages as $message) {
-            $this->assertStringContains('OPT_SCRIPT_NIL_AS_FALSE', $message);
-        }
-
-        // No nil, no notice
-        $this->assertEquals([], $this->evalReplyDeprecations(1, fn () => $this->valkey_glide->eval('return 1')));
-        $this->assertEquals([], $this->evalReplyDeprecations([1, 'a'], fn () => $this->valkey_glide->eval("return {1, 'a'}")));
-
-        // One notice per queued command whose result holds a nil, raised by exec()
         $this->valkey_glide->multi();
         $this->valkey_glide->eval('return nil');
-        $this->valkey_glide->eval('return {1, false}');
-        $this->valkey_glide->eval('return 1');
-        $messages = $this->evalReplyDeprecations([null, [1, null], 1], fn () => $this->valkey_glide->exec());
-        $this->assertEquals(2 * $notices, count($messages));
-
-        if ($this->havePipeline()) {
-            $this->valkey_glide->pipeline();
-            $this->valkey_glide->eval('return nil');
-            $messages = $this->evalReplyDeprecations([null], fn () => $this->valkey_glide->exec());
-            $this->assertEquals($notices, count($messages));
-        }
-
-        /* exec() raises the notices after it has built its result and freed the reply: an error
-         * handler that throws gets the first one, and the client and the next exec() work */
-        if (!$cluster) {
-            $this->valkey_glide->multi();
-            $this->valkey_glide->eval('return nil');
-            $this->valkey_glide->eval('return {false}');
-            set_error_handler(function (int $errno, string $errstr): bool {
-                throw new ErrorException($errstr, 0, $errno);
-            }, E_DEPRECATED);
-            try {
-                $this->valkey_glide->exec();
-                $this->assertTrue(false, 'exec() should throw from the error handler');
-            } catch (ErrorException $e) {
-                $this->assertStringContains('OPT_SCRIPT_NIL_AS_FALSE', $e->getMessage());
-            } finally {
-                restore_error_handler();
-            }
-            $this->valkey_glide->multi();
-            $this->valkey_glide->eval('return 1');
-            $this->assertEquals([], $this->evalReplyDeprecations([1], fn () => $this->valkey_glide->exec()));
-        }
-
-        // With the option on there is no notice
-        if (!$cluster) {
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE, true));
-            $this->assertTrue($this->valkey_glide->getOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE));
-            $this->assertEquals([], $this->evalReplyDeprecations(false, fn () => $this->valkey_glide->eval('return nil')));
-            $this->assertTrue($this->valkey_glide->setOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE, false));
-            $this->assertFalse($this->valkey_glide->getOption(ValkeyGlide::OPT_SCRIPT_NIL_AS_FALSE));
-        }
-
-        if (!$this->minVersionCheck('7.0.0')) {
-            return;
-        }
-
-        $messages = $this->evalReplyDeprecations(null, fn () => $this->valkey_glide->eval_ro(self::GET_KEY_SCRIPT, [$key], 1));
-        $this->assertEquals($notices, count($messages));
-
-        /* FCALL already returns a top-level nil as false, so only a nil inside a table is null
-         * with a notice */
-        $lib = "#!lua name=evalnillib\n"
-            . "redis.register_function{function_name='evalnil_nil', callback=function(k, a) return nil end, flags={'no-writes'}}\n"
-            . "redis.register_function{function_name='evalnil_tbl', callback=function(k, a) return {1, false, 2} end, flags={'no-writes'}}";
-        $this->assertEquals('evalnillib', $this->valkey_glide->functionLoad($lib, true));
-        try {
-            $this->assertEquals([], $this->evalReplyDeprecations(false, fn () => $this->valkey_glide->fcall('evalnil_nil', [$key])));
-            $messages = $this->evalReplyDeprecations([1, null, 2], fn () => $this->valkey_glide->fcall_ro('evalnil_tbl', [$key]));
-            $this->assertEquals($notices, count($messages));
-
-            $this->valkey_glide->multi();
-            $this->valkey_glide->fcall('evalnil_nil', [$key]);
-            $this->valkey_glide->fcall('evalnil_tbl', [$key]);
-            $messages = $this->evalReplyDeprecations([false, [1, null, 2]], fn () => $this->valkey_glide->exec());
-            $this->assertEquals($notices, count($messages));
-        } finally {
-            $this->valkey_glide->functionDelete('evalnillib');
-        }
+        $this->assertEquals([[$nil], []], $this->callCollectingDeprecations(fn () => $this->valkey_glide->exec()));
     }
 
     public function testEvalInMulti()
