@@ -410,10 +410,11 @@ trait ValkeyGlidePrefixCheckTrait
      * ACL denial fails the check */
     protected function prefixCheckSkippedModes(): array
     {
-        /* Each mode maps to [reason, how the call is refused]: an exception class, or false for a
-         * batched call whose exec() returns false. The check still runs these calls and fails once
-         * one is no longer refused that way, so a stale entry cannot hide a fixed command */
-        $scan = ['the client refuses SCAN commands in a batch', ValkeyGlideException::class];
+        /* Each mode maps to [reason, how the call is refused]: the message of the
+         * ValkeyGlideException it throws, or false for a batched call whose exec() returns false.
+         * The check still runs these calls and fails once one is no longer refused that way, so a
+         * stale entry cannot hide a fixed command */
+        $scan = ['the client refuses SCAN commands in a batch', "Can't call SCAN commands in multi or pipeline mode"];
         return [
             /* The server rejects the queued WATCH with "not allowed inside a transaction" */
             'watch' => ['multi' => ['WATCH inside MULTI is refused before the ACL check', false]],
@@ -568,7 +569,9 @@ trait ValkeyGlidePrefixCheckTrait
                                     [$reason, $refusal] = $skipMode;
                                     $this->prefixCheckAcl('LOG', 'RESET');
                                     [$ret, $error] = $this->prefixCheckCall($client, $call, $mode);
-                                    $refused = $refusal === false ? $error === null && $ret === false : $error instanceof $refusal;
+                                    $refused = $refusal === false
+                                        ? $error === null && $ret === false
+                                        : $error instanceof ValkeyGlideException && $error->getMessage() === $refusal;
                                     if (!$refused || $this->prefixCheckDenials()) {
                                         $failures[] = sprintf(
                                             '%s: no longer refused (%s), remove it from prefixCheckSkippedModes(): %s',
