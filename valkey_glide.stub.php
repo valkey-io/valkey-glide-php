@@ -489,19 +489,6 @@ class ValkeyGlide
     public const OPT_REPORT_SERIALIZER = UNKNOWN;
 
     /**
-     * Runtime option: return a Lua nil (or false) from eval(), evalsha(), eval_ro(),
-     * evalsha_ro() and a nil inside a table returned by fcall() and fcall_ro() as
-     * false, as PHPRedis does (GLIDE-only, off by default; setOption() takes a bool).
-     * Off, they return null and raise E_DEPRECATED when a result holds a nil; false
-     * becomes the default in 2.0. ValkeyGlideCluster has no such option and keeps
-     * null, as PHPRedis RedisCluster does.
-     *
-     * @var int
-     * @cvalue VALKEY_GLIDE_OPT_SCRIPT_NIL_AS_FALSE
-     */
-    public const OPT_SCRIPT_NIL_AS_FALSE = UNKNOWN;
-
-    /**
      * OPT_SCAN value: return empty SCAN pages to the caller (default).
      *
      * @var int
@@ -1441,11 +1428,9 @@ class ValkeyGlide
      *
      * @return mixed Lua scripts may return arbitrary data so this method can return
      *               strings, arrays, nested arrays, etc. A Lua nil or false is returned
-     *               as null, including inside a returned table, with an E_DEPRECATED
-     *               notice; with OPT_SCRIPT_NIL_AS_FALSE it is false, as PHPRedis Redis
-     *               returns it. eval_ro(), evalsha() and evalsha_ro() return the same way.
-     *               ValkeyGlideCluster returns null with no notice, as PHPRedis
-     *               RedisCluster does.
+     *               as false, including inside a returned table, as PHPRedis Redis does.
+     *               eval_ro(), evalsha() and evalsha_ro() return the same way.
+     *               ValkeyGlideCluster returns null instead, as PHPRedis RedisCluster does.
      */
     public function eval(string $script, array $args = [], int $num_keys = 0): mixed;
 
@@ -1619,10 +1604,9 @@ class ValkeyGlide
      *
      * @return mixed        Function may return arbitrary data so this method can return
      *                      strings, arrays, nested arrays, etc. A Lua nil or false is
-     *                      returned as false. A nil inside a returned table is null, with
-     *                      an E_DEPRECATED notice; with OPT_SCRIPT_NIL_AS_FALSE it is false,
-     *                      as in PHPRedis. fcall_ro() returns the same way. On
-     *                      ValkeyGlideCluster a nil inside a table is null with no notice,
+     *                      returned as false, including inside a returned table, as in
+     *                      PHPRedis. fcall_ro() returns the same way. On ValkeyGlideCluster
+     *                      a top-level nil is false too, but a nil inside a table is null,
      *                      as eval() returns it there.
      *
      * @see https://valkey.io/commands/fcall
