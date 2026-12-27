@@ -2538,7 +2538,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            advanced_config: $this->fixtureTlsConfig(),
             credentials: ['username' => $user, 'password' => 'pw'],
         );
         try {
@@ -2588,7 +2587,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            advanced_config: $this->fixtureTlsConfig(),
             credentials: ['username' => $user, 'password' => 'pw'],
         );
         $withoutScan = function (callable $scan) use ($acl) {
@@ -2779,8 +2777,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         return new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            advanced_config: $this->fixtureTlsConfig(),
-            credentials: $this->fixtureCredentials(),
+            credentials: $this->getAuth(),
             request_timeout: 1000,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
@@ -3182,9 +3179,9 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client = new ValkeyGlideCluster(
             addresses: $this->getClusterAddresses(),
             use_tls: (bool) ($this->getTLS() ?? false),
-            credentials: $this->fixtureCredentials(),
+            credentials: $this->getAuth(),
             read_from: ValkeyGlide::READ_FROM_PRIMARY,
-            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
+            advanced_config: ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
             client_side_cache: [
                 'cache_id' => 'cluster_server_assisted_' . uniqid(),
                 'max_cache_kb' => 1024,

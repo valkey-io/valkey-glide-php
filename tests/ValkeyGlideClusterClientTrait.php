@@ -101,10 +101,10 @@ trait ValkeyGlideClusterClientTrait
         $options = [
             'addresses' => $addresses,
             'use_tls' => (bool) ($this->getTLS() ?? false),
-            'credentials' => $this->fixtureCredentials(),
+            'credentials' => $this->getAuth(),
             'read_from' => ValkeyGlide::READ_FROM_PRIMARY,
             'request_timeout' => 10000,
-            'advanced_config' => ['connection_timeout' => self::CONNECTION_TIMEOUT_MS] + ($this->fixtureTlsConfig() ?? []),
+            'advanced_config' => ['connection_timeout' => self::CONNECTION_TIMEOUT_MS],
         ];
         if ($databaseId !== null) {
             $options['database_id'] = $databaseId;
