@@ -70,7 +70,7 @@ trait ValkeyGlideClusterClientTrait
     protected function plaintextClusterAddresses(): array
     {
         if ($this->getTLS() || $this->getAuth()) {
-            return [['host' => $this->getHost(), 'port' => self::CLUSTER_PORT]];
+            return [['host' => self::DEFAULT_HOST, 'port' => self::CLUSTER_PORT]];
         }
         return $this->getClusterAddresses();
     }

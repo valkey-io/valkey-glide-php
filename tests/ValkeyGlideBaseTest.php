@@ -221,6 +221,7 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         'Cupertino'     => [-122.032182, 37.322998]
     ];
 
+    protected const DEFAULT_HOST = '127.0.0.1';
     protected const STANDALONE_PORT = 6379;
     protected const CLUSTER_PORT = 7001;
     protected const AUTH_PORT_CLUSTER = 5001;
@@ -374,8 +375,10 @@ abstract class ValkeyGlideBaseTest extends TestSuite
      * or the default plaintext one when the run uses TLS or a password */
     protected function plaintextAddresses(): array
     {
-        $port = $this->getTLS() || $this->getAuth() ? self::STANDALONE_PORT : $this->getPort();
-        return [['host' => $this->getHost(), 'port' => $port]];
+        if ($this->getTLS() || $this->getAuth()) {
+            return [['host' => self::DEFAULT_HOST, 'port' => self::STANDALONE_PORT]];
+        }
+        return [['host' => $this->getHost(), 'port' => $this->getPort()]];
     }
 
     protected function newInstance()
