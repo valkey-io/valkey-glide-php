@@ -175,7 +175,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithMultipleAddresses()
     {
         // Test with multiple cluster addresses
-        $addresses = $this->plaintextClusterAddresses();
+        $addresses = array_map(fn ($primary) => ['host' => $primary[0], 'port' => $primary[1]], $this->valkey_glide->_masters());
 
         $valkey_glide = new ValkeyGlideCluster(addresses: $addresses, use_tls: false, credentials: $this->getAuth());
         $this->assertTrue($valkey_glide->ping(['type' => 'primarySlotKey', 'key' => 'test']));
@@ -975,7 +975,7 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
     public function testConstructorWithAllParameters()
     {
         // Test with all parameters specified
-        $addresses = $this->plaintextClusterAddresses();
+        $addresses = array_map(fn ($primary) => ['host' => $primary[0], 'port' => $primary[1]], $this->valkey_glide->_masters());
         $credentials = $this->getAuth();
         $reconnectStrategy = ['num_of_retries' => 3, 'factor' => 2];
         $clientName = 'comprehensive-test-client';
