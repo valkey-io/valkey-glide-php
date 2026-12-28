@@ -3,6 +3,7 @@
 defined('VALKEY_GLIDE_PHP_TESTRUN') or die("Use TestValkeyGlide.php to run tests!\n");
 
 require_once __DIR__ . "/ValkeyGlideClusterBaseTest.php";
+require_once __DIR__ . "/ValkeyGlidePrefixCheckTrait.php";
 
 /**
  * Integration tests for JSON.SET and JSON.GET commands on cluster.
@@ -10,6 +11,14 @@ require_once __DIR__ . "/ValkeyGlideClusterBaseTest.php";
  */
 class ValkeyGlideClusterJsonTest extends ValkeyGlideClusterBaseTest
 {
+    use ValkeyGlidePrefixCheckTrait;
+
+    /* Every JSON method sends its keys with OPT_PREFIX, directly and in a batch */
+    public function testPrefixAppliedToEveryJsonCommand()
+    {
+        $this->checkPrefixAppliedToCalls($this->prefixJsonKeyCalls());
+    }
+
     public function setUp(): void
     {
         parent::setUp();

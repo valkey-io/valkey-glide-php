@@ -58,6 +58,11 @@ available in standalone or cluster.
 These methods should work generically on a `ValkeyGlide` or `ValkeyGlideCluster`. The `valkey_glide_object` pointer represents either.
 - Define a macro that invokes the PHP_METHOD macro, taking in a class name. Have that macro call the helper above. See `GET_METHOD_IMPL`.
 - Invoke this macro in a .c file. `valkey_z_php_methods.c` for standalone and `valkey_glide_cluster.c` for cluster.
+- If the command takes keys, add its key positions to `mark_keys()` in `valkey_glide_prefix.c` so `OPT_PREFIX`
+applies to them (EVAL, EVALSHA and FCALL keys are prefixed in `valkey_glide_script_commands.c` instead), and add a
+call to the method in `prefixKeyCalls()` (`prefixJsonKeyCalls()` for JSON) in `tests/ValkeyGlidePrefixCheckTrait.php`.
+A method without keys goes in `prefixKeylessMethods()`, and one the ACL-based check cannot run in
+`prefixUncheckedMethods()`; `testPrefixCommandListIsComplete` fails for a method in none of these lists.
 
 ## File naming scheme
 

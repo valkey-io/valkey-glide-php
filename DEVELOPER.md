@@ -417,6 +417,14 @@ When adding new functionality to the PHP extension:
 3. **Error Handling**: Use PHP's exception system via `zend_throw_exception`
 4. **Parameter Parsing**: Use `ZEND_PARSE_PARAMETERS_START` macros
 5. **Return Values**: Use appropriate `RETURN_*` macros
+6. **Key Prefix**: A command that takes keys must list its key positions in `mark_keys()` in
+   `valkey_glide_prefix.c`, or `OPT_PREFIX` silently skips them (EVAL, EVALSHA and FCALL keys are
+   prefixed in `valkey_glide_script_commands.c` instead). Add a call to the method in
+   `prefixKeyCalls()` in `tests/ValkeyGlidePrefixCheckTrait.php` (`prefixJsonKeyCalls()` for JSON
+   methods); `testPrefixAppliedToEveryKeyCommand` and `testPrefixAppliedToEveryJsonCommand` then check
+   that every key it sends carries the prefix. A method that takes no key goes in
+   `prefixKeylessMethods()`, and one the ACL-based check cannot run goes in `prefixUncheckedMethods()`
+   with the reason. `testPrefixCommandListIsComplete` fails for a public method in none of these lists.
 
 ## Community and Feedback
 

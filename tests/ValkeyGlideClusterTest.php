@@ -638,6 +638,21 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client->close();
     }
 
+    protected function prefixUncheckedMethods(): array
+    {
+        return parent::prefixUncheckedMethods() + [
+            'ssubscribe' => 'ValkeyGlideClusterPubSubTest::testPubSubShardPrefix',
+            'sunsubscribe' => 'ValkeyGlideClusterPubSubTest::testPubSubShardPrefix',
+        ];
+    }
+
+    protected function prefixKeyCalls(): array
+    {
+        return parent::prefixKeyCalls() + [
+            'spublish' => fn ($c) => $c->spublish('channel', 'message'),
+        ];
+    }
+
     public function testDBSize()
     {
         for ($i = 0; $i < 10; $i++) {
