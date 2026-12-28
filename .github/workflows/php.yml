@@ -237,7 +237,7 @@ jobs:
         run: GLIDE_NAME=GlidePHP GLIDE_VERSION=$(grep -o '#define VALKEY_GLIDE_PHP_VERSION "[^"]*"' ../../common.h | sed 's/.*"\([^"]*\)"/\1/') cargo build --release --locked
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: ${{ env.BASE_PHP_VERSION }}
           extensions: none
@@ -448,7 +448,7 @@ jobs:
           GLIDE_NAME=GlidePHP GLIDE_VERSION=$(grep -o '#define VALKEY_GLIDE_PHP_VERSION "[^"]*"' ../../common.h | sed 's/.*"\([^"]*\)"/\1/') CFLAGS="-g -O0" cargo build --target x86_64-unknown-linux-gnu --release --locked
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: ${{ env.BASE_PHP_VERSION }}
           extensions: tokenizer, json, ctype, iconv, mbstring, simplexml, curl
@@ -834,7 +834,7 @@ jobs:
         uses: ./.github/actions/configure-apt-retries
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: ${{ env.BASE_PHP_VERSION }}
           extensions: none
