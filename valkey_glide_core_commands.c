@@ -199,6 +199,8 @@ uint8_t* create_connection_request(
 
     conn_req.lazy_connect       = config->lazy_connect;
     conn_req.search_coordinator = config->search_coordinator;
+    /* TODO(#587): Support background connect. */
+    conn_req.connect_in_background = false;
 
     /* The build turns the optional recovery_requests_queue_size field into a plain uint32
      * (utils/patch_proto_and_rust.py), where 0 reads as unset. Send the size plus 1 so that an
