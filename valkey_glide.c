@@ -210,6 +210,9 @@ void valkey_glide_init_common_constructor_params(
 
     params->recovery_requests_queue_size         = 0;
     params->recovery_requests_queue_size_is_null = 1;
+
+    params->disable_management_connections         = 0;
+    params->disable_management_connections_is_null = 1;
 }
 
 /* A credential string reaches the core as a NUL-terminated C string, so an embedded NUL would cut
@@ -258,6 +261,12 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
         }
         config->recovery_requests_queue_size = (int64_t) params->recovery_requests_queue_size;
     }
+
+    /* Disable management connections: false (unset) keeps a management connection per node.
+     * Cluster only. */
+    config->disable_management_connections = is_cluster &&
+                                             !params->disable_management_connections_is_null &&
+                                             params->disable_management_connections;
 
     /* Set client availability zone.
      *

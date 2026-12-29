@@ -614,6 +614,21 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testDisableManagementConnectionsRejectedOnStandalone()
+    {
+        // The option exists on ValkeyGlideCluster only
+        $threw = false;
+        try {
+            (new ValkeyGlide())->connect(
+                addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+                disable_management_connections: true
+            );
+        } catch (Error $e) {
+            $threw = str_contains($e->getMessage(), 'Unknown named parameter $disable_management_connections');
+        }
+        $this->assertTrue($threw);
+    }
+
     public function testConstructorWithAzAffinityReadStrategy()
     {
         // Test constructor with AZ affinity read strategies

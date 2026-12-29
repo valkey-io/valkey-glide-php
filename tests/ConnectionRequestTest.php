@@ -744,6 +744,22 @@ class ConnectionRequestTest extends \TestSuite
         }
     }
 
+    public function testClusterDisableManagementConnections()
+    {
+        $request = ClientConstructorMock::simulate_cluster_constructor();
+        $this->assertFalse($request->getDisableManagementConnections());
+        foreach ([[null, false], [false, false], [true, true]] as [$value, $expected]) {
+            $request = ClientConstructorMock::simulate_cluster_constructor(disable_management_connections: $value);
+            $this->assertEquals($expected, $request->getDisableManagementConnections());
+        }
+    }
+
+    public function testStandaloneSendsNoDisableManagementConnections()
+    {
+        $request = ClientConstructorMock::simulate_standalone_constructor();
+        $this->assertFalse($request->getDisableManagementConnections());
+    }
+
     public function testStandaloneDatabaseId()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(database_id: 7);

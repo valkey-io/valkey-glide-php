@@ -207,6 +207,9 @@ uint8_t* create_connection_request(
         conn_req.recovery_requests_queue_size = (uint32_t) config->recovery_requests_queue_size + 1;
     }
 
+    /* One connection per node: topology queries share the node's user connection */
+    conn_req.disable_management_connections = is_cluster && config->disable_management_connections;
+
     /* The core defaults TCP_NODELAY to on, but the build turns its optional field into a plain
      * bool (utils/patch_proto_and_rust.py), where unset reads as false. Set it explicitly. */
     conn_req.tcp_nodelay = true;
