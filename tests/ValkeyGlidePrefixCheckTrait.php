@@ -415,13 +415,16 @@ trait ValkeyGlidePrefixCheckTrait
          * The check still runs these calls and fails once one is no longer refused that way, so a
          * stale entry cannot hide a fixed command */
         $scan = ['the client refuses SCAN commands in a batch', "Can't call SCAN commands in multi or pipeline mode"];
-        return [
-            /* The server rejects the queued WATCH with "not allowed inside a transaction" */
-            'watch' => ['multi' => ['WATCH inside MULTI is refused before the ACL check', false]],
+        $skipped = [
             'sscan' => ['pipeline' => $scan, 'multi' => $scan],
             'hscan' => ['pipeline' => $scan, 'multi' => $scan],
             'zscan' => ['pipeline' => $scan, 'multi' => $scan],
         ];
+        /* WATCH is NO_MULTI from Valkey 8.0; before that the ACL check runs first */
+        if ($this->minVersionCheck('8.0.0')) {
+            $skipped['watch'] = ['multi' => ['WATCH inside MULTI is refused before the ACL check', false]];
+        }
+        return $skipped;
     }
 
     /* Data written through the unrestricted client before each call of a method, so the call
