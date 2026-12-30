@@ -25,7 +25,7 @@ class UpdateConnectionPasswordTest extends ValkeyGlideBaseTest
     {
         $credentials = $password ? ['password' => $password] : null;
         return new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => self::CLUSTER_PORT]],
+            addresses: [['host' => self::DEFAULT_HOST, 'port' => self::CLUSTER_PORT]],
             use_tls: false,
             credentials: $credentials,
             read_from: ValkeyGlide::READ_FROM_PRIMARY,

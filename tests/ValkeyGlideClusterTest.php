@@ -150,6 +150,7 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
     {
         $this->markTestSkipped('FAILOVER not supported in cluster mode');
     }
+
     public function testRefreshTopologyFromInitialNodesIgnoredInStandalone()
     {
         $this->markTestSkipped('Standalone client only');
