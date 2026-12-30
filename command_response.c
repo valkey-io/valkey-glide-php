@@ -198,6 +198,29 @@ static int parse_cluster_route(zval* route_zval, cluster_route_t* route, const c
     return 0;
 }
 
+/* The hash slot of a key, as CLUSTER KEYSLOT returns it: CRC16 (XMODEM) of the key, or of its
+ * hash tag if it has one, modulo 16384 */
+static int32_t key_hash_slot(const char* key, size_t key_len) {
+    const char* brace = memchr(key, '{', key_len);
+    if (brace) {
+        const char* tag   = brace + 1;
+        const char* close = memchr(tag, '}', key_len - (tag - key));
+        if (close && close > tag) {
+            key     = tag;
+            key_len = close - tag;
+        }
+    }
+
+    uint16_t crc = 0;
+    for (size_t i = 0; i < key_len; i++) {
+        crc ^= (uint16_t) ((unsigned char) key[i] << 8);
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (uint16_t) (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1);
+        }
+    }
+    return crc % 16384;
+}
+
 /* Create serialized route bytes from a cluster_route_t structure */
 uint8_t* create_route_bytes_from_route(cluster_route_t* route, size_t* route_bytes_len) {
     /* Initialize route structure */
@@ -212,7 +235,7 @@ uint8_t* create_route_bytes_from_route(cluster_route_t* route, size_t* route_byt
     }
 
     /* Declare protobuf structures outside switch to keep them in scope */
-    CommandRequest__SlotKeyRoute   slot_key_route   = COMMAND_REQUEST__SLOT_KEY_ROUTE__INIT;
+    CommandRequest__SlotIdRoute    slot_id_route    = COMMAND_REQUEST__SLOT_ID_ROUTE__INIT;
     CommandRequest__ByAddressRoute by_address_route = COMMAND_REQUEST__BY_ADDRESS_ROUTE__INIT;
     CommandRequest__SimpleRoutes   simple_route;
 
@@ -225,12 +248,14 @@ uint8_t* create_route_bytes_from_route(cluster_route_t* route, size_t* route_byt
                 return NULL;
             }
 
-            /* Configure slot key route */
-            slot_key_route.slot_type = COMMAND_REQUEST__SLOT_TYPES__Primary;
-            slot_key_route.slot_key  = route->data.key_route.key;
+            /* Send the key's slot, not the key: SlotKeyRoute carries the key as a UTF-8 C string,
+             * which would end at a NUL byte and refuse other binary keys */
+            slot_id_route.slot_type = COMMAND_REQUEST__SLOT_TYPES__Primary;
+            slot_id_route.slot_id =
+                key_hash_slot(route->data.key_route.key, route->data.key_route.key_len);
 
-            routes.value_case     = COMMAND_REQUEST__ROUTES__VALUE_SLOT_KEY_ROUTE;
-            routes.slot_key_route = &slot_key_route;
+            routes.value_case    = COMMAND_REQUEST__ROUTES__VALUE_SLOT_ID_ROUTE;
+            routes.slot_id_route = &slot_id_route;
             break;
 
         case ROUTE_TYPE_HOST_PORT:
