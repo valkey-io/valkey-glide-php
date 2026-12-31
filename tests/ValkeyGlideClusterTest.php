@@ -1842,12 +1842,6 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $this->markTestSkipped('Cluster scan() uses ClusterScanCursor');
     }
 
-    public function testScanFinishedIteratorDeprecated()
-    {
-        /* Cluster scan() takes a ClusterScanCursor, not a string iterator; see testScan() */
-        $this->markTestSkipped('Cluster scan() uses ClusterScanCursor');
-    }
-
     public function testScanPattern()
     {
          return;//TODO
