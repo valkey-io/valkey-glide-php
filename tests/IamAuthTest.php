@@ -486,6 +486,447 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $client->close();
     }
 
+    public function testCredentialProviderRefreshedBeforeCommand()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+        $this->assertEquals(1, $calls);
+
+        // Due after half the refresh interval: the next command calls the provider first
+        usleep(1200000);
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    public function testCredentialProviderRenewedBeforeExpiry()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            // The first credentials expire within one refresh interval, the next ones much later
+            $expiresIn = $calls === 1 ? 60000 : 3600000;
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + $expiresIn];
+        });
+
+        // Credentials that expire within one refresh interval are due long before half of it
+        usleep(1200000);
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+
+        // The new credentials are far from expiring, and half the interval is 150 s away
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    /**
+     * The refresh interval counts from when the credentials are published, not from when the
+     * call started: a provider slower than half the interval is not called before every command.
+     * The provider records when it ran, so a stalled test machine cannot cause a false failure.
+     */
+    public function testCredentialProviderIntervalStartsWhenCredentialsArePublished()
+    {
+        $this->skipIfTlsDisabled();
+
+        $started = [];
+        $returned = [];
+        $client = $this->connectWithProvider(function () use (&$started, &$returned) {
+            $started[] = hrtime(true);
+            if (count($started) > 1) {
+                usleep(1200000);
+            }
+            $returned[] = hrtime(true);
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+
+        usleep(1100000);
+        $this->assertConnected($client);
+        $this->assertConnected($client);
+
+        $this->assertTrue(count($started) >= 2);
+        // Half the interval is 1 s, counted from when the second call returned
+        if (count($started) >= 3) {
+            $waited = ($started[2] - $returned[1]) / 1e9;
+            $this->assertTrue($waited >= 0.95, "The provider was called again after $waited s");
+        }
+        $client->close();
+    }
+
+    public function testCredentialProviderSlowCallIsNotRenewedAgainAtOnce()
+    {
+        $this->skipIfTlsDisabled();
+        $calls = 0;
+        // Each call takes longer than the minimum wait, and its credentials expire within the
+        // refresh interval, so a renewal is due as soon as the wait allows
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            $calls++;
+            usleep(1100000);
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 60000];
+        });
+        $this->assertConnected($client);
+        $this->assertConnected($client);
+        $this->assertEquals(1, $calls, 'The provider was called again right after a slow call');
+        $client->close();
+    }
+    public function testCredentialProviderClosingItsClientDuringPubSubIntrospection()
+    {
+        $this->skipIfTlsDisabled();
+
+        // pubsub() subcommands send through two paths; each finishes on the client it started with
+        foreach (['channels', 'numpat', 'numsub'] as $subcommand) {
+            $client = null;
+            $calls = 0;
+            $client = $this->connectWithProvider(function () use (&$client, &$calls) {
+                if (++$calls === 2) {
+                    $client->close();
+                }
+                return self::PROVIDER_CREDENTIALS;
+            }, refreshIntervalSeconds: 2);
+            // Due after half the refresh interval
+            usleep(1100000);
+            $result = $subcommand === 'numsub'
+                ? $client->pubsub('numsub', ['iam_provider_channel'])
+                : $client->pubsub($subcommand);
+            $this->assertEquals(2, $calls, "The provider did not run before pubsub('$subcommand')");
+            $this->assertTrue(is_array($result) || is_int($result), "pubsub('$subcommand') did not finish");
+            $this->assertFalse($client->ping());
+        }
+    }
+
+    public function testCredentialProviderSuspendedInFiberDoesNotBlockOtherCode()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls === 2) {
+                Fiber::suspend();
+            }
+            return self::PROVIDER_CREDENTIALS;
+        });
+        $other = $this->connectWithProvider(fn () => self::PROVIDER_CREDENTIALS);
+        $fiber = new Fiber(fn () => $client->refreshIamToken());
+        $fiber->start();
+        $this->assertTrue($fiber->isSuspended());
+
+        // Code in this Fiber is not inside the suspended callable
+        $key = 'iam_provider_fiber_' . uniqid();
+        $this->assertTrue(is_object($other->multi()), (string) $other->getLastError());
+        $other->set($key, 'value');
+        $this->assertEquals([true], $other->exec());
+        $other->del($key);
+        // The suspended provider is not called again meanwhile
+        $this->assertThrowsMatch(null, fn () => $client->refreshIamToken(), '/cannot be called now/');
+
+        $fiber->resume();
+        $this->assertTrue($fiber->isTerminated());
+        $this->assertEquals(2, $calls);
+        $this->assertConnected($client);
+        $client->close();
+        $other->close();
+    }
+
+    public function testCredentialProviderFailureAfterConnectKeepsClient()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls > 1) {
+                throw new RuntimeException('vault unavailable');
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+
+        // The refresh before the command fails: the command still runs, nothing is thrown
+        usleep(1200000);
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    public function testClusterCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls) {
+            $calls++;
+            return self::PROVIDER_CREDENTIALS;
+        }, cluster: true));
+        $this->assertEquals(1, $calls);
+        $this->assertConnected($client);
+
+        $client->refreshIamToken();
+        $this->assertEquals(2, $calls);
+        $this->assertConnected($client);
+
+        // OPT_SLAVE_FAILOVER recreates the core client, which must keep the provider
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertConnected($client);
+        $client->refreshIamToken();
+        $this->assertEquals(3, $calls);
+        $client->close();
+    }
+
+    public function testClusterFailoverAfterCredentialsExpire()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls) {
+            $calls++;
+            // Only the second credentials expire soon, so how long connecting takes does not matter
+            $expiresIn = $calls === 2 ? 1500 : 3600000;
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + $expiresIn];
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        // Due after half the refresh interval: this command renews, and the new credentials expire
+        usleep(1200000);
+        $this->assertConnected($client);
+        $this->assertEquals(2, $calls);
+
+        // The new core client signs a token at once: the expired credentials are renewed first
+        usleep(2000000);
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals(3, $calls);
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testClusterCredentialsExpiringDuringResultDestructorAreNotInstalled()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls) {
+            if (++$calls === 1) {
+                return self::PROVIDER_CREDENTIALS;
+            }
+            $slow = new class {
+                public function __destruct()
+                {
+                    usleep(300000);
+                }
+            };
+            return self::PROVIDER_CREDENTIALS + ['expiresAt' => (int) (microtime(true) * 1000) + 100, 'extra' => $slow];
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        // The renewal fails, so the recreated core client signs with the first credentials
+        usleep(1200000);
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    /**
+     * A command waiting on the provider has already chosen to run rather than be queued, and
+     * holds the core client a failover change would replace.
+     */
+    public function testClusterCredentialProviderCannotStartBatchOrChangeFailover()
+    {
+        $this->skipIfTlsDisabled();
+
+        // Seeded by another client: a command on the provider's client before the target one
+        // could renew the credentials early, when connecting is slow
+        $plain = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS, cluster: true);
+        unset($plain['credentials']);
+        $seed = new ValkeyGlideCluster(...$plain);
+        $seed->set('iam_provider_refused', 'value');
+
+        $calls = 0;
+        $refused = [];
+        $client = null;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client, &$refused) {
+            if (++$calls === 2) {
+                $refused['multi'] = [$client->multi(), $client->getLastError()];
+                $refused['pipeline'] = [$client->pipeline(), $client->getLastError()];
+                $refused['failover'] = [
+                    $client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE),
+                    $client->getLastError(),
+                ];
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        usleep(1200000);
+        $this->assertEquals('value', $client->get('iam_provider_refused'));
+        $this->assertEquals(2, $calls);
+        foreach (['multi', 'pipeline', 'failover'] as $call) {
+            [$result, $error] = $refused[$call];
+            $this->assertFalse($result, $call);
+            $this->assertStringContains('inside a credentialProvider call', (string) $error);
+        }
+        $client->close();
+        $seed->del('iam_provider_refused');
+        $seed->close();
+    }
+
+    /**
+     * The provider can discard, extend or close the batch that exec() is about to send.
+     */
+    public function testCredentialProviderChangesBatchDuringExec()
+    {
+        $this->skipIfTlsDisabled();
+
+        foreach (['discard', 'queue', 'close'] as $action) {
+            $calls = 0;
+            $client = null;
+            $client = $this->connectWithProvider(function () use (&$calls, &$client, $action) {
+                if (++$calls === 2) {
+                    if ($action === 'discard') {
+                        $client->discard();
+                    } elseif ($action === 'queue') {
+                        for ($i = 0; $i < 50; $i++) {
+                            $client->get("iam_provider_queued_$i");
+                        }
+                    } else {
+                        $client->close();
+                    }
+                }
+                return self::PROVIDER_CREDENTIALS;
+            }, refreshIntervalSeconds: 2);
+
+            $client->multi();
+            $client->set('iam_provider_exec', 'value');
+            $client->get('iam_provider_exec');
+            usleep(1200000);
+            $result = $client->exec();
+
+            $this->assertEquals(2, $calls);
+            if ($action === 'queue') {
+                $this->assertTrue(is_array($result), $action);
+                $this->assertEquals(52, is_array($result) ? count($result) : -1, $action);
+                $client->del('iam_provider_exec');
+                $client->close();
+            } else {
+                $this->assertFalse($result, $action);
+            }
+        }
+    }
+
+    /**
+     * A destructor in the provider's result can close the client or throw; the command still runs.
+     */
+    public function testCredentialProviderResultDestructor()
+    {
+        $this->skipIfTlsDisabled();
+
+        foreach ([false, true] as $throw) {
+            $calls = 0;
+            $client = null;
+            $client = $this->connectWithProvider(function () use (&$calls, &$client, $throw) {
+                if (++$calls !== 2) {
+                    return self::PROVIDER_CREDENTIALS;
+                }
+                $closer = new class ($client, $throw) {
+                    public function __construct(private ValkeyGlide $client, private bool $throw)
+                    {
+                    }
+                    public function __destruct()
+                    {
+                        $this->client->close();
+                        $this->client->close();
+                        if ($this->throw) {
+                            throw new RuntimeException('destructor');
+                        }
+                    }
+                };
+                return self::PROVIDER_CREDENTIALS + ['extra' => $closer];
+            }, refreshIntervalSeconds: 2);
+
+            usleep(1200000);
+            $this->assertConnected($client);
+            $this->assertEquals(2, $calls);
+            // The client was closed once the command finished
+            $this->assertFalse($client->ping());
+        }
+    }
+
+    /**
+     * The destructor of an exception the provider throws can throw too; the renewal still fails
+     * quietly and nothing reaches the command.
+     */
+    public function testCredentialProviderExceptionWithThrowingDestructor()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = $this->connectWithProvider(function () use (&$calls) {
+            if (++$calls === 2) {
+                throw new class extends RuntimeException {
+                    public function __destruct()
+                    {
+                        throw new LogicException('destructor');
+                    }
+                };
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2);
+
+        usleep(1200000);
+        $thrown = null;
+        try {
+            $this->assertConnected($client);
+        } catch (Throwable $exception) {
+            $thrown = $exception->getMessage();
+        }
+        $this->assertTrue($thrown === null, "The command threw: $thrown");
+        $this->assertEquals(2, $calls);
+        $client->close();
+    }
+
+    /**
+     * The provider closes its client, so the extension releases the callable, and its destructor
+     * throws. The command that waited on the renewal still runs and does not get the exception.
+     */
+    public function testCredentialProviderCallableDestructorThrowingAfterClose()
+    {
+        $this->skipIfTlsDisabled();
+
+        $provider = new class (self::PROVIDER_CREDENTIALS) {
+            public ?ValkeyGlide $client = null;
+            private int $calls = 0;
+            public function __construct(private array $credentials)
+            {
+            }
+            public function __invoke(): array
+            {
+                if (++$this->calls === 2) {
+                    $this->client->close();
+                }
+                return $this->credentials;
+            }
+            public function __destruct()
+            {
+                throw new LogicException('destructor');
+            }
+        };
+        $client = $this->connectWithProvider($provider, refreshIntervalSeconds: 2);
+        $provider->client = $client;
+        unset($provider);
+
+        usleep(1200000);
+        $thrown = null;
+        $result = null;
+        try {
+            $result = $client->ping();
+        } catch (Throwable $exception) {
+            $thrown = $exception->getMessage();
+        }
+        $this->assertTrue($thrown === null, "The command threw: $thrown");
+        $this->assertTrue($result);
+        $this->assertFalse($client->ping());
+    }
+
     public function testCredentialProviderPrivateMethodKeepsItsScope()
     {
         $this->skipIfTlsDisabled();
@@ -796,6 +1237,50 @@ class IamAuthTest extends ValkeyGlideBaseTest
         $this->assertEquals('ValkeyGlideCluster is closing', $result);
         $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
         $this->assertEquals('OPT_SLAVE_FAILOVER: client is closed', $client->getLastError());
+    }
+
+    public function testClusterFailoverRejectsReconnectByCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = null;
+        $plain = $this->credentialProviderArgs(fn () => self::PROVIDER_CREDENTIALS, cluster: true);
+        unset($plain['credentials']);
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client, $plain) {
+            if (++$calls === 2) {
+                $client->close();
+                $client->__construct(...$plain);
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        usleep(1200000);
+        $this->assertFalse($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals('OPT_SLAVE_FAILOVER: client was reconnected', $client->getLastError());
+        // The replacement connection is left as it was
+        $this->assertConnected($client);
+        $client->close();
+    }
+
+    public function testClusterFailoverKeepsNameSetByCredentialProvider()
+    {
+        $this->skipIfTlsDisabled();
+
+        $calls = 0;
+        $client = null;
+        $client = new ValkeyGlideCluster(...$this->credentialProviderArgs(function () use (&$calls, &$client) {
+            if (++$calls === 2) {
+                $client->rawcommand('allNodes', 'CLIENT', 'SETNAME', 'iam_provider_renamed');
+            }
+            return self::PROVIDER_CREDENTIALS;
+        }, refreshIntervalSeconds: 2, cluster: true));
+
+        usleep(1200000);
+        $this->assertTrue($client->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE));
+        $this->assertEquals(2, $calls);
+        $this->assertEquals('iam_provider_renamed', $client->rawcommand('iam_provider_key', 'CLIENT', 'GETNAME'));
+        $client->close();
     }
 
     /**

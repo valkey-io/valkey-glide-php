@@ -20,6 +20,12 @@ static struct CommandResult* pubsub_send(const void*      connection,
     if (valkey_glide_client_blocked(connection)) {
         return NULL;
     }
+    /* Renew the custom IAM credentials the core will sign with, if due (NUMSUB and SHARDNUMSUB
+     * renew in pubsub_command()). False only when the provider called exit(), which stays
+     * pending: the caller's exception does not replace it */
+    if (!valkey_glide_credential_refresh_if_due(connection)) {
+        return NULL;
+    }
     return command(connection, 0, request_type, argc, args, args_len, NULL, 0, 0);
 }
 
