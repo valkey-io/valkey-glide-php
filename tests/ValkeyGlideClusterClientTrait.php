@@ -66,6 +66,30 @@ trait ValkeyGlideClusterClientTrait
         return $addresses;
     }
 
+    /* As plaintextAddresses(), for a cluster client */
+    protected function plaintextClusterAddresses(): array
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            return [['host' => self::DEFAULT_HOST, 'port' => self::CLUSTER_PORT]];
+        }
+        return $this->getClusterAddresses();
+    }
+
+    protected function reachableClusterAddress(): array
+    {
+        $addresses = $this->getClusterAddresses();
+        foreach ($addresses as $address) {
+            /* fsockopen() takes an IPv6 host only in brackets */
+            $host = str_contains($address['host'], ':') ? "[{$address['host']}]" : $address['host'];
+            $fp = @fsockopen($host, $address['port'], $errno, $errstr, 0.5);
+            if ($fp) {
+                fclose($fp);
+                return $address;
+            }
+        }
+        return $addresses[0];
+    }
+
     /**
      * Create a ValkeyGlideCluster client, retrying transient connection failures.
      *

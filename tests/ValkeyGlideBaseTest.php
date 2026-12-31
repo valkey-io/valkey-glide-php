@@ -221,6 +221,10 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         'Cupertino'     => [-122.032182, 37.322998]
     ];
 
+    protected const DEFAULT_HOST = '127.0.0.1';
+    protected const STANDALONE_PORT = 6379;
+    protected const CLUSTER_PORT = 7001;
+    protected const AUTH_PORT_CLUSTER = 5001;
     // TLS configuration
     protected const TLS_PORT_STANDALONE = 6400;
     protected const TLS_ADDRESS_STANDALONE = [
@@ -365,6 +369,16 @@ abstract class ValkeyGlideBaseTest extends TestSuite
         } else {
             return '';
         }
+    }
+
+    /* For a client built without the fixture's TLS settings or credentials: the configured server,
+     * or the default plaintext one when the run uses TLS or a password */
+    protected function plaintextAddresses(): array
+    {
+        if ($this->getTLS() || $this->getAuth()) {
+            return [['host' => self::DEFAULT_HOST, 'port' => self::STANDALONE_PORT]];
+        }
+        return [['host' => $this->getHost(), 'port' => $this->getPort()]];
     }
 
     protected function newInstance()

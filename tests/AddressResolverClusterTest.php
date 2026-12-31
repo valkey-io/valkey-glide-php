@@ -26,29 +26,11 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         );
     }
 
-    /**
-     * Return the first reachable cluster seed address, probing available seeds.
-     *
-     * @return array{host: string, port: int}
-     */
-    private function getReachableClusterAddress(): array
-    {
-        $addresses = $this->getClusterAddresses();
-        foreach ($addresses as $addr) {
-            $fp = @fsockopen($addr['host'], $addr['port'], $errno, $errstr, 0.5);
-            if ($fp) {
-                fclose($fp);
-                return $addr;
-            }
-        }
-        return $addresses[0] ?? ['host' => $this->getHost(), 'port' => $this->getPort()];
-    }
-
     public function testAddressResolverWithFakeAddress()
     {
         $this->skipIfTlsEnabled();
 
-        $primaryAddress = $this->getReachableClusterAddress();
+        $primaryAddress = $this->reachableClusterAddress();
         $realHost = $primaryAddress['host'];
         $realPort = $primaryAddress['port'];
 
@@ -121,7 +103,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
     {
         $this->skipIfTlsEnabled();
 
-        $primaryAddress = $this->getReachableClusterAddress();
+        $primaryAddress = $this->reachableClusterAddress();
         $realHost = $primaryAddress['host'];
         $realPort = $primaryAddress['port'];
 
@@ -528,7 +510,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
 
         /* Periodic checks disabled, so only the reconnects below resolve in the background */
         $client = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextClusterAddresses(),
             address_resolver: $resolver,
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
@@ -539,7 +521,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         /* Drop the client's connections; the core reconnects in the background
          * while this thread sleeps */
         $admin = new ValkeyGlideCluster(
-            addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
+            addresses: $this->plaintextClusterAddresses(),
             periodic_checks: ValkeyGlideCluster::PERIODIC_CHECK_DISABLED,
         );
         $admin->rawCommand('allNodes', 'CLIENT', 'KILL', 'SKIPME', 'yes', 'TYPE', 'normal');
@@ -571,7 +553,7 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
     {
         $this->skipIfTlsEnabled();
 
-        $primaryAddress = $this->getReachableClusterAddress();
+        $primaryAddress = $this->reachableClusterAddress();
         $realHost = $primaryAddress['host'];
         $realPort = $primaryAddress['port'];
         $state = new stdClass();
