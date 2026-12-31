@@ -553,34 +553,6 @@ int handle_string_response(CommandResult* result, char** output, size_t* output_
 }
 
 
-bool command_response_contains_null(const CommandResponse* response) {
-    if (!response) {
-        return false;
-    }
-    switch (response->response_type) {
-        case Null:
-            return true;
-        case Array:
-            for (int64_t i = 0; i < response->array_value_len; i++) {
-                if (command_response_contains_null(&response->array_value[i])) {
-                    return true;
-                }
-            }
-            return false;
-        case Map:
-            for (int64_t i = 0; i < response->array_value_len; i++) {
-                if (command_response_contains_null(response->array_value[i].map_key) ||
-                    command_response_contains_null(response->array_value[i].map_value)) {
-                    return true;
-                }
-            }
-            return false;
-        default:
-            /* Sets too: command_response_to_zval() keeps only their string members */
-            return false;
-    }
-}
-
 /* Helper function to convert a CommandResponse to a PHP value
  * use_associative_array:
  * - 0: regular array processing

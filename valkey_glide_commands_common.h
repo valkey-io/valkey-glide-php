@@ -904,8 +904,6 @@ int execute_unlink_command(zval* object, int argc, zval* return_value, zend_clas
 /* Function command declarations */
 int  execute_function_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
 void execute_script_command(zval* object, int argc, zval* return_value, zend_class_entry* ce);
-/* E_DEPRECATED for a Lua nil returned as null (no OPT_SCRIPT_NIL_AS_FALSE). TODO(#576): remove */
-void valkey_glide_deprecate_script_nil(void);
 /* Helper macro to convert true to "OK" string if OPT_REPLY_LITERAL is enabled
  * This macro fetches the valkey_glide object internally and applies the transformation.
  * Usage: APPLY_REPLY_LITERAL(return_value);
@@ -924,16 +922,6 @@ static inline void valkey_glide_legacy_reply_literal_deprecated(void) {
     php_error_docref(NULL,
                      E_DEPRECATED,
                      "Option 1 is deprecated, use OPT_REPLY_LITERAL (8), the PHPRedis value");
-}
-
-/* OPT_SCRIPT_NIL_AS_FALSE is ValkeyGlide only: ValkeyGlideCluster rejects it and keeps returning a
- * Lua nil as null, as PHPRedis RedisCluster does. TODO(#576): remove in 2.0 */
-static inline bool valkey_glide_set_nil_false(valkey_glide_object* valkey_glide, zval* value) {
-    if (instanceof_function(valkey_glide->std.ce, get_valkey_glide_cluster_ce())) {
-        return false;
-    }
-    valkey_glide->script_nil_as_false = zend_is_true(value);
-    return true;
 }
 
 /* The deprecated OPT_REPLY_LITERAL value 1 is PHPRedis's OPT_SERIALIZER, whose values are ints, so
@@ -1027,8 +1015,6 @@ static inline bool valkey_glide_set_compression(zval* value) {
             case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
                 valkey_glide->report_serializer = zend_is_true(value);        \
                 RETURN_TRUE;                                                  \
-            case VALKEY_GLIDE_OPT_SCRIPT_NIL_AS_FALSE:                        \
-                RETURN_BOOL(valkey_glide_set_nil_false(valkey_glide, value)); \
             default:                                                          \
                 RETURN_FALSE;                                                 \
         }                                                                     \
@@ -1114,8 +1100,6 @@ static inline void valkey_glide_get_option_1(const valkey_glide_object* valkey_g
                 RETURN_BOOL(valkey_glide->psubscribe_phpredis);               \
             case VALKEY_GLIDE_OPT_REPORT_SERIALIZER:                          \
                 RETURN_BOOL(valkey_glide->report_serializer);                 \
-            case VALKEY_GLIDE_OPT_SCRIPT_NIL_AS_FALSE:                        \
-                RETURN_BOOL(valkey_glide->script_nil_as_false);               \
             case VALKEY_GLIDE_OPT_SLAVE_FAILOVER: {                           \
                 /* A reused persistent client has no connection_request */    \
                 zend_class_entry* cluster_ce = get_valkey_glide_cluster_ce(); \
