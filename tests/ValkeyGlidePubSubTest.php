@@ -935,14 +935,9 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         ];
         foreach ($calls as $name => $call) {
             $client = $this->newInstance();
-            $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
-            $this->assertThrows(ValkeyGlideException::class, fn () => @$call($client));
+            $this->assertThrows(ValkeyGlideException::class, fn () => $call($client));
             $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
         }
-
-        /* These methods throw on a closed client without the option too */
-        $client = $this->newInstance();
-        $this->assertThrows(ValkeyGlideException::class, fn () => $calls['unsubscribe']($client));
     }
 
     /**
@@ -969,7 +964,6 @@ class ValkeyGlidePubSubTest extends ValkeyGlideBaseTest
         } finally {
             restore_error_handler();
         }
-        $client->setOption(ValkeyGlide::OPT_THROW_ON_IO_ERROR, true);
         $this->assertThrows(ValkeyGlideException::class, fn () => $client->ping());
     }
 

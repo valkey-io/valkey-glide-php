@@ -378,7 +378,6 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
             address_resolver: $resolver,
         );
         $this->assertConnected($client);
-        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
 
         $armed = true;
         $this->assertFalse(
@@ -439,7 +438,6 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
         );
         $holder->client = $clientA;
         $this->assertConnected($clientA);
-        $clientA->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
 
         $armed = true;
         $clientA->setOption(ValkeyGlideCluster::OPT_SLAVE_FAILOVER, ValkeyGlideCluster::FAILOVER_DISTRIBUTE);
@@ -579,7 +577,6 @@ class AddressResolverClusterTest extends ValkeyGlideClusterBaseTest
 
         $client = $this->newClusterClient([$primaryAddress], $resolver);
         $this->assertTrue($client->ping('allPrimaries'));
-        $client->setOption(ValkeyGlideCluster::OPT_THROW_ON_IO_ERROR, true);
         /* The client's resolver closure holds the only references */
         unset($resolver, $sentinel);
         $state->client = $client;

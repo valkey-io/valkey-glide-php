@@ -140,8 +140,13 @@ try {
                 return 'nested_conversion_key';
             }
         };
-        $outer->mget([$key]);
-        file_put_contents($result_file, 'finished');
+        try {
+            $outer->mget([$key]);
+            $result = 'mget() did not throw';
+        } catch (ValkeyGlideException $e) {
+            $result = $e->getMessage() === 'Client is closed' ? 'finished' : $e->getMessage();
+        }
+        file_put_contents($result_file, $result);
         return;
     }
     $subscriber = new ValkeyGlide();
