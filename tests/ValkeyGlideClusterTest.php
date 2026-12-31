@@ -643,6 +643,53 @@ class ValkeyGlideClusterTest extends ValkeyGlideTest
         $client->close();
     }
 
+    /* A key route goes to the primary that owns the slot of the whole key, whatever bytes it holds (#586) */
+    public function testBinaryKeyRoute()
+    {
+        $c = $this->valkey_glide;
+        $ranges = $c->rawcommand('randomNode', 'CLUSTER', 'SLOTS');
+        $owner = function ($key) use ($c, $ranges) {
+            $slot = $c->rawcommand('randomNode', 'CLUSTER', 'KEYSLOT', $key);
+            foreach ($ranges as $range) {
+                if ($slot >= $range[0] && $slot <= $range[1]) {
+                    return $range[2][2];
+                }
+            }
+            return null;
+        };
+
+        /* A key that, with $prefix, is on a different node than the bytes before its NUL */
+        $nulKey = function ($prefix) use ($owner) {
+            for ($i = 0; $i < 100; $i++) {
+                if ($owner("{$prefix}user\0{$i}") !== $owner("{$prefix}user")) {
+                    return "user\0{$i}";
+                }
+            }
+            return null;
+        };
+        $this->assertNotNull($nulKey(''));
+
+        $keys = [$nulKey(''), "\0", "\xff", "\xff\0\xfe", "{a\0}b", '', '{a}x', '{}x', 'x{', 'x}{a}', 'a{b}c{d}', '{{a}}'];
+        foreach ($keys as $key) {
+            $expected = $owner($key);
+            $this->assertIsString($expected);
+            $this->assertEquals($expected, $c->rawcommand($key, 'CLUSTER', 'MYID'));
+            $this->assertEquals($expected, $c->rawcommand(['type' => 'primarySlotKey', 'key' => $key], 'CLUSTER', 'MYID'));
+        }
+
+        /* Not KEY_PREFIX: its hash tag gives every key the same slot, which would hide a cut key */
+        $prefix = 'pfx:';
+        $keys[0] = $nulKey($prefix);
+        $this->assertNotNull($keys[0]);
+        $client = $this->newPrefixedInstance($prefix);
+        foreach ($keys as $key) {
+            $expected = $owner($prefix . $key);
+            $this->assertEquals($expected, $client->rawcommand($key, 'CLUSTER', 'MYID'));
+            $this->assertEquals($expected, $client->rawcommand(['type' => 'primarySlotKey', 'key' => $key], 'CLUSTER', 'MYID'));
+        }
+        $client->close();
+    }
+
     protected function prefixUncheckedMethods(): array
     {
         return parent::prefixUncheckedMethods() + [
