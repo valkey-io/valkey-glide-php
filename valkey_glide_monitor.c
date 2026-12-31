@@ -220,6 +220,18 @@ PHP_METHOD(ValkeyGlideMonitor, __construct) {
             zval_ptr_dtor(&addresses_array);
         RETURN_THROWS();
     }
+    /* The MONITOR connection has no credential provider callback: it would sign IAM tokens with
+     * the default AWS credential chain instead */
+    if (client_config.credentials && client_config.credentials->iam_config &&
+        client_config.credentials->iam_config->credential_provider) {
+        valkey_glide_cleanup_client_config(&client_config);
+        if (created_addresses)
+            zval_ptr_dtor(&addresses_array);
+        zend_throw_exception(get_valkey_glide_exception_ce(),
+                             "iamConfig credentialProvider is not supported by ValkeyGlideMonitor",
+                             0);
+        RETURN_THROWS();
+    }
 
     /* Serialize the config to protobuf bytes for the monitor connection. */
     size_t   req_len   = 0;
