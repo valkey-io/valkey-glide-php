@@ -614,6 +614,66 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
         }
     }
 
+    public function testConnectWithInflightRequestsLimit()
+    {
+        $client = new ValkeyGlide();
+        $this->connectLikeNewInstance($client, extra: ['inflight_requests_limit' => 1]);
+
+        try {
+            $key = 'inflight_requests_limit_' . uniqid();
+            for ($i = 0; $i < 100; $i++) {
+                $this->assertTrue($client->set($key, "v$i"));
+                $this->assertEquals("v$i", $client->get($key));
+            }
+            $this->assertEquals(1, $client->del($key));
+        } finally {
+            $client->close();
+        }
+    }
+
+    public function testConnectWithInflightRequestsLimitOutOfRange()
+    {
+        foreach (['connect', 'pconnect'] as $method) {
+            foreach ([0, -1, 4294967296] as $limit) {
+                $this->assertThrowsMatch(
+                    $limit,
+                    fn($limit) => $this->connectLikeNewInstance(
+                        new ValkeyGlide(),
+                        $method,
+                        extra: ['inflight_requests_limit' => $limit]
+                    ),
+                    '/^inflight_requests_limit must be an integer between 1 and 4294967295\.$/'
+                );
+            }
+        }
+    }
+
+    public function testPersistentClientKeyIncludesInflightRequestsLimit()
+    {
+        // A persistent client is only reused for the same inflight requests limit
+        $persistent_id = 'inflight_requests_limit_' . uniqid();
+        $new_client = function ($limit) use ($persistent_id) {
+            $client = new ValkeyGlide();
+            $extra = ['inflight_requests_limit' => $limit];
+            $this->connectLikeNewInstance($client, 'pconnect', $persistent_id, $extra);
+            return $client;
+        };
+        // Releasing the object keeps its client for the next connection
+        $client_id = fn($limit) => $new_client($limit)->rawcommand('CLIENT', 'ID');
+
+        $limits = [250, 500, null];
+        try {
+            $id = $client_id($limits[0]);
+            $this->assertEquals($id, $client_id($limits[0]));
+            $this->assertNotEquals($id, $client_id($limits[1]));
+            $this->assertNotEquals($id, $client_id($limits[2]));
+        } finally {
+            foreach ($limits as $limit) {
+                $new_client($limit)->close();
+            }
+        }
+    }
+
     public function testConstructorWithAzAffinityReadStrategy()
     {
         // Test constructor with AZ affinity read strategies
@@ -3689,7 +3749,8 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
     private function connectLikeNewInstance(
         ValkeyGlide $client,
         string $method = 'connect',
-        ?string $persistent_id = null
+        ?string $persistent_id = null,
+        array $extra = []
     ): void {
         $credentials = null;
         if ($this->getAuth()) {
@@ -3704,6 +3765,7 @@ class ValkeyGlideFeaturesTest extends ValkeyGlideBaseTest
             $advanced['tls_config'] = ['use_insecure_tls' => true];
         }
         $client->$method(
+            ...$extra,
             persistent_id: $persistent_id,
             addresses: [['host' => $this->getHost(), 'port' => $this->getPort()]],
             use_tls: (bool) $this->getTLS(),

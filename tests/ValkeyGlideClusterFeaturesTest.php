@@ -629,6 +629,26 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
         }
     }
 
+    public function testPersistentClientKeyIncludesInflightRequestsLimit()
+    {
+        // A persistent client is only reused for the same inflight requests limit
+        $new_client = fn($limit) => $this->newInflightRequestsLimitClient($limit, ['persistent' => true]);
+        // Releasing the object keeps its client for the next construction
+        $client_id = fn($limit) => $new_client($limit)->rawcommand('test', 'CLIENT', 'ID');
+
+        $limits = [250, 500, null];
+        try {
+            $id = $client_id($limits[0]);
+            $this->assertEquals($id, $client_id($limits[0]));
+            $this->assertNotEquals($id, $client_id($limits[1]));
+            $this->assertNotEquals($id, $client_id($limits[2]));
+        } finally {
+            foreach ($limits as $limit) {
+                $new_client($limit)->close();
+            }
+        }
+    }
+
     /**
      * Regression test for issue #344. With periodic checks enabled (the default) the
      * client used to send a manual interval of 0 seconds, so the core ran topology
@@ -944,6 +964,91 @@ class ValkeyGlideClusterFeaturesTest extends ValkeyGlideClusterBaseTest
             foreach (glob("$log_file*") as $file) {
                 unlink($file);
             }
+        }
+    }
+
+    private function newInflightRequestsLimitClient(?int $limit, array $extra = []): ValkeyGlideCluster
+    {
+        $params = [
+            'addresses'               => $this->getClusterAddresses(),
+            'use_tls'                 => $this->getTLS(),
+            'credentials'             => $this->getAuth(),
+            'inflight_requests_limit' => $limit,
+        ] + $extra;
+        if ($this->getTLS()) {
+            $params['advanced_config'] = ['tls_config' => ['use_insecure_tls' => true]];
+        }
+        return new ValkeyGlideCluster(...$params);
+    }
+
+    public function testConstructorWithInflightRequestsLimitOutOfRange()
+    {
+        foreach ([0, -1, 4294967296] as $limit) {
+            $this->assertThrowsMatch(
+                $limit,
+                fn($limit) => $this->newInflightRequestsLimitClient($limit),
+                '/^inflight_requests_limit must be an integer between 1 and 4294967295\.$/'
+            );
+        }
+    }
+
+    public function testInflightRequestsLimitCountsTimedOutMultiKeyCommands()
+    {
+        // A multi-key command that timed out holds its place in flight until every shard it was
+        // sent to answers. While one shard's writes are paused, two such commands use up a limit
+        // of 2, and then a command for a healthy shard is refused. An unset limit is not reached.
+        if (!$this->minVersionCheck('6.2.0')) {
+            $this->markTestSkipped('CLIENT PAUSE WRITE requires 6.2+');
+        }
+
+        $control = $this->newInflightRequestsLimitClient(null);
+        $paused_key = 'foo';
+        $healthy_key = 'bar';
+        $node_id = fn($key) => $control->rawcommand($key, 'CLUSTER', 'MYID');
+
+        try {
+            $this->assertNotEquals($node_id($paused_key), $node_id($healthy_key));
+            foreach ([[2, 'Reached maximum inflight requests'], [null, null]] as [$limit, $error]) {
+                $client = $this->newInflightRequestsLimitClient($limit, ['request_timeout' => 250]);
+                try {
+                    $this->assertTrue($client->set($healthy_key, 'v'));
+                    $control->rawcommand($paused_key, 'CLIENT', 'PAUSE', '10000', 'WRITE');
+
+                    // One timed-out command leaves room for another
+                    $this->assertFalse($client->del([$paused_key, $healthy_key]));
+                    $this->assertStringContains('timed out', $client->getLastError());
+                    $client->clearLastError();
+                    $client->get($healthy_key);
+                    $this->assertNull($client->getLastError());
+
+                    $this->assertFalse($client->del([$paused_key, $healthy_key]));
+                    $this->assertStringContains('timed out', $client->getLastError());
+                    $client->clearLastError();
+                    $client->get($healthy_key);
+                    if ($error === null) {
+                        $this->assertNull($client->getLastError());
+                    } else {
+                        $this->assertStringContains($error, (string) $client->getLastError());
+                    }
+
+                    // The shard answers, which frees both places
+                    $control->rawcommand($paused_key, 'CLIENT', 'UNPAUSE');
+                    $deadline = microtime(true) + 5;
+                    do {
+                        usleep(10000);
+                        $client->clearLastError();
+                        $set = $client->set($healthy_key, 'v2');
+                    } while (!$set && microtime(true) < $deadline);
+                    $this->assertTrue($set);
+                    $this->assertEquals('v2', $client->get($healthy_key));
+                } finally {
+                    $control->rawcommand($paused_key, 'CLIENT', 'UNPAUSE');
+                    $client->close();
+                }
+            }
+        } finally {
+            $control->del([$paused_key, $healthy_key]);
+            $control->close();
         }
     }
 

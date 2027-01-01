@@ -331,14 +331,14 @@ typedef struct {
     valkey_glide_read_from_t                           read_from;
     valkey_glide_node_discovery_mode_t                 node_discovery_mode;
     int                                                addresses_count;
-    int                                                request_timeout;         /* -1 if not set */
-    int                                                inflight_requests_limit; /* -1 if not set */
-    int                                                database_id;             /* -1 if not set */
+    int                                                request_timeout; /* -1 if not set */
+    int                                                database_id;     /* -1 if not set */
     bool                                               use_tls;
     bool                                               lazy_connect; /* false if not set */
     bool                                               search_coordinator;
     zval*   address_resolver;             /* NULL if not set - PHP callable */
     int64_t recovery_requests_queue_size; /* -1 if not set; cluster only */
+    int64_t inflight_requests_limit;      /* -1 if not set */
 } valkey_glide_base_client_configuration_t;
 
 typedef struct {
@@ -387,6 +387,8 @@ typedef struct {
     zend_bool search_coordinator_is_null;
     zend_long recovery_requests_queue_size; /* cluster only */
     zend_bool recovery_requests_queue_size_is_null;
+    zend_long inflight_requests_limit;
+    zend_bool inflight_requests_limit_is_null;
     zend_bool database_id_is_null;
     zval*     address_resolver; /* PHP callable or NULL */
     /* Connection timeout in milliseconds from PHPRedis-style $timeout; it takes the place of
