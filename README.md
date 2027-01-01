@@ -520,7 +520,7 @@ $client = new ValkeyGlideCluster(
 
 ### Inflight Requests Limit
 
-`inflight_requests_limit` caps how many requests a client can have in flight: sent, but not yet answered by every node they were sent to. Requests beyond the cap are refused immediately: the command returns `false`, and `getLastError()` holds `Reached maximum inflight requests` (`publish()` throws a `ValkeyGlideException` with that message instead). For `get()`, `false` also means a missing key, so check `getLastError()` to tell them apart. Leave the option unset (`null`) for the core default of 1000. Valid values are 1 to 4294967295.
+`inflight_requests_limit` caps how many requests a client can have in flight: sent, but not yet answered by every node they were sent to. Requests beyond the cap are refused immediately with `Reached maximum inflight requests`. Most commands then return `false`, and `getLastError()` holds that message; `publish()`, `spublish()`, `pubsub()`, `fcall()`, `fcall_ro()` and the JSON and search commands throw a `ValkeyGlideException` with it instead. For `get()`, `false` also means a missing key, so check `getLastError()` to tell them apart. Leave the option unset (`null`) for the core default of 1000. Valid values are 1 to 4294967295.
 
 ```php
 $client = new ValkeyGlideCluster(
