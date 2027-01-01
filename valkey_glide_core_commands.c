@@ -209,6 +209,11 @@ uint8_t* create_connection_request(
         conn_req.recovery_requests_queue_size = (uint32_t) config->recovery_requests_queue_size + 1;
     }
 
+    /* 0 (the default) reads as unset, which keeps the core default */
+    if (config->inflight_requests_limit > 0) {
+        conn_req.inflight_requests_limit = (uint32_t) config->inflight_requests_limit;
+    }
+
     /* The core defaults TCP_NODELAY to on, but the build turns its optional field into a plain
      * bool (utils/patch_proto_and_rust.py), where unset reads as false. Set it explicitly. */
     conn_req.tcp_nodelay = true;

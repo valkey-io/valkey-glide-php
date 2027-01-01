@@ -744,6 +744,41 @@ class ConnectionRequestTest extends \TestSuite
         }
     }
 
+    public function testInflightRequestsLimitDefaultsToUnset()
+    {
+        // A wire 0 leaves the core default (1000)
+        foreach (['simulate_standalone_constructor', 'simulate_cluster_constructor'] as $method) {
+            $request = ClientConstructorMock::$method();
+            $this->assertEquals(0, $request->getInflightRequestsLimit());
+            $request = ClientConstructorMock::$method(inflight_requests_limit: null);
+            $this->assertEquals(0, $request->getInflightRequestsLimit());
+        }
+    }
+
+    public function testInflightRequestsLimit()
+    {
+        foreach (['simulate_standalone_constructor', 'simulate_cluster_constructor'] as $method) {
+            foreach ([1, 250, 4294967295] as $limit) {
+                $request = ClientConstructorMock::$method(inflight_requests_limit: $limit);
+                // The protobuf library reads a uint32 above 2^31 - 1 back as a negative int
+                $this->assertEquals($limit, $request->getInflightRequestsLimit() & 0xFFFFFFFF);
+            }
+        }
+    }
+
+    public function testInflightRequestsLimitOutOfRange()
+    {
+        foreach (['simulate_standalone_constructor', 'simulate_cluster_constructor'] as $method) {
+            foreach ([0, -1, 4294967296, PHP_INT_MIN, PHP_INT_MAX] as $limit) {
+                $this->assertThrowsMatch(
+                    $limit,
+                    fn($limit) => ClientConstructorMock::$method(inflight_requests_limit: $limit),
+                    '/^inflight_requests_limit must be an integer between 1 and 4294967295\.$/'
+                );
+            }
+        }
+    }
+
     public function testStandaloneDatabaseId()
     {
         $request = ClientConstructorMock::simulate_standalone_constructor(database_id: 7);

@@ -667,6 +667,10 @@ class ValkeyGlide
      *      must contain only printable ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
      * @param bool|null $search_coordinator Has no effect on a standalone client (default: false). See
      *      ValkeyGlideCluster::__construct().
+     * @param int|null $inflight_requests_limit Maximum number of requests in flight (sent, but not yet
+     *      answered). null keeps the core default (1000). Must be between 1 and 4294967295. A standalone
+     *      client sends one request at a time, so it does not reach the limit in practice. See
+     *      "Inflight Requests Limit" in the README.
      * @return bool True on successful connection, false on failure
      *
      * @throws ValkeyGlideException If conflicting parameters are specified or connection fails
@@ -709,6 +713,7 @@ class ValkeyGlide
         ?string $lib_name = null,
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
+        ?int $inflight_requests_limit = null,
     ): bool;
 
     /**
@@ -750,6 +755,7 @@ class ValkeyGlide
         ?string $lib_name = null,
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
+        ?int $inflight_requests_limit = null,
     ): bool;
 
     public function __destruct();

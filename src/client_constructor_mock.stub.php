@@ -122,6 +122,8 @@ class ClientConstructorMock
      *                                           suffix is added. A non-empty value must contain only printable
      *                                           ASCII, excluding space, '(' and ')' (^[\x21-\x27\x2A-\x7E]+$).
      * @param bool|null $search_coordinator      Whether to route ftSearch() and ftAggregate() to a random shard.
+     * @param int|null $inflight_requests_limit  Maximum number of requests in flight (1 to 4294967295). null keeps
+     *                                           the core default (1000).
      *
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
@@ -147,6 +149,7 @@ class ClientConstructorMock
         ?string $lib_name = null,
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
+        ?int $inflight_requests_limit = null,
     ): \Connection_request\ConnectionRequest;
 
     /**
@@ -197,6 +200,8 @@ class ClientConstructorMock
      * @param int|null $recovery_requests_queue_size  Maximum number of requests buffered during cluster recovery
      *                                                (0 to 4294967294). null keeps the core default (1000) and
      *                                                0 disables the queue.
+     * @param int|null $inflight_requests_limit       Maximum number of requests in flight (1 to 4294967295). null
+     *                                                keeps the core default (1000).
      *
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_behavior()
      * @see https://github.com/valkey-io/valkey-glide/blob/main/glide-core/src/request_type.rs compression_incompatibility_reason()
@@ -223,6 +228,7 @@ class ClientConstructorMock
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
         ?int $recovery_requests_queue_size = null,
+        ?int $inflight_requests_limit = null,
     ): \Connection_request\ConnectionRequest;
 
     /**

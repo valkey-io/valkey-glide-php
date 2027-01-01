@@ -518,6 +518,26 @@ $client = new ValkeyGlideCluster(
 );
 ```
 
+### Inflight Requests Limit
+
+`inflight_requests_limit` caps how many requests a client can have in flight: sent, but not yet answered by every node they were sent to. Requests beyond the cap are refused immediately with `Reached maximum inflight requests`. Most commands then return `false`, and `getLastError()` holds that message; `publish()`, `spublish()`, `pubsub()`, `fcall()`, `fcall_ro()` and the JSON and search commands throw a `ValkeyGlideException` with it instead. For `get()`, `false` also means a missing key, so check `getLastError()` to tell them apart. Leave the option unset (`null`) for the core default of 1000. Valid values are 1 to 4294967295.
+
+```php
+$client = new ValkeyGlideCluster(
+    addresses: [['host' => 'localhost', 'port' => 7001]],
+    inflight_requests_limit: 250
+);
+```
+
+A PHP client sends one request at a time, but on a cluster client a command sent to several nodes can stay in flight after it has returned:
+
+- A multi-key command (such as `mget()`, `mset()` or `del()`) with keys on several shards that timed out stays in flight until every shard it was sent to has answered or the connection to that shard is closed.
+- `randomKey()` sent to several nodes, `SCRIPT KILL` and `FUNCTION KILL` return on the first usable reply, and any command that one node rejected returns on that error. They stay in flight until the slowest node has answered.
+
+If a shard is slow or stops responding, repeating such commands uses up the limit, and then other commands are refused too, including those for healthy shards, until the shard answers. Batches (`multi()` and `pipeline()`) and `scan()` don't count towards the limit and are not refused.
+
+Don't set a small value on a cluster client: these commands can then use up the limit even when every shard is healthy. A standalone client (`connect()` and `pconnect()`) takes the option too, but does not reach the limit in practice.
+
 ### Timeouts
 
 | Timeout | Default | Set with |

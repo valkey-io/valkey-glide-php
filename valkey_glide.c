@@ -210,6 +210,9 @@ void valkey_glide_init_common_constructor_params(
 
     params->recovery_requests_queue_size         = 0;
     params->recovery_requests_queue_size_is_null = 1;
+
+    params->inflight_requests_limit         = 0;
+    params->inflight_requests_limit_is_null = 1;
 }
 
 /* A credential string reaches the core as a NUL-terminated C string, so an embedded NUL would cut
@@ -240,9 +243,22 @@ int valkey_glide_build_client_config_base(valkey_glide_php_common_constructor_pa
                                   ? params->client_info_tag
                                   : NULL;
 
-    /* Set inflight requests limit to -1 (unset). A synchronous API does not need a request limit
-       since it is effectively one-request-at-a-time. */
+    /* Inflight requests limit: -1 (unset) keeps the core default. Requests are sent one at a time,
+     * but in cluster mode a command sent to several nodes can still count after it has returned,
+     * until every node answers. */
     config->inflight_requests_limit = -1;
+    if (!params->inflight_requests_limit_is_null) {
+        /* 0 is rejected because it reads as unset on the wire. */
+        if (params->inflight_requests_limit < 1 ||
+            (int64_t) params->inflight_requests_limit > (int64_t) UINT32_MAX) {
+            const char* error_message =
+                "inflight_requests_limit must be an integer between 1 and 4294967295.";
+            VALKEY_LOG_ERROR("valkey_glide_build_client_config_base", error_message);
+            zend_throw_exception(get_valkey_glide_exception_ce(), error_message, 0);
+            return FAILURE;
+        }
+        config->inflight_requests_limit = (int64_t) params->inflight_requests_limit;
+    }
 
     /* Recovery requests queue size: -1 (unset) keeps the core default. Cluster only. */
     config->recovery_requests_queue_size = -1;
@@ -1527,6 +1543,8 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
                                           zend_long            node_discovery_mode,
                                           zend_bool            search_coordinator,
                                           zend_bool            search_coordinator_is_null,
+                                          zend_long            inflight_requests_limit,
+                                          zend_bool            inflight_requests_limit_is_null,
                                           const char*          persistent_id,
                                           size_t               persistent_id_len) {
     valkey_glide_php_common_constructor_params_t common_params;
@@ -1578,6 +1596,9 @@ static int valkey_glide_create_connection(valkey_glide_object* valkey_glide,
 
     common_params.search_coordinator         = search_coordinator;
     common_params.search_coordinator_is_null = search_coordinator_is_null;
+
+    common_params.inflight_requests_limit         = inflight_requests_limit;
+    common_params.inflight_requests_limit_is_null = inflight_requests_limit_is_null;
 
     common_params.context           = context;
     common_params.compression       = compression;
@@ -1769,7 +1790,10 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
     zend_bool search_coordinator         = 0;
     zend_bool search_coordinator_is_null = 1;
 
-    ZEND_PARSE_PARAMETERS_START(0, 26)
+    zend_long inflight_requests_limit         = 0;
+    zend_bool inflight_requests_limit_is_null = 1;
+
+    ZEND_PARSE_PARAMETERS_START(0, 27)
     Z_PARAM_OPTIONAL
     Z_PARAM_STRING_OR_NULL(host, host_len)
     Z_PARAM_ZVAL_OR_NULL(port_zval)
@@ -1797,6 +1821,7 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
     Z_PARAM_STRING_OR_NULL(lib_name, lib_name_len)
     Z_PARAM_STRING_OR_NULL(client_info_tag, client_info_tag_len)
     Z_PARAM_BOOL_OR_NULL(search_coordinator, search_coordinator_is_null)
+    Z_PARAM_LONG_OR_NULL(inflight_requests_limit, inflight_requests_limit_is_null)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_THROWS());
 
     if (persistent && persistent_id == NULL) {
@@ -1917,6 +1942,8 @@ static void valkey_glide_connect(INTERNAL_FUNCTION_PARAMETERS, bool persistent) 
                                                 node_discovery_mode,
                                                 search_coordinator,
                                                 search_coordinator_is_null,
+                                                inflight_requests_limit,
+                                                inflight_requests_limit_is_null,
                                                 persistent_id,
                                                 persistent_id_len);
 

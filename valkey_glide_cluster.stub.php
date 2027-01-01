@@ -590,6 +590,17 @@ class ValkeyGlideCluster
      *                                          behaviour. When the core falls back to reconnecting to the
      *                                          initial nodes, requests fail fast whatever this setting is,
      *                                          and requests already buffered fail too.
+     * @param int|null $inflight_requests_limit Maximum number of requests in flight (sent, but not yet
+     *                                          answered by every node they were sent to). Requests beyond the
+     *                                          cap are refused immediately with "Reached maximum inflight
+     *                                          requests". null keeps the core default (1000). Must be between 1
+     *                                          and 4294967295. A PHP client sends one request at a time, but a
+     *                                          command sent to several nodes can stay in flight after it has
+     *                                          returned, for example a multi-key command that timed out while a
+     *                                          shard did not respond. Don't set a small value: such commands can
+     *                                          then use up the limit even when every shard is healthy. Batches
+     *                                          (multi() and pipeline()) and scan() don't count towards the limit.
+     *                                          See "Inflight Requests Limit" in the README.
      *
      * Note: Cannot mix PHPRedis-style parameters with $addresses, or with the ValkeyGlide-style
      * parameter they stand in for ($timeout with $advanced_config['connection_timeout'],
@@ -626,6 +637,7 @@ class ValkeyGlideCluster
         ?string $client_info_tag = null,
         ?bool $search_coordinator = null,
         ?int $recovery_requests_queue_size = null,
+        ?int $inflight_requests_limit = null,
     ) {
     }
 

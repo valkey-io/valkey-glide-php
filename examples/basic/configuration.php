@@ -66,7 +66,7 @@ $reconnect_strategy = [
 ];
 $database_id = 0; // Database number (0 or higher for standalone)
 $client_name = 'valkey-glide-example';
-$inflight_requests_limit = 250;
+$inflight_requests_limit = 250; // Maximum number of requests in flight (default: 1000)
 $client_az = null; // Availability zone; required for AZ_AFFINITY, AZ_AFFINITY_REPLICAS_AND_PRIMARY, and AZ_AFFINITY_ALL_NODES reads
 $advanced_config = [
     'connection_timeout' => 5000, // Connection timeout in milliseconds
@@ -88,7 +88,8 @@ try {
         client_name: $client_name,
         client_az: $client_az,
         advanced_config: $advanced_config,
-        lazy_connect: $lazy_connect
+        lazy_connect: $lazy_connect,
+        inflight_requests_limit: $inflight_requests_limit
     );
 
     echo "Advanced standalone client created successfully\n";
@@ -132,7 +133,8 @@ try {
             'connection_timeout' => 10000,
             'socket_timeout' => 5000
         ],
-        lazy_connect: false
+        lazy_connect: false,
+        inflight_requests_limit: 250
     );
 
     echo "Cluster client created successfully\n";
